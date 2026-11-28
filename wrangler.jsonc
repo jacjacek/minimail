@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "minimail",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // The page (public/index.html) is served as a static asset; only /api/* reaches the Worker.
+  "assets": { "directory": "./public", "binding": "ASSETS" },
+  // One Durable Object holds the IMAP connection.
+  "durable_objects": { "bindings": [{ "name": "MAILBOX", "class_name": "Mailbox" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Mailbox"] }],
+  // Change this to your own domain (its DNS must be on Cloudflare).
+  "routes": [{ "pattern": "mail.walasek.xyz", "custom_domain": true }],
+  "workers_dev": false,
+  "observability": { "enabled": true }
+  // Secrets (wrangler secret put …): EMAIL, PASSWORD, FROM, APP_PASSWORD
+}

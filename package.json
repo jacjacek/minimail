@@ -1,0 +1,23 @@
+{
+  "name": "minimail",
+  "version": "0.2.0",
+  "private": true,
+  "description": "A quiet, keyboard-first mail client for the browser.",
+  "type": "module",
+  "scripts": {
+    "start": "bun minimail.ts",
+    "dev": "bun --watch minimail.ts",
+    "cf:dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "imapflow": "^2.12.2",
+    "mailparser": "^3.15.0",
+    "nodemailer": "^10.6.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.0.0",
+    "@types/bun": "^1.1.0",
+    "wrangler": "^4.0.0"
+  }
+}

@@ -1,0 +1,494 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>minimail</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231d1e1e'/%3E%3Cpath d='M16 22h32v21H16zM17 23l15 11 15-11' fill='none' stroke='%23dedede' stroke-width='3' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+/* Same rules as shopchat: one background, no lines, one color (--warn, errors only), actions are words,
+   icons only on controls without a label, a pale surface only for the selection and places you act on,
+   state is shown by text: unread = bold. Only what floats above the content gets its own background and shadow. */
+:root { color-scheme: dark; --bg:#1d1e1e; --text:#dedede; --muted:#a8a9a9; --dim:#969797; --warn:#e8857a;
+  --surface:color-mix(in srgb,var(--text) 6%,transparent); --surface2:color-mix(in srgb,var(--text) 11%,transparent);
+  --popup:#292a2a; --shadow:0 10px 30px #0005; --serif:ui-serif,"New York","Iowan Old Style",Georgia,serif; --r:8px; }
+@media (prefers-color-scheme: light) { :root { color-scheme: light; --bg:#fff; --text:#262626; --muted:#6b6b6b;
+  --dim:#737373; --warn:#b3382c; --popup:#fff; --shadow:0 8px 28px #00000012,0 1px 3px #00000008; } }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
+body { color: var(--text); font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+button, input, textarea { font: inherit; color: inherit; background: none; border: 0; padding: 0; outline: none; }
+button { cursor: pointer; color: var(--dim); transition: color 140ms; }
+button:hover { color: var(--text); }
+::placeholder { color: var(--dim); }
+a { color: var(--text); }
+[hidden] { display: none !important; }
+svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+.icon { width: 26px; height: 26px; display: grid; place-items: center; }
+
+.app { display: grid; grid-template-columns: 200px 340px minmax(0,1fr); height: 100dvh; }
+.side, .listpane { display: flex; flex-direction: column; min-height: 0; padding: 0 8px; }
+.brand { height: 50px; display: flex; align-items: center; justify-content: space-between; padding: 0 2px 0 9px; font-size: 15px; font-weight: 600; letter-spacing: -.3px; }
+.folder { display: block; width: 100%; text-align: left; padding: 6px 9px; border-radius: var(--r); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.folder:hover, .folder.on { color: var(--text); }
+.folder.on, .item.on { background: var(--surface); }
+.folder.new { color: var(--text); font-weight: 600; }
+.n { color: var(--dim); font-weight: 400; margin-left: 6px; }
+.gap { height: 14px; }
+#q { height: 32px; margin: 9px 0; padding: 0 10px; border-radius: var(--r); background: var(--surface); }
+#list, #reader, #folders { overflow-y: auto; scrollbar-width: none; }
+#list { flex: 1; padding-bottom: 24px; }
+.item { position: relative; padding: 7px 9px; border-radius: var(--r); color: var(--muted); cursor: default; }
+.item:hover { color: var(--text); }
+.top { display: flex; gap: 10px; }
+.top b { flex: 1; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.date { color: var(--dim); font-size: 12px; white-space: nowrap; }
+.subj { color: var(--dim); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.subj svg { width: 11px; height: 11px; margin-right: 4px; vertical-align: -1px; }
+.item.new, .item.new .subj { color: var(--text); }
+.item.new b, .item.new .subj { font-weight: 600; }
+.acts { position: absolute; top: 3px; right: 4px; display: flex; opacity: 0; transition: opacity 140ms; }
+.acts .on svg, .subj .star { fill: currentColor; }
+.item:hover .acts { opacity: 1; }
+.item:hover .date { visibility: hidden; }
+.quiet { margin-top: 20vh; text-align: center; color: var(--dim); }
+
+/* reader: one conversation, older messages folded to a line */
+#reader { min-width: 0; }
+.conv { max-width: 760px; margin: 0 auto; padding: 0 24px 80px; }
+.bar { position: sticky; top: 0; z-index: 1; height: 50px; display: flex; align-items: center; gap: 18px; background: var(--bg); }
+.bar span { flex: 1; }
+h1 { margin: 18px 0 22px; font: 400 26px/1.25 var(--serif); letter-spacing: -.2px; }
+.m { margin-bottom: 26px; }
+.m.folded { margin-bottom: 4px; }
+.mrow { display: flex; gap: 12px; width: 100%; padding: 6px 0; text-align: left; color: var(--muted); }
+.mrow b { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mrow:hover { color: var(--text); }
+.mh { display: flex; gap: 12px; align-items: baseline; cursor: default; }
+.mh b { font-weight: 600; }
+.mh .addr { color: var(--dim); font-size: 13px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mto { color: var(--dim); font-size: 13px; margin: 2px 0 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mfoot { display: flex; gap: 18px; margin-top: 14px; opacity: 0; transition: opacity 140ms; }
+.m:hover .mfoot, .m:last-child .mfoot { opacity: 1; }
+.imgs { margin-bottom: 12px; color: var(--dim); font-size: 13px; }
+.imgs button { color: var(--muted); margin-left: 10px; }
+.text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; line-height: 1.65; }
+.text.qt { color: var(--dim); }
+.dots { display: block; margin-top: 6px; padding: 0 8px; border-radius: var(--r); background: var(--surface); line-height: 18px; letter-spacing: 1px; }
+iframe { display: block; width: 100%; min-height: 60px; border: 0; border-radius: var(--r); background: #fff; }
+.atts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 18px; }
+.atts:empty { display: none; }
+.chip { display: inline-flex; align-items: baseline; gap: 6px; max-width: 280px; padding: 5px 12px; border-radius: var(--r); background: var(--surface); text-decoration: none; font-size: 13px; }
+.chip:hover { background: var(--surface2); }
+.chip .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip .sz { color: var(--dim); white-space: nowrap; }
+.chip button { color: var(--dim); padding-left: 4px; }
+.thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+.thumbs:empty { display: none; }
+.thumbs img { display: block; height: 120px; max-width: 220px; object-fit: cover; border-radius: var(--r); background: var(--surface); }
+
+/* composer: floats above the content */
+#compose { position: fixed; right: 16px; bottom: 16px; width: min(620px, calc(100vw - 32px)); height: min(560px, calc(100dvh - 32px));
+  display: flex; flex-direction: column; background: var(--popup); border-radius: 14px; box-shadow: var(--shadow); padding: 6px 0 12px; transition: background 140ms; }
+#compose.drop { background: color-mix(in srgb, var(--popup) 88%, var(--text)); }
+#compose header { height: 40px; display: flex; align-items: center; justify-content: space-between; padding: 0 10px 0 18px; font-weight: 600; }
+#compose label { display: flex; gap: 12px; padding: 4px 18px; }
+#compose label span { width: 52px; color: var(--dim); font-size: 13px; line-height: 22px; }
+#compose label input { flex: 1; min-width: 0; }
+#compose label button { font-size: 13px; margin-left: 10px; }
+#compose textarea { flex: 1; resize: none; margin-top: 10px; padding: 8px 18px; font-size: 15px; line-height: 1.65; scrollbar-width: none; }
+#catts { padding: 0 18px; margin: 0 0 10px; }
+#compose footer { display: flex; align-items: center; gap: 16px; padding: 0 14px; }
+#compose footer .grow { flex: 1; }
+.send { height: 36px; padding: 0 18px; border-radius: 999px; background: var(--text); color: var(--bg); font-weight: 600; }
+.send:hover { color: var(--bg); opacity: .88; }
+#status { font-size: 13px; color: var(--dim); }
+#toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 5; padding: 8px 14px; border-radius: var(--r); background: var(--popup); box-shadow: var(--shadow); font-size: 13px; }
+.err { color: var(--warn) !important; }
+
+#login { height: 100dvh; display: grid; place-items: center; }
+#login form { width: 260px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+#login .logo { font: 26px/1.25 var(--serif); }
+#login input { width: 100%; height: 38px; padding: 0 14px; border-radius: var(--r); background: var(--surface); text-align: center; }
+#lerr { margin: 0; min-height: 20px; font-size: 13px; }
+@media (max-width: 900px) { .app { grid-template-columns: 300px minmax(0,1fr); } .side { display: none; } }
+</style>
+</head>
+<body>
+<div id="login" hidden>
+  <form><div class="logo">minimail</div><input id="pw" type="password" placeholder="Password" autocomplete="current-password"><p id="lerr" class="err"></p></form>
+</div>
+
+<div class="app" id="app">
+  <aside class="side">
+    <div class="brand">minimail <button class="icon" id="new" title="New message (c)"><svg viewBox="0 0 20 20"><path d="M13.5 3.5l3 3L7 16H4v-3z"/></svg></button></div>
+    <nav id="folders"></nav>
+  </aside>
+  <section class="listpane">
+    <input id="q" type="search" placeholder="Search" autocomplete="off" spellcheck="false">
+    <div id="list"></div>
+  </section>
+  <main id="reader"></main>
+</div>
+
+<form id="compose" hidden>
+  <header><span id="ctitle">New message</span><button type="button" class="icon" id="close" title="Close and keep the draft (Esc)"><svg viewBox="0 0 20 20"><path d="M5 5l10 10M15 5 5 15"/></svg></button></header>
+  <label><span>To</span><input name="to" autocomplete="off"><button type="button" id="showcc">Cc</button><button type="button" id="showbcc">Bcc</button></label>
+  <label id="ccrow" hidden><span>Cc</span><input name="cc" autocomplete="off"></label>
+  <label id="bccrow" hidden><span>Bcc</span><input name="bcc" autocomplete="off"></label>
+  <label><span>Subject</span><input name="subject" autocomplete="off"></label>
+  <textarea name="text"></textarea>
+  <div id="catts" class="atts"></div>
+  <footer>
+    <button class="send">Send</button><button type="button" id="attach">Attach</button><span id="status" class="grow"></span><button type="button" id="discard">Discard</button>
+  </footer>
+  <input type="file" id="files" multiple hidden>
+</form>
+<div id="toast" hidden></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const svg = d => `<svg viewBox="0 0 20 20"><path d="${d}"/></svg>`;
+const I = {
+  archive: svg("M3 4h14v4H3zM4.5 8v7.5h11V8M8 11h4"), trash: svg("M4 6h12M8 6V4h4v2M5.5 6l.8 10h7.4l.8-10"),
+  mail: svg("M3 5h14v10H3zM3.5 6l6.5 5 6.5-5"), star: svg("m10 3 2.1 4.4 4.8.6-3.5 3.3.9 4.7L10 13.7 5.7 16l.9-4.7L3.1 8l4.8-.6z"),
+  clip: svg("m15.5 9.5-5.8 5.8a3.5 3.5 0 0 1-5-5l6-6a2.3 2.3 0 0 1 3.3 3.3l-5.9 5.9a1.2 1.2 0 0 1-1.7-1.7l5.4-5.4"),
+};
+const NAMES = { "\\Inbox": "Inbox", "\\Drafts": "Drafts", "\\Sent": "Sent", "\\Archive": "Archive", "\\Junk": "Spam", "\\Trash": "Trash" };
+const ORDER = Object.keys(NAMES);
+const VIEWABLE = ["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf"];
+let folders = [], me = "", f = "INBOX", threads = [], ready = false, sel = null, q = "";
+const bodies = {}, unfolded = new Set(), images = new Set(), quotes = new Set();
+
+async function api(path, body) {
+  const opts = body instanceof FormData ? { method: "POST", body }
+    : body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {};
+  const r = await fetch(path, opts), d = await r.json().catch(() => ({}));
+  if (r.status == 401 && path != "/api/login") { showLogin(); throw new Error("Sign in"); }
+  if (!r.ok) throw new Error(d.error || r.statusText);
+  return d;
+}
+function toast(t, err) {
+  const el = $("#toast"); el.textContent = t; el.className = err ? "err" : ""; el.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => (el.hidden = true), err ? 5000 : 2000);
+}
+const who = a => a ? a.name || a.address : "";
+const full = a => a ? (a.name ? `${a.name} <${a.address}>` : a.address) : "";
+const isMe = a => !!a?.address && me.includes(a.address.toLowerCase());
+const size = n => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.ceil(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+function day(iso) {
+  const d = new Date(iso), now = new Date(), days = (new Date(now.toDateString()) - new Date(d.toDateString())) / 864e5;
+  if (days < 1) return d.toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit" });
+  if (days < 7) return d.toLocaleDateString("en", { weekday: "short" });
+  return d.toLocaleDateString("en", d.getFullYear() == now.getFullYear() ? { day: "numeric", month: "short" } : {});
+}
+const long = iso => new Date(iso).toLocaleString("en", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
+const path = use => folders.find(x => x.use == use)?.path;
+const key = m => `${m.f}:${m.uid}`;
+const q$ = o => new URLSearchParams(o).toString();
+
+// ---- folders and conversations ----
+async function loadFolders() {
+  const rank = x => (ORDER.indexOf(x.use) + 1 || 99);
+  const d = await api("/api/folders"); me = d.me;
+  folders = d.list.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  let last;
+  $("#folders").innerHTML = folders.map(x => {
+    const gap = last && rank(last) < 99 && rank(x) == 99 ? '<div class="gap"></div>' : ""; last = x;
+    const loud = x.unseen && !["\\Sent", "\\Drafts", "\\Trash", "\\Junk"].includes(x.use);
+    return `${gap}<button class="folder ${x.path == f ? "on" : ""} ${loud ? "new" : ""}" data-f="${esc(x.path)}">${esc(NAMES[x.use] || x.name)}${loud ? `<span class="n">${x.unseen}</span>` : ""}</button>`;
+  }).join("");
+  const n = folders.find(x => x.path == "INBOX")?.unseen;
+  document.title = n ? `(${n}) minimail` : "minimail";
+}
+async function load() {
+  const at = f + q;
+  try {
+    const list = await api(`/api/threads?${q$({ f, q })}`);
+    if (at != f + q) return;
+    const open = threads.find(t => t.id == sel);
+    threads = list; ready = true;
+    render();
+    const now = threads.find(t => t.id == sel);
+    if (open && now && now.count != open.count && f != path("\\Drafts")) showThread(now); // a new message arrived in the open conversation
+  } catch (e) { $("#list").innerHTML = `<p class="quiet err">${esc(e.message)}</p>`; }
+}
+function render() {
+  const sent = f == path("\\Sent"), drafts = f == path("\\Drafts"), archive = f == path("\\Archive");
+  $("#list").innerHTML = threads.map(t => {
+    const last = t.msgs.at(-1), mineLast = [...t.msgs].reverse().find(m => m.here);
+    const label = drafts ? "To: " + (last.to.map(who).join(", ") || "—")
+      : sent ? "To: " + (mineLast?.to.map(who).join(", ") || "—") : t.people.join(", ") || "—";
+    return `<div class="item ${t.unread ? "new" : ""} ${t.id == sel ? "on" : ""}" data-id="${esc(t.id)}">
+    <div class="top"><b>${esc(label)}${t.count > 1 ? `<span class="n">${t.count}</span>` : ""}</b><span class="date">${day(t.date)}</span></div>
+    <div class="subj">${t.flagged ? I.star.replace("<svg", '<svg class="star"') : ""}${t.att ? I.clip : ""}${esc(t.subject || "(no subject)")}</div>
+    <div class="acts">
+      ${drafts || archive ? "" : `<button class="icon" data-act="archive" title="Archive (e)">${I.archive}</button>`}
+      <button class="icon" data-act="trash" title="Delete (#)">${I.trash}</button>
+      ${drafts ? "" : `<button class="icon" data-act="${t.unread ? "seen" : "unseen"}" title="${t.unread ? "Mark read" : "Mark unread"} (u)">${I.mail}</button>
+      <button class="icon ${t.flagged ? "on" : ""}" data-act="${t.flagged ? "unstar" : "star"}" title="Star (s)">${I.star}</button>`}
+    </div></div>`;
+  }).join("") || (ready ? `<p class="quiet">${q ? "Nothing found" : "Empty"}</p>` : "");
+  $(".item.on")?.scrollIntoView({ block: "nearest" });
+}
+
+// ---- reading a conversation ----
+async function body(m) {
+  return (bodies[key(m)] ??= api(`/api/msg?${q$({ f: m.f, uid: m.uid })}`).catch(e => { delete bodies[key(m)]; throw e; }));
+}
+function open(id) {
+  const t = threads.find(x => x.id == id); if (!t) return;
+  sel = id; render();
+  if (f == path("\\Drafts")) return editDraft(t.msgs.at(-1));
+  for (const m of t.msgs) if (!m.seen) unfolded.add(key(m));
+  unfolded.add(key(t.msgs.at(-1)));
+  clearTimeout(open.t);
+  open.t = setTimeout(() => sel == id && showThread(t), 80); // short delay so fast j/k doesn't fetch every message
+}
+function showThread(t) {
+  const archive = f == path("\\Archive");
+  $("#reader").innerHTML = `<article class="conv">
+    <div class="bar"><button data-r="reply">Reply</button><button data-r="all">Reply all</button><button data-r="fwd">Forward</button><span></span>
+      ${archive ? "" : '<button data-act="archive">Archive</button>'}<button data-act="trash">Delete</button><button data-act="${t.flagged ? "unstar" : "star"}">${t.flagged ? "Unstar" : "Star"}</button></div>
+    <h1>${esc(t.subject || "(no subject)")}</h1>
+    ${t.msgs.map(m => `<section class="m" data-k="${esc(key(m))}"></section>`).join("")}
+  </article>`;
+  t.msgs.forEach(m => paint(t, m));
+  $("#reader").scrollTop = 0;
+  const lastOpen = [...document.querySelectorAll(".m:not(.folded)")].at(-1);
+  if (t.msgs.length > 3 && lastOpen) lastOpen.scrollIntoView({ block: "start" });
+}
+async function paint(t, m) {
+  const el = document.querySelector(`.m[data-k="${CSS.escape(key(m))}"]`); if (!el) return;
+  const name = isMe(m.from) ? "me" : who(m.from);
+  if (!unfolded.has(key(m))) {
+    el.className = "m folded";
+    el.innerHTML = `<button class="mrow" data-unfold><b>${esc(name)}</b><span class="date">${day(m.date)}</span></button>`;
+    return;
+  }
+  el.className = "m";
+  const head = `<div class="mh" data-fold><b>${esc(name)}</b><span class="addr">${esc(m.from?.address || "")}</span><span class="date">${long(m.date)}</span></div>`;
+  if (!bodies[key(m)]) el.innerHTML = head;
+  let b;
+  try { b = await body(m); } catch (e) { el.innerHTML = head + `<p class="err">${esc(e.message)}</p>`; return; }
+  if (!m.seen) { m.seen = true; t.unread = t.msgs.filter(x => !x.seen).length; render(); loadFolders(); }
+  const to = [...b.to, ...b.cc].map(a => (isMe(a) ? "me" : who(a))).join(", ");
+  const imgs = b.attachments.filter(a => VIEWABLE.includes(a.type) && a.type.startsWith("image/"));
+  const files = b.attachments.filter(a => !imgs.includes(a));
+  const url = (a, view) => `/api/att?${q$({ f: b.f, uid: b.uid, i: a.i })}${view ? "&view" : ""}`;
+  el.innerHTML = `${head}<div class="mto">to ${esc(to || "—")}</div><div class="bd"></div>
+    <div class="thumbs">${imgs.map(a => `<a href="${url(a, 1)}" target="_blank" title="${esc(a.name)}"><img src="${url(a, 1)}" alt="${esc(a.name)}" loading="lazy"></a>`).join("")}</div>
+    <div class="atts">${files.map(a => VIEWABLE.includes(a.type)
+      ? `<a class="chip" href="${url(a, 1)}" target="_blank"><span class="nm">${esc(a.name)}</span><span class="sz">${size(a.size)}</span></a>`
+      : `<a class="chip" href="${url(a)}" download><span class="nm">${esc(a.name)}</span><span class="sz">${size(a.size)}</span></a>`).join("")}</div>
+    <div class="mfoot"><button data-mr="reply">Reply</button><button data-mr="all">Reply all</button><button data-mr="fwd">Forward</button></div>`;
+  renderBody(el.querySelector(".bd"), b, t.msgs.length > 1);
+}
+// Plain text: links, and the quoted history at the end folded behind "···".
+function splitQuote(text) {
+  const lines = text.replace(/\s+$/, "").split("\n");
+  let k = lines.length;
+  while (k > 0 && (lines[k - 1].startsWith(">") || !lines[k - 1].trim())) k--;
+  if (!lines.slice(k).some(l => l.startsWith(">"))) return [text, ""];
+  if (k > 0 && /:\s*$/.test(lines[k - 1]) && /\d|@/.test(lines[k - 1])) k--; // "On …, someone wrote:"
+  while (k > 0 && !lines[k - 1].trim()) k--;
+  return [lines.slice(0, k).join("\n"), lines.slice(k).join("\n")];
+}
+const linkify = s => esc(s).replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)'"]/g, u => `<a href="${u}" target="_blank" rel="noreferrer">${u}</a>`);
+function renderBody(el, b, inThread) {
+  const k = key(b);
+  if (!b.html) {
+    const [main, quoted] = splitQuote(b.text || "");
+    el.innerHTML = `<div class="text">${linkify(main)}</div>` + (quoted
+      ? `<button class="dots" data-q title="Show quoted text">···</button><div class="text qt" ${quotes.has(k) ? "" : "hidden"}>${linkify(quoted)}</div>` : "");
+    return;
+  }
+  // Mail HTML runs in a sandbox: no scripts, remote (tracking) images blocked until you click.
+  const remote = /(src|background)\s*=\s*["']?\s*(https?:)?\/\/|url\(\s*["']?(https?:)?\/\//i.test(b.html);
+  const allow = images.has(k) ? " https: http:" : "";
+  const hideQuotes = inThread && !quotes.has(k) && /gmail_quote|type="?cite/i.test(b.html);
+  el.innerHTML = remote && !allow ? `<div class="imgs">Images blocked<button data-img>Show</button></div>` : "";
+  const fr = document.createElement("iframe");
+  fr.sandbox = "allow-same-origin allow-popups allow-popups-to-escape-sandbox";
+  fr.srcdoc = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:${allow}; style-src 'unsafe-inline'${allow}; font-src data:${allow}">
+    <base target="_blank"><style>body{margin:0;padding:20px;font:14px/1.5 -apple-system,sans-serif;color:#262626;overflow-wrap:break-word}img{max-width:100%;height:auto}
+    ${hideQuotes ? ".gmail_quote,blockquote[type=cite]{display:none}" : ""}</style>${b.html}`;
+  fr.onload = () => { const d = fr.contentDocument, fit = () => (fr.style.height = d.documentElement.scrollHeight + "px"); fit(); new ResizeObserver(fit).observe(d.body); };
+  el.append(fr);
+  if (hideQuotes) el.insertAdjacentHTML("beforeend", '<button class="dots" data-q title="Show quoted text">···</button>');
+}
+function clear() { sel = null; $("#reader").innerHTML = '<p class="quiet">Quiet.</p>'; render(); }
+const current = () => threads.find(t => t.id == sel);
+
+// ---- actions on conversations ----
+async function act(id, a) {
+  const t = threads.find(x => x.id == id); if (!t) return;
+  const here = t.msgs.filter(m => m.here), latest = here.at(-1) || t.msgs.at(-1);
+  const items = { star: [latest], unstar: t.msgs.filter(m => m.flagged), unseen: [latest], seen: t.msgs.filter(m => !m.seen) }[a] || here;
+  const move = a == "archive" || a == "trash";
+  if (move) {
+    if (a == "archive" && f == path("\\Archive")) return;
+    const i = threads.indexOf(t); threads.splice(i, 1);
+    if (id == sel) { const n = threads[i] || threads[i - 1]; n ? open(n.id) : clear(); }
+  } else {
+    for (const m of items) { if (a == "seen" || a == "unseen") m.seen = a == "seen"; else m.flagged = a == "star"; }
+    t.unread = t.msgs.filter(m => !m.seen).length; t.flagged = t.msgs.some(m => m.flagged);
+    if (id == sel && (a == "star" || a == "unstar")) { const b = document.querySelector(`.bar [data-act="${a}"]`); if (b) { b.dataset.act = t.flagged ? "unstar" : "star"; b.textContent = t.flagged ? "Unstar" : "Star"; } }
+  }
+  render();
+  try {
+    await api("/api/act", { items: items.map(({ f, uid }) => ({ f, uid })), act: a });
+    if (move) toast(a == "archive" ? "Archived" : "Deleted");
+    loadFolders();
+  } catch (e) { toast(e.message, true); load(); }
+}
+const toggle = k => { const t = current(); if (t) act(t.id, k == "seen" ? (t.unread ? "seen" : "unseen") : (t.flagged ? "unstar" : "star")); };
+const re = (s, p) => (new RegExp(`^${p}:`, "i").test(s) ? s : `${p}: ${s}`);
+const plain = b => b.text || new DOMParser().parseFromString(b.html || "", "text/html").body.textContent || "";
+async function reply(kind, m) {
+  const t = current(); if (!t) return;
+  m ||= kind == "fwd" ? t.msgs.at(-1) : [...t.msgs].reverse().find(x => !x.mine) || t.msgs.at(-1);
+  let b; try { b = await body(m); } catch (e) { return toast(e.message, true); }
+  if (kind == "fwd") return write({
+    title: "Forward", subject: re(b.subject, "Fwd"),
+    text: `\n\n\n— Forwarded message —\nFrom: ${full(b.from)}\nDate: ${long(b.date)}\nSubject: ${b.subject}\nTo: ${b.to.map(full).join(", ")}\n\n${plain(b)}`,
+    atts: b.attachments.map(a => ({ f: b.f, uid: b.uid, i: a.i, name: a.name, size: a.size })),
+  });
+  const mine = isMe(b.from), target = b.replyTo || b.from;
+  const to = mine ? b.to.map(full).join(", ") : full(target);
+  const cc = kind == "all" ? [...(mine ? [] : b.to), ...b.cc].filter(a => !isMe(a) && a.address != target?.address).map(full).join(", ") : "";
+  write({
+    title: kind == "all" ? "Reply all" : "Reply", to, cc, subject: re(b.subject, "Re"),
+    text: `\n\n\nOn ${long(b.date)}, ${full(b.from)} wrote:\n` + plain(b).trim().split("\n").map(l => "> " + l).join("\n"),
+    inReplyTo: b.mid, references: [...b.references, b.mid].filter(Boolean).join(" "),
+  });
+}
+
+// ---- writing: every change is saved as a draft on the server; attachments upload as soon as you add them ----
+const form = $("#compose");
+let D = null;
+const status = (t, err) => { $("#status").textContent = t; $("#status").className = "grow" + (err ? " err" : ""); };
+const fields = () => Object.fromEntries(["to", "cc", "bcc", "subject", "text"].map(k => [k, form[k].value]));
+const refs = d => d.atts.map(({ f, uid, i }) => ({ f, uid, i }));
+const payload = (d, snap) => ({ ...snap, draft: d.uid, mid: d.mid, inReplyTo: d.inReplyTo, references: d.references, atts: refs(d) });
+function write(p = {}) {
+  if (D) closeCompose();
+  D = { uid: p.draft || null, mid: p.mid || null, inReplyTo: p.inReplyTo || "", references: p.references || "", atts: p.atts || [], chain: Promise.resolve(), dirty: !!p.atts?.length, timer: 0 };
+  $("#ctitle").textContent = p.title || (p.draft ? "Draft" : "New message");
+  for (const k of ["to", "cc", "bcc", "subject", "text"]) form[k].value = p[k] || "";
+  $("#ccrow").hidden = !p.cc; $("#bccrow").hidden = !p.bcc;
+  form.hidden = false; status(p.draft ? "Draft" : ""); renderAtts();
+  const el = p.to ? form.text : form.to; el.focus(); el.setSelectionRange?.(0, 0); el.scrollTop = 0;
+}
+function save(d = D, files = [], snap = fields()) {
+  clearTimeout(d.timer); d.dirty = false;
+  if (d === D) status(files.length ? `Uploading ${files.length > 1 ? files.length + " files" : files[0].name}…` : "Saving…");
+  return (d.chain = d.chain.then(async () => {
+    const fd = new FormData();
+    fd.append("json", JSON.stringify(payload(d, snap)));
+    for (const file of files) fd.append("file", file, file.name);
+    const r = await api("/api/draft", fd);
+    Object.assign(d, { uid: r.uid, mid: r.mid, atts: r.atts });
+    if (d === D) { status("Saved"); renderAtts(); }
+    if (f == path("\\Drafts")) load();
+  }).catch(e => { d.dirty = true; if (d === D) status(e.message, true); else toast(e.message, true); }));
+}
+function renderAtts() {
+  const total = D.atts.reduce((s, a) => s + (a.size || 0), 0);
+  $("#catts").innerHTML = D.atts.map((a, i) => `<span class="chip"><span class="nm">${esc(a.name)}</span><span class="sz">${size(a.size || 0)}</span><button type="button" data-rm="${i}" title="Remove">×</button></span>`).join("")
+    + (total > 20 * 1048576 ? `<span class="chip err">Over 20 MB, iCloud may refuse it</span>` : "");
+}
+function addFiles(list) {
+  const files = [...list]; if (files.length && D) save(D, files);
+}
+function closeCompose() {
+  const d = D, snap = fields(); form.hidden = true; D = null;
+  const empty = !Object.values(snap).some(v => v.trim()) && !d.atts.length;
+  if (empty) { d.chain.then(() => d.uid && api("/api/discard", { uid: d.uid })).then(() => f == path("\\Drafts") && load()); return; }
+  if (d.dirty || !d.uid) save(d, [], snap).then(() => !d.dirty && toast("Draft saved"));
+}
+form.addEventListener("input", e => {
+  if (!D || e.target.type == "file") return;
+  D.dirty = true; status(""); clearTimeout(D.timer); D.timer = setTimeout(() => D && save(), 2500);
+});
+form.onsubmit = async e => {
+  e.preventDefault();
+  const d = D; clearTimeout(d.timer); status("Sending…");
+  try {
+    await d.chain;
+    await api("/api/send", payload(d, fields()));
+    form.hidden = true; D = null; toast("Sent"); load(); loadFolders();
+  } catch (err) { status(err.message, true); }
+};
+$("#close").onclick = () => closeCompose();
+$("#discard").onclick = () => {
+  const d = D; form.hidden = true; D = null; clearTimeout(d.timer);
+  d.chain.then(() => d.uid && api("/api/discard", { uid: d.uid })).then(() => { toast("Discarded"); if (f == path("\\Drafts")) load(); });
+};
+$("#showcc").onclick = () => { $("#ccrow").hidden = false; form.cc.focus(); };
+$("#showbcc").onclick = () => { $("#bccrow").hidden = false; form.bcc.focus(); };
+$("#attach").onclick = () => $("#files").click();
+$("#files").onchange = e => { addFiles(e.target.files); e.target.value = ""; };
+$("#catts").onclick = e => {
+  const b = e.target.closest("[data-rm]"); if (!b || !D) return;
+  const d = D, i = Number(b.dataset.rm);
+  d.chain = d.chain.then(() => { d.atts.splice(i, 1); renderAtts(); });
+  save(d);
+};
+form.ondragover = e => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); form.classList.add("drop"); } };
+form.ondragleave = e => { if (!form.contains(e.relatedTarget)) form.classList.remove("drop"); };
+form.ondrop = e => { e.preventDefault(); form.classList.remove("drop"); addFiles(e.dataTransfer.files); };
+form.text.onpaste = e => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files); } };
+async function editDraft(m) {
+  let b; try { b = await api(`/api/msg?${q$({ f: m.f, uid: m.uid })}`); } catch (e) { return toast(e.message, true); }
+  const list = x => x.map(full).join(", ");
+  write({
+    draft: b.uid, mid: b.mid, to: list(b.to), cc: list(b.cc), bcc: list(b.bcc), subject: b.subject, text: b.text,
+    inReplyTo: b.inReplyTo, references: b.references.join(" "),
+    atts: b.attachments.map(a => ({ f: b.f, uid: b.uid, i: a.i, name: a.name, size: a.size })),
+  });
+  D.dirty = false; // nothing changed yet
+}
+$("#new").onclick = () => write();
+
+// ---- clicks and keys ----
+$("#folders").onclick = e => { const b = e.target.closest("[data-f]"); if (b) { f = b.dataset.f; q = $("#q").value = ""; threads = []; ready = false; clear(); loadFolders(); load(); } };
+$("#list").onclick = e => { const it = e.target.closest(".item"), a = e.target.closest("[data-act]"); if (!it) return; a ? act(it.dataset.id, a.dataset.act) : open(it.dataset.id); };
+$("#reader").onclick = e => {
+  const t = current(); if (!t) return;
+  const sec = e.target.closest(".m"), m = sec && t.msgs.find(x => key(x) == sec.dataset.k);
+  if (e.target.closest("[data-unfold]")) { unfolded.add(key(m)); return paint(t, m); }
+  if (e.target.closest("[data-fold]") && t.msgs.length > 1) { unfolded.delete(key(m)); return paint(t, m); }
+  if (e.target.closest("[data-img]")) { images.add(key(m)); return paint(t, m); }
+  if (e.target.closest("[data-q]")) { quotes.has(key(m)) ? quotes.delete(key(m)) : quotes.add(key(m)); return paint(t, m); }
+  const mr = e.target.closest("[data-mr]"); if (mr) return reply(mr.dataset.mr, m);
+  const r = e.target.closest("[data-r]"), a = e.target.closest(".bar [data-act]");
+  if (r) reply(r.dataset.r); if (a) act(t.id, a.dataset.act);
+};
+$("#q").onkeydown = e => { if (e.key == "Enter" || e.key == "Escape") { if (e.key == "Escape") e.target.value = ""; q = e.target.value.trim(); e.target.blur(); clear(); load(); } };
+document.onkeydown = e => {
+  if (!form.hidden) { if (e.key == "Enter" && (e.metaKey || e.ctrlKey)) form.requestSubmit(); if (e.key == "Escape") closeCompose(); return; }
+  if (e.target.matches("input, textarea") || e.metaKey || e.ctrlKey || e.altKey) return;
+  const i = threads.findIndex(t => t.id == sel), go = d => { const t = threads[i < 0 ? 0 : Math.max(0, Math.min(threads.length - 1, i + d))]; if (t) open(t.id); };
+  const keys = { j: () => go(1), ArrowDown: () => go(1), k: () => go(-1), ArrowUp: () => go(-1),
+    e: () => sel && act(sel, "archive"), "#": () => sel && act(sel, "trash"), Backspace: () => sel && act(sel, "trash"),
+    s: () => toggle("star"), u: () => toggle("seen"), r: () => reply("reply"), a: () => reply("all"), f: () => reply("fwd"),
+    c: () => write(), "/": () => $("#q").focus(), Escape: clear };
+  if (keys[e.key]) { e.preventDefault(); keys[e.key](); }
+};
+
+// ---- sign in ----
+function showLogin() { $("#app").hidden = true; form.hidden = true; $("#login").hidden = false; $("#pw").focus(); }
+$("#login form").onsubmit = async e => {
+  e.preventDefault();
+  try { await api("/api/login", { password: $("#pw").value }); location.reload(); }
+  catch (err) { $("#lerr").textContent = err.message; }
+};
+
+clear();
+loadFolders().then(load).catch(e => { if (e.message != "Sign in") $("#list").innerHTML = `<p class="quiet err">Can't reach the mailbox<br>${esc(e.message)}</p>`; });
+setInterval(() => { if (!document.hidden && !q && $("#login").hidden) { loadFolders().catch(() => {}); load(); } }, 60_000);
+</script>
+</body>
+</html>
