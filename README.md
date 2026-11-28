@@ -72,6 +72,15 @@ The page is served as a static asset. `/api/*` passes the sign-in check in the W
 | `IMAP_HOST` / `IMAP_PORT` | `imap.mail.me.com` / `993` | IMAP server (TLS on 993) |
 | `SMTP_HOST` / `SMTP_PORT` | `smtp.mail.me.com` / `587` | SMTP server (STARTTLS on 587, TLS on 465) |
 | `HOST` / `PORT` | `127.0.0.1` / `8025` | Where the local server listens |
+| `SMTP_DEBUG` | (unset) | Set to `1` to log the SMTP conversation (login hidden) and return it with send errors |
+
+### Deliverability
+
+If you send from your own domain, give it a DMARC record. iCloud signs your mail with DKIM, so with DMARC in place it passes even where SPF can't (for example mail you send to yourself, which iCloud routes through internal servers). A safe start:
+
+```
+_dmarc.yourdomain.com  TXT  "v=DMARC1; p=none"
+```
 
 ## Keyboard shortcuts
 

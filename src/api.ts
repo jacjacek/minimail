@@ -70,6 +70,6 @@ export async function route(req: Request, mb: Mailbox): Promise<Response> {
     return json({ error: "Not found" }, 404);
   } catch (e: any) {
     console.error(path, e.message);
-    return json({ error: e.responseText || e.message }, e.status || 500);
+    return json({ error: e.responseText || e.message, ...(e.trace && { trace: e.trace }) }, e.status || 500);
   }
 }

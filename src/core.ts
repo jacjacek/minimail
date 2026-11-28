@@ -1,5 +1,6 @@
 // The mailbox: everything minimail does with IMAP and SMTP, shared by the Bun server and the Worker.
 import { Buffer } from "node:buffer";
+import net from "node:net";
 import { ImapFlow } from "imapflow";
 import { simpleParser, type ParsedMail } from "mailparser";
 import nodemailer from "nodemailer";
@@ -7,7 +8,7 @@ import MailComposer from "nodemailer/lib/mail-composer";
 
 export type Config = {
   EMAIL: string; PASSWORD: string; FROM?: string; ALIASES?: string;
-  IMAP_HOST?: string; IMAP_PORT?: string; SMTP_HOST?: string; SMTP_PORT?: string;
+  IMAP_HOST?: string; IMAP_PORT?: string; SMTP_HOST?: string; SMTP_PORT?: string; SMTP_DEBUG?: string;
 };
 export type Item = { f: string; uid: number };
 export type Ref = Item & { i: number }; // an attachment of a stored message
@@ -27,15 +28,38 @@ const PREFIX = /^\s*((re|fwd?|aw|wg|sv|vs|odp|tr|r)(\[\d+\])?\s*:\s*)+/i;
 const ids = (s?: string) => s?.match(/<[^<>\s]+>/g) || [];
 const hasAttachment = (n: any): boolean => n?.disposition == "attachment" || (n?.childNodes || []).some(hasAttachment);
 const fail = (status: number, message: string) => Object.assign(new Error(message), { status });
+// SMTP_DEBUG=1 prints the SMTP conversation (login hidden) to the console / Worker logs.
+const smtpTrace: string[] = [];
+const smtpLine = (lvl: string) => (_: unknown, msg: string, ...args: unknown[]) => {
+  let i = 0;
+  const line = `smtp ${lvl}: ` + String(msg).replace(/%s/g, () => String(args[i++])).replace(/(AUTH \w+)\s+\S+/g, "$1 [hidden]");
+  console.log(line);
+  smtpTrace.push(line.slice(0, 300));
+  if (smtpTrace.length > 60) smtpTrace.shift();
+};
+const smtpLog = { info: smtpLine("info"), debug: smtpLine("debug"), error: smtpLine("error"), warn: smtpLine("warn"), trace() {}, fatal() {}, level() {} };
 
 export function createMailbox(cfg: Config, { idleMs = 10 * 60_000 } = {}) {
   if (!cfg.EMAIL || !cfg.PASSWORD) throw fail(500, "EMAIL and PASSWORD must be set");
   const auth = { user: cfg.EMAIL, pass: cfg.PASSWORD };
   const imapPort = Number(cfg.IMAP_PORT || 993), smtpPort = Number(cfg.SMTP_PORT || 587);
-  const smtp = nodemailer.createTransport({ host: cfg.SMTP_HOST || "smtp.mail.me.com", port: smtpPort, secure: smtpPort == 465, auth, name: "minimail" });
   const from = cfg.FROM || cfg.EMAIL;
   const me = [cfg.EMAIL, cfg.FROM, cfg.ALIASES].join(" ").toLowerCase(); // every address that is you
   const domain = (from.match(/@([^>\s]+)/)?.[1] || "minimail.local").toLowerCase();
+  const smtpHost = cfg.SMTP_HOST || "smtp.mail.me.com";
+  const smtp = nodemailer.createTransport({
+    host: smtpHost, port: smtpPort, secure: smtpPort == 465, auth,
+    name: domain, // the EHLO greeting; a real domain looks better to spam filters than a bare word
+    logger: cfg.SMTP_DEBUG ? smtpLog : false,
+    // Open the connection by hostname ourselves. Left alone, nodemailer resolves the host and connects to the IP,
+    // and on Cloudflare Workers the TLS upgrade then checks the certificate against that IP and drops the connection.
+    getSocket: (_: unknown, done: (err: Error | null, socket?: { connection: net.Socket }) => void) => {
+      const s = net.connect({ host: smtpHost, port: smtpPort });
+      const failed = (e: Error) => done(e);
+      s.once("error", failed);
+      s.once("connect", () => { s.off("error", failed); done(null, { connection: s }); });
+    },
+  } as any);
 
   // One IMAP connection, reused across requests and closed after a quiet period.
   let conn: Promise<ImapFlow> | undefined, idle: ReturnType<typeof setTimeout> | undefined;
@@ -245,13 +269,23 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000 } = {}) {
   }
   async function send(d: Draft) {
     if (!d.to && !d.cc && !d.bcc) throw fail(400, "Add a recipient");
-    const { mail, raw } = await build(d);
-    await smtp.sendMail(mail as any);
-    contextCache.clear();
-    const sent = await special("\\Sent");
-    if (sent) await (await client()).append(sent, raw, ["\\Seen"]).catch((e: Error) => console.error("sent copy:", e.message));
-    if (d.draft) await discard(d.draft);
-    return { ok: true };
+    let stage = "building the message";
+    try {
+      const { mail, raw } = await build(d);
+      stage = "sending over SMTP";
+      smtpTrace.length = 0;
+      await smtp.sendMail(mail as any);
+      contextCache.clear();
+      stage = "saving a copy in Sent";
+      const sent = await special("\\Sent");
+      if (sent) await client().then(c => c.append(sent, raw, ["\\Seen"])).catch((e: Error) => console.error("sent copy:", e.message));
+      stage = "removing the draft";
+      if (d.draft) await discard(d.draft);
+      return { ok: true };
+    } catch (e: any) {
+      if (cfg.SMTP_DEBUG) e.trace = [`stage: ${stage}`, ...smtpTrace, `code=${e.code} command=${e.command}`, ...String(e.stack).split("\n").slice(0, 8)];
+      throw e;
+    }
   }
 
   return { me, folders, threads, message, attachment, act, saveDraft, discard, send };
