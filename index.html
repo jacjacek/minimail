@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>minimail</title>
+<style>
+/* Same rules as shopchat: one background, no lines, one color (--warn, errors only), actions are words,
+   icons only on controls without a label, a pale surface only for the selection and places you act on,
+   state is shown by text: unread = bold. Only what floats above the content gets its own background and shadow. */
+:root { color-scheme: dark; --bg:#1d1e1e; --text:#dedede; --muted:#a8a9a9; --dim:#969797; --warn:#e8857a;
+  --surface:color-mix(in srgb,var(--text) 6%,transparent); --popup:#292a2a; --shadow:0 10px 30px #0005;
+  --serif:ui-serif,"New York","Iowan Old Style",Georgia,serif; --r:8px; }
+@media (prefers-color-scheme: light) { :root { color-scheme: light; --bg:#fff; --text:#262626; --muted:#6b6b6b;
+  --dim:#737373; --warn:#b3382c; --popup:#fff; --shadow:0 8px 28px #00000012,0 1px 3px #00000008; } }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
+body { color: var(--text); font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+button, input, textarea { font: inherit; color: inherit; background: none; border: 0; padding: 0; outline: none; }
+button { cursor: pointer; color: var(--dim); transition: color 140ms; }
+button:hover { color: var(--text); }
+::placeholder { color: var(--dim); }
+a { color: var(--text); }
+[hidden] { display: none !important; }
+svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+.icon { width: 26px; height: 26px; display: grid; place-items: center; }
+
+.app { display: grid; grid-template-columns: 200px 340px minmax(0,1fr); height: 100dvh; }
+.side, .listpane { display: flex; flex-direction: column; min-height: 0; padding: 0 8px; }
+.brand { height: 50px; display: flex; align-items: center; justify-content: space-between; padding: 0 2px 0 9px; font-size: 15px; font-weight: 600; letter-spacing: -.3px; }
+.folder { display: block; width: 100%; text-align: left; padding: 6px 9px; border-radius: var(--r); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.folder:hover, .folder.on { color: var(--text); }
+.folder.on, .item.on { background: var(--surface); }
+.folder.new { color: var(--text); font-weight: 600; }
+.folder .n { color: var(--dim); font-weight: 400; margin-left: 4px; }
+.gap { height: 14px; }
+#q { height: 32px; margin: 9px 0; padding: 0 10px; border-radius: var(--r); background: var(--surface); }
+#list, #reader, #folders { overflow-y: auto; scrollbar-width: none; }
+#list { flex: 1; padding-bottom: 24px; }
+.item { position: relative; padding: 7px 9px; border-radius: var(--r); color: var(--muted); cursor: default; }
+.item:hover { color: var(--text); }
+.top { display: flex; gap: 10px; }
+.top b { flex: 1; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.date { color: var(--dim); font-size: 12px; white-space: nowrap; }
+.subj { color: var(--dim); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.subj svg { width: 11px; height: 11px; margin-right: 4px; vertical-align: -1px; }
+.item.new, .item.new .subj { color: var(--text); }
+.item.new b, .item.new .subj { font-weight: 600; }
+.acts { position: absolute; top: 3px; right: 4px; display: flex; opacity: 0; transition: opacity 140ms; }
+.acts .on svg, .subj .star { fill: currentColor; }
+.item:hover .acts { opacity: 1; }
+.item:hover .date { visibility: hidden; }
+.quiet { margin-top: 20vh; text-align: center; color: var(--dim); }
+
+#reader { min-width: 0; }
+.msg { max-width: 760px; margin: 0 auto; padding: 0 24px 64px; }
+.bar { position: sticky; top: 0; height: 50px; display: flex; align-items: center; gap: 18px; background: var(--bg); }
+.bar span { flex: 1; }
+h1 { margin: 18px 0 8px; font: 400 26px/1.25 var(--serif); letter-spacing: -.2px; }
+.meta { margin-bottom: 26px; color: var(--dim); font-size: 13px; }
+.meta b { color: var(--text); font-weight: 600; }
+.imgs { margin-bottom: 12px; color: var(--dim); font-size: 13px; }
+.imgs button { color: var(--muted); margin-left: 10px; }
+.text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; line-height: 1.65; }
+.text .qt { color: var(--dim); }
+iframe { display: block; width: 100%; min-height: 100px; border: 0; border-radius: var(--r); background: #fff; }
+.atts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 24px; }
+.atts a { padding: 5px 12px; border-radius: var(--r); background: var(--surface); text-decoration: none; font-size: 13px; }
+.atts span { color: var(--dim); margin-left: 6px; }
+
+#compose { position: fixed; right: 16px; bottom: 16px; width: min(600px, calc(100vw - 32px)); height: min(520px, calc(100dvh - 32px));
+  display: flex; flex-direction: column; background: var(--popup); border-radius: 14px; box-shadow: var(--shadow); padding: 6px 0 12px; }
+#compose header { height: 40px; display: flex; align-items: center; justify-content: space-between; padding: 0 10px 0 18px; font-weight: 600; }
+#compose label { display: flex; gap: 12px; padding: 4px 18px; }
+#compose label span { width: 40px; color: var(--dim); font-size: 13px; line-height: 22px; }
+#compose label input { flex: 1; }
+#compose textarea { flex: 1; resize: none; margin-top: 10px; padding: 8px 18px; font-size: 15px; line-height: 1.65; scrollbar-width: none; }
+#compose footer { display: flex; align-items: center; gap: 14px; padding: 0 14px; }
+.send { height: 36px; padding: 0 18px; border-radius: 999px; background: var(--text); color: var(--bg); font-weight: 600; }
+.send:hover { color: var(--bg); opacity: .88; }
+#status { font-size: 13px; color: var(--dim); }
+#toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); padding: 8px 14px; border-radius: var(--r); background: var(--popup); box-shadow: var(--shadow); font-size: 13px; }
+.err { color: var(--warn) !important; }
+@media (max-width: 900px) { .app { grid-template-columns: 300px minmax(0,1fr); } .side { display: none; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand">minimail <button class="icon" id="new" title="New message (c)"><svg viewBox="0 0 20 20"><path d="M13.5 3.5l3 3L7 16H4v-3z"/></svg></button></div>
+    <nav id="folders"></nav>
+  </aside>
+  <section class="listpane">
+    <input id="q" type="search" placeholder="Search" autocomplete="off" spellcheck="false">
+    <div id="list"></div>
+  </section>
+  <main id="reader"></main>
+</div>
+
+<form id="compose" hidden>
+  <header><span id="ctitle">New message</span><button type="button" class="icon" id="close" title="Close (Esc)"><svg viewBox="0 0 20 20"><path d="M5 5l10 10M15 5 5 15"/></svg></button></header>
+  <label><span>To</span><input name="to" required></label>
+  <label><span>Cc</span><input name="cc"></label>
+  <label><span>Subject</span><input name="subject"></label>
+  <textarea name="text"></textarea>
+  <footer><button class="send">Send</button><span id="status">⌘↵</span></footer>
+</form>
+<div id="toast" hidden></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const svg = d => `<svg viewBox="0 0 20 20"><path d="${d}"/></svg>`;
+const I = {
+  archive: svg("M3 4h14v4H3zM4.5 8v7.5h11V8M8 11h4"), trash: svg("M4 6h12M8 6V4h4v2M5.5 6l.8 10h7.4l.8-10"),
+  mail: svg("M3 5h14v10H3zM3.5 6l6.5 5 6.5-5"), star: svg("m10 3 2.1 4.4 4.8.6-3.5 3.3.9 4.7L10 13.7 5.7 16l.9-4.7L3.1 8l4.8-.6z"),
+  clip: svg("m15.5 9.5-5.8 5.8a3.5 3.5 0 0 1-5-5l6-6a2.3 2.3 0 0 1 3.3 3.3l-5.9 5.9a1.2 1.2 0 0 1-1.7-1.7l5.4-5.4"),
+};
+const NAMES = { "\\Inbox": "Inbox", "\\Drafts": "Drafts", "\\Sent": "Sent", "\\Archive": "Archive", "\\Junk": "Spam", "\\Trash": "Trash" };
+const ORDER = Object.keys(NAMES);
+let folders = [], me = "", f = "INBOX", msgs = [], ready = false, sel = null, cur = null, q = "", meta = {};
+
+async function api(path, body) {
+  const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || r.statusText);
+  return d;
+}
+function toast(t, err) {
+  const el = $("#toast"); el.textContent = t; el.className = err ? "err" : ""; el.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => (el.hidden = true), err ? 5000 : 2000);
+}
+const who = a => a ? a.name || a.address : "";
+const full = a => a ? (a.name ? `${a.name} <${a.address}>` : a.address) : "";
+function day(iso) {
+  const d = new Date(iso), now = new Date(), days = (new Date(now.toDateString()) - new Date(d.toDateString())) / 864e5;
+  if (days < 1) return d.toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit" });
+  if (days < 7) return d.toLocaleDateString("en", { weekday: "short" });
+  return d.toLocaleDateString("en", d.getFullYear() == now.getFullYear() ? { day: "numeric", month: "short" } : {});
+}
+const long = iso => new Date(iso).toLocaleString("en", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
+const path = use => folders.find(x => x.use == use)?.path;
+
+// ---- folders and list ----
+async function loadFolders() {
+  const rank = x => (ORDER.indexOf(x.use) + 1 || 99);
+  const d = await api("/api/folders"); me = d.me;
+  folders = d.list.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  let last;
+  $("#folders").innerHTML = folders.map(x => {
+    const gap = last && rank(last) < 99 && rank(x) == 99 ? '<div class="gap"></div>' : ""; last = x;
+    return `${gap}<button class="folder ${x.path == f ? "on" : ""} ${x.unseen ? "new" : ""}" data-f="${esc(x.path)}">${esc(NAMES[x.use] || x.name)}${x.unseen ? `<span class="n">${x.unseen}</span>` : ""}</button>`;
+  }).join("");
+  const n = folders.find(x => x.path == "INBOX")?.unseen;
+  document.title = n ? `(${n}) minimail` : "minimail";
+}
+async function load() {
+  const at = f + q;
+  try {
+    const list = await api(`/api/list?f=${encodeURIComponent(f)}&q=${encodeURIComponent(q)}`);
+    if (at != f + q) return;
+    msgs = list.map(m => (m.uid == sel ? { ...m, seen: true } : m)); ready = true;
+    render();
+  } catch (e) { $("#list").innerHTML = `<p class="quiet err">${esc(e.message)}</p>`; }
+}
+function render() {
+  const sent = f == path("\\Sent");
+  $("#list").innerHTML = msgs.map(m => `<div class="item ${m.seen ? "" : "new"} ${m.uid == sel ? "on" : ""}" data-uid="${m.uid}">
+    <div class="top"><b>${esc(sent ? "To: " + m.to.map(who).join(", ") : who(m.from) || "—")}</b><span class="date">${day(m.date)}</span></div>
+    <div class="subj">${m.flagged ? I.star.replace("<svg", '<svg class="star"') : ""}${m.att ? I.clip : ""}${esc(m.subject || "(no subject)")}</div>
+    <div class="acts">
+      <button class="icon" data-act="archive" title="Archive (e)">${I.archive}</button>
+      <button class="icon" data-act="trash" title="Delete (#)">${I.trash}</button>
+      <button class="icon" data-act="${m.seen ? "unseen" : "seen"}" title="${m.seen ? "Mark unread" : "Mark read"} (u)">${I.mail}</button>
+      <button class="icon ${m.flagged ? "on" : ""}" data-act="${m.flagged ? "unstar" : "star"}" title="Star (s)">${I.star}</button>
+    </div></div>`).join("") || (ready ? `<p class="quiet">${q ? "Nothing found" : "Empty"}</p>` : "");
+  $(".item.on")?.scrollIntoView({ block: "nearest" });
+}
+
+// ---- reading ----
+async function open(uid) {
+  sel = uid; render();
+  const m = msgs.find(x => x.uid == uid);
+  if (m && !m.seen) { m.seen = true; render(); }
+  clearTimeout(open.t);
+  open.t = setTimeout(async () => { // short delay so fast j/k doesn't fetch every message
+    try { const m = await api(`/api/msg?f=${encodeURIComponent(f)}&uid=${uid}`); if (sel == uid) show(cur = m); loadFolders(); }
+    catch (e) { toast(e.message, true); }
+  }, 120);
+}
+function show(m, images) {
+  const to = [...m.to, ...m.cc].map(who).join(", ");
+  $("#reader").innerHTML = `<article class="msg">
+    <div class="bar"><button data-r="reply">Reply</button><button data-r="all">Reply all</button><button data-r="fwd">Forward</button><span></span>
+      <button data-act="archive">Archive</button><button data-act="trash">Delete</button></div>
+    <h1>${esc(m.subject || "(no subject)")}</h1>
+    <div class="meta"><b>${esc(who(m.from))}</b> ${m.from?.name ? esc(m.from.address) : ""} · ${long(m.date)}<br>to ${esc(to)}</div>
+    <div id="body"></div>
+    <div class="atts">${m.attachments.map(a => `<a href="/api/att?f=${encodeURIComponent(f)}&uid=${m.uid}&i=${a.i}">${esc(a.name)}<span>${Math.ceil(a.size / 1024)} KB</span></a>`).join("")}</div>
+  </article>`;
+  const body = $("#body");
+  if (!m.html) {
+    body.innerHTML = `<div class="text">${esc(m.text).replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)'"]/g, u => `<a href="${u}" target="_blank" rel="noreferrer">${u}</a>`)
+      .split("\n").map(l => (l.startsWith("&#62;") ? `<span class="qt">${l}</span>` : l)).join("\n")}</div>`;
+    return;
+  }
+  // Mail HTML runs in a sandbox: no scripts, remote (tracking) images blocked until you click.
+  const remote = /(src|background)\s*=\s*["']?\s*(https?:)?\/\/|url\(\s*["']?(https?:)?\/\//i.test(m.html);
+  if (remote && !images) body.innerHTML = `<div class="imgs">Images blocked<button id="imgs">Show</button></div>`;
+  const allow = images ? " https: http:" : "";
+  const fr = document.createElement("iframe");
+  fr.sandbox = "allow-same-origin allow-popups allow-popups-to-escape-sandbox";
+  fr.srcdoc = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:${allow}; style-src 'unsafe-inline'${allow}; font-src data:${allow}">
+    <base target="_blank"><style>body{margin:0;padding:20px;font:14px/1.5 -apple-system,sans-serif;color:#262626;overflow-wrap:break-word}img{max-width:100%;height:auto}</style>${m.html}`;
+  fr.onload = () => { const d = fr.contentDocument, fit = () => (fr.style.height = d.documentElement.scrollHeight + "px"); fit(); new ResizeObserver(fit).observe(d.body); };
+  body.append(fr);
+}
+function clear() { sel = cur = null; $("#reader").innerHTML = '<p class="quiet">Quiet.</p>'; render(); }
+
+// ---- actions ----
+async function act(uid, a) {
+  const m = msgs.find(x => x.uid == uid); if (!m) return;
+  const move = a == "archive" || a == "trash";
+  if (move) {
+    if (a == "archive" && f == path("\\Archive")) return;
+    const i = msgs.indexOf(m); msgs.splice(i, 1);
+    if (uid == sel) { const n = msgs[i] || msgs[i - 1]; n ? open(n.uid) : clear(); }
+  } else if (a.endsWith("seen")) m.seen = a == "seen"; else m.flagged = a == "star";
+  render();
+  try { await api("/api/act", { f, uid, act: a }); if (move) toast(a == "archive" ? "Archived" : "Deleted"); loadFolders(); }
+  catch (e) { toast(e.message, true); load(); }
+}
+const toggle = (k) => { const m = msgs.find(x => x.uid == sel); if (m) act(sel, k == "seen" ? (m.seen ? "unseen" : "seen") : (m.flagged ? "unstar" : "star")); };
+const re = (s, p) => (new RegExp(`^${p}:`, "i").test(s) ? s : `${p}: ${s}`);
+function reply(kind) {
+  const m = cur; if (!m) return;
+  const quote = `\n\n\nOn ${long(m.date)}, ${full(m.from)} wrote:\n` + (m.text || "").trim().split("\n").map(l => "> " + l).join("\n");
+  if (kind == "fwd") return write({ title: "Forward", subject: re(m.subject, "Fwd"), text: `\n\n\n— Forwarded message —\nFrom: ${full(m.from)}\nDate: ${long(m.date)}\nSubject: ${m.subject}\n\n${m.text}` });
+  const target = m.replyTo || m.from;
+  write({
+    title: kind == "all" ? "Reply all" : "Reply", to: full(target), subject: re(m.subject, "Re"), text: quote,
+    cc: kind == "all" ? [...m.to, ...m.cc].filter(a => a.address != target.address && !me.includes(a.address.toLowerCase())).map(full).join(", ") : "",
+    inReplyTo: m.messageId, references: [...m.references, m.messageId].filter(Boolean).join(" "),
+  });
+}
+
+// ---- writing ----
+const form = $("#compose");
+function write(p = {}) {
+  meta = { inReplyTo: p.inReplyTo, references: p.references };
+  $("#ctitle").textContent = p.title || "New message";
+  for (const k of ["to", "cc", "subject", "text"]) form[k].value = p[k] || "";
+  form.hidden = false; $("#status").textContent = "⌘↵"; $("#status").className = "";
+  const el = p.to ? form.text : form.to; el.focus(); el.setSelectionRange?.(0, 0); el.scrollTop = 0;
+}
+form.onsubmit = async e => {
+  e.preventDefault(); $("#status").textContent = "Sending…";
+  try {
+    await api("/api/send", { to: form.to.value, cc: form.cc.value, subject: form.subject.value, text: form.text.value, ...meta });
+    form.hidden = true; toast("Sent"); if (f == path("\\Sent")) load();
+  } catch (err) { $("#status").textContent = err.message; $("#status").className = "err"; }
+};
+const close = () => { if (form.text.value.trim().length < 3 || confirm("Discard this message?")) form.hidden = true; };
+$("#close").onclick = close;
+$("#new").onclick = () => write();
+
+// ---- clicks and keys ----
+$("#folders").onclick = e => { const b = e.target.closest("[data-f]"); if (b) { f = b.dataset.f; q = $("#q").value = ""; msgs = []; ready = false; clear(); loadFolders(); load(); } };
+$("#list").onclick = e => { const it = e.target.closest(".item"), a = e.target.closest("[data-act]"); if (!it) return; a ? act(Number(it.dataset.uid), a.dataset.act) : open(Number(it.dataset.uid)); };
+$("#reader").onclick = e => {
+  if (e.target.id == "imgs") return show(cur, true);
+  const r = e.target.closest("[data-r]"), a = e.target.closest("[data-act]");
+  if (r) reply(r.dataset.r); if (a && sel) act(sel, a.dataset.act);
+};
+$("#q").onkeydown = e => { if (e.key == "Enter" || e.key == "Escape") { if (e.key == "Escape") e.target.value = ""; q = e.target.value.trim(); e.target.blur(); clear(); load(); } };
+document.onkeydown = e => {
+  if (!form.hidden) { if (e.key == "Enter" && (e.metaKey || e.ctrlKey)) form.requestSubmit(); if (e.key == "Escape") close(); return; }
+  if (e.target.matches("input, textarea") || e.metaKey || e.ctrlKey || e.altKey) return;
+  const i = msgs.findIndex(m => m.uid == sel), go = d => { const m = msgs[i < 0 ? 0 : Math.max(0, Math.min(msgs.length - 1, i + d))]; if (m) open(m.uid); };
+  const keys = { j: () => go(1), ArrowDown: () => go(1), k: () => go(-1), ArrowUp: () => go(-1),
+    e: () => sel && act(sel, "archive"), "#": () => sel && act(sel, "trash"), Backspace: () => sel && act(sel, "trash"),
+    s: () => toggle("star"), u: () => toggle("seen"), r: () => reply("reply"), a: () => reply("all"), f: () => reply("fwd"),
+    c: () => write(), "/": () => $("#q").focus(), Escape: clear };
+  if (keys[e.key]) { e.preventDefault(); keys[e.key](); }
+};
+
+clear();
+loadFolders().then(load).catch(e => ($("#list").innerHTML = `<p class="quiet err">Can't reach the mailbox<br>${esc(e.message)}</p>`));
+setInterval(() => { if (!document.hidden && !q) { loadFolders(); load(); } }, 60_000);
+</script>
+</body>
+</html>
