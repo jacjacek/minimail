@@ -141,18 +141,20 @@ svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width:
 .bar .back svg { width: 20px; height: 20px; }
 .tbar { display: none; }
 h1 { margin: 18px 0 22px; font: 400 26px/1.25 var(--serif); letter-spacing: -.2px; overflow-wrap: anywhere; }
-.m { margin-bottom: 26px; }
-/* an open message with another below ends well clear of it, so a conversation doesn't read as one long message */
-.m:not(.folded):has(+ .m) { margin-bottom: 72px; }
-.m.folded { margin-bottom: 4px; }
+/* each message, open or folded, starts with the sender's picture and stands well clear of the next */
+.m { margin-bottom: 36px; }
+.m .av { width: 32px; height: 32px; flex-shrink: 0; display: grid; place-items: center; border-radius: 50%; background: var(--surface2); color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .02em; line-height: 1; }
 .m.cur > .mh, .m.cur > .mrow { background: var(--surface); border-radius: var(--r); margin-inline: -8px; padding-inline: 8px; }
 .mrow { display: flex; gap: 12px; width: 100%; padding: 6px 0; min-height: var(--tap); align-items: center; text-align: left; color: var(--muted); }
 .mrow b { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (hover: hover) { .mrow:hover { color: var(--text); } }
-.mh { display: flex; flex-wrap: wrap; column-gap: 12px; align-items: baseline; cursor: default; }
+.mh { position: relative; display: flex; flex-wrap: wrap; align-content: center; column-gap: 12px; align-items: baseline; min-height: 44px; padding-left: 44px; cursor: default; }
+.m.cur > .mh { padding-left: 52px; }
+.mh .av { position: absolute; left: 0; top: 6px; }
+.m.cur > .mh .av { left: 8px; }
 .mh b { font-weight: 600; overflow-wrap: anywhere; }
 .mh .addr { color: var(--dim); font-size: 13px; flex: 1 1 120px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mto { display: flex; gap: 12px; align-items: baseline; color: var(--dim); font-size: 13px; margin: 2px 0 16px; }
+.mto { display: flex; gap: 12px; align-items: baseline; color: var(--dim); font-size: 13px; margin: 2px 0 16px 44px; }
 .mto span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mto button { white-space: nowrap; }
 /* a name you can open the card on: the sender's, and each recipient's */

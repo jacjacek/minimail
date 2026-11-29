@@ -381,20 +381,23 @@ function showThread(t) {
   const lastOpen = $$(".m:not(.folded)").at(-1);
   if (t.msgs.length > 3 && lastOpen) r.scrollTop = lastOpen.offsetTop - 56;
 }
+// Someone's picture: mail carries none, so their initials (from the name, else the address).
+const avatar = a => `<span class="av" aria-hidden="true">${esc((a?.name || a?.address || "").split(/[\s@._-]+/)
+  .filter(w => /^\p{L}/u.test(w)).slice(0, 2).map(w => w[0]).join("").toUpperCase() || "@")}</span>`;
 async function paint(t, m) {
   const el = document.querySelector(`.m[data-k="${CSS.escape(key(m))}"]`); if (!el) return;
   const k = key(m), name = m.mine ? "me" : who(m.from), cur = k == curKey ? " cur" : "";
   if (!unfolded.has(k)) {
     const open = el.childElementCount && !el.classList.contains("folded"), h = el.offsetHeight, mb = getComputedStyle(el).marginBottom;
     el.className = "m folded" + cur;
-    el.innerHTML = `<button class="mrow" data-unfold aria-expanded="false"><b>${esc(name)}</b><span class="date">${day(m.date)}</span></button>`;
+    el.innerHTML = `<button class="mrow" data-unfold aria-expanded="false">${avatar(m.from)}<b>${esc(name)}</b><span class="date">${day(m.date)}</span></button>`;
     // folding: the message shrinks to its line, so what's below moves up instead of jumping (clipped only top and bottom)
     if (open && motion.matches) el.animate([{ height: h + "px", marginBottom: mb }, { height: el.offsetHeight + "px", marginBottom: getComputedStyle(el).marginBottom }]
       .map(x => ({ ...x, clipPath: "inset(0 -20px)" })), { duration: MOVE, easing: "cubic-bezier(.2, .8, .3, 1)" });
     return;
   }
   el.className = "m" + cur + (el.classList.contains("folded") || !got[k] ? " in" : ""); // what's new under the header fades in
-  const head =`<div class="mh" data-fold><button class="who" data-who="from"><b>${esc(name)}</b></button><span class="addr">${esc(m.from?.address || "")}</span><span class="date">${long(m.date)}</span></div>`;
+  const head =`<div class="mh" data-fold>${avatar(m.from)}<button class="who" data-who="from"><b>${esc(name)}</b></button><span class="addr">${esc(m.from?.address || "")}</span><span class="date">${long(m.date)}</span></div>`;
   if (!got[k]) el.innerHTML = head + skel;
   let b;
   const here = () => showThread.id == t.id && el.isConnected;
@@ -522,7 +525,6 @@ function openCard(el, m, { hover = false } = {}) {
   if (!a?.address) return;
   closeMenus();
   const name = a.me ? "me" : a.name || "", addr = a.address, ab = sender && b?.about;
-  const initials = (a.name || addr).split(/[\s@._-]+/).filter(w => /^\p{L}/u.test(w)).slice(0, 2).map(w => w[0]).join("").toUpperCase() || "@";
   const rows = [];
   const fake = a.name?.match(/[^\s<>()"']+@[^\s<>()"']+\.\w+/)?.[0]; // "PayPal service@paypal.com" <x@elsewhere>
   if (fake && fake.toLowerCase() != addr.toLowerCase()) rows.push(["Careful", "The name shows a different address than the one this came from", true]);
@@ -535,7 +537,7 @@ function openCard(el, m, { hover = false } = {}) {
   if (ab?.mailer) rows.push(["Sent with", ab.mailer]);
   if (ab?.org) rows.push(["Organization", ab.org]);
   if (!a.me) rows.push(["History", "…"]);
-  c.innerHTML = `<div class="ch"><span class="av" aria-hidden="true">${esc(initials)}</span><div class="cn">${name ? `<b>${esc(name)}</b>` : ""}<span>${esc(addr)}</span></div></div>
+  c.innerHTML = `<div class="ch">${avatar(a)}<div class="cn">${name ? `<b>${esc(name)}</b>` : ""}<span>${esc(addr)}</span></div></div>
     ${rows.length ? `<dl>${rows.map(([k, v, bad]) => `<dt>${k}</dt><dd${k == "History" ? ' class="hist"' : ""}${bad ? ' class="err"' : ""}>${esc(v)}</dd>`).join("")}</dl>` : ""}
     <div class="cacts">${a.me ? "" : '<button data-c="write">Write</button>'}<button data-c="copy">Copy address</button>${a.me ? "" : '<button data-c="find">Find mail</button>'}${sender && b?.unsubscribe ? '<button data-c="unsub">Unsubscribe</button>' : ""}</div>`;
   c.className = sheet ? "sheet" : ""; c.hidden = false;
