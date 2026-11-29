@@ -1,205 +1,146 @@
-# minimail
+# <img src="public/icon-192.png" width="44" height="44" align="center" alt=""> minimail
 
-A quiet, keyboard-first mail client that runs in your browser.
+A quiet, keyboard-first mail client that runs in your browser. Your inbox updates as mail arrives, replies stay together, and drafts live in your mailbox so you can finish them in another app.
 
-minimail is one HTML page and a small TypeScript core that talks to your mailbox over IMAP and SMTP. Run it on your Mac with [Bun](https://bun.sh), or deploy it to [Cloudflare Workers](https://workers.cloudflare.com) and open it anywhere. It defaults to iCloud Mail, including custom domains on iCloud+, and works with any IMAP/SMTP provider.
-
-The page has three calm columns (folders, conversations, reader) with no lines, no badges and no colors except for errors. On a tablet or a narrow window the folders slide in from the side; on a phone you get one view at a time, with the back gesture, swipes and a bar of actions under your thumb. Add it to the Home Screen and it runs like an app.
-
-## Features
-
-- **Conversations.** Messages are grouped by `Message-ID`, `In-Reply-To` and `References` (with a subject fallback for replies whose original is missing). Your own replies from Sent appear in place, older messages fold to a single line, and quoted history hides behind `···`.
-- **Attachments, both ways.** Attach with the button, drag and drop, or paste. Images in received mail show as thumbnails; images and PDFs open in the browser; everything else downloads. Forwarding keeps the original attachments.
-- **Drafts on the server.** Everything you write is saved to your Drafts folder a moment after you stop typing, and attachments upload as soon as you add them. Close the composer and pick it up later, on any device or in any mail app.
-- **Search** across subject, sender, recipients and body (server-side IMAP search), with filters and a search across every folder (see [Search](#search)).
-- **A preview of each message** under its subject, and *Show more* for older mail.
-- **Quick actions.** Archive, delete, mark read/unread and star right on the list row (on hover), or swipe on a phone: left archives, right toggles read. Hold a row (or right-click it) for star, move, spam and select. Pick several with `x`, shift-click or ⌘-click and act on all of them.
-- **Undo.** Archiving, deleting, moving and spam can be undone from the notice or with `z`. Sending waits five seconds, so it can be undone too.
-- **Move to any folder**, spam / not spam, and *Mark all as read*.
-- **Send from your aliases.** A reply goes out from the address the mail came to.
-- **Address suggestions** from the people you write to and hear from.
-- **Light formatting.** `**bold**`, links and `- ` lists (the buttons type them for you); a message that uses them also goes out as HTML.
-- **A signature**, kept in the browser.
-- **Unsubscribe** in one click where the sender supports it (RFC 8058), otherwise it opens their page or writes the email. **Show original** gives you the raw source.
-- **Calendar invitations** show the event with *Accept* and *Decline*; the organizer gets a proper reply.
-- **Instant reading.** The messages at the top of the list are fetched ahead in batches (one IMAP command per folder), and everything fetched is kept in the browser (IndexedDB, the last 600 messages), so opening and switching conversations takes no round trip, after a reload too. A message still on its way shows placeholder lines.
-- **Works offline-ish.** The last list shows at once from the browser, and fresh data follows; without a connection you see what was there before, and a draft the server couldn't take is kept in the browser.
-- **Send later.** Pick a time in the composer; the draft waits in Drafts and minimail sends it then, even with every tab closed.
-- **Snooze.** A conversation leaves the list and comes back to the Inbox, unread, when you want it (`b`).
-- **Live.** The server watches your Inbox (IMAP IDLE) and the page updates the moment mail arrives.
-- **Notifications** on your phone or computer, even with minimail closed, and the unread count on the app icon. The push carries no content: your device asks minimail what's new.
-- **Passkeys.** Sign in with Face ID, Touch ID or your phone. Settings lists every signed-in device, and you can sign any of them out.
-- **Several accounts**, side by side in the sidebar.
-- **Replies that thread elsewhere too.** Reply, reply all and forward set proper `In-Reply-To` / `References` headers.
-- **Private by default.** HTML mail renders in a sandboxed iframe with a strict CSP: no scripts, and remote (tracking) images stay blocked until you click *Show*.
-- **Light and dark** themes that follow your system, refresh every 60 seconds or by pulling the list down, and dates in Polish.
+Run it locally with Bun or host it on Cloudflare Workers. It connects over IMAP and SMTP, with iCloud Mail as the default.
 
 ## Run it locally
 
-You need [Bun](https://bun.sh) 1.1 or newer.
+Install [Bun](https://bun.sh) 1.1 or newer, then clone the repository and copy the settings file.
 
 ```bash
 git clone https://github.com/jacjacek/minimail.git
 cd minimail
 bun install
-cp .env.example .env   # then fill it in
-bun minimail.ts        # → http://localhost:8025
+cp .env.example .env
 ```
 
-Bound to `127.0.0.1` (the default), the local server needs no password: only your own machine can reach it. Sessions, passkeys, notification devices and scheduled jobs are kept in `.minimail/data.json` (git-ignored).
+Set `EMAIL` and `PASSWORD` in `.env`. For iCloud, use an app-specific password. Replace the example `FROM` address with your own, or remove it to send from `EMAIL`.
 
-### iCloud setup
+Run `bun start` and open [localhost:8025](http://localhost:8025). By default, only your computer can reach it.
 
-1. Go to [account.apple.com](https://account.apple.com) → **Sign-In and Security** → **App-Specific Passwords** and create one (e.g. "minimail").
-2. In `.env`, set:
-   - `EMAIL`: your Apple ID / iCloud address
-   - `PASSWORD`: the app-specific password (not your Apple ID password)
-   - `FROM` (optional): the sender shown to recipients, e.g. `"Your Name <you@yourdomain.com>"` for a custom domain
-   - `ALIASES` (optional): your other addresses (iCloud+ custom-domain addresses, `@icloud.com` aliases). Your own messages from them show as "me", and you can send from them
+<details>
+<summary><a name="icloud-setup"></a>iCloud, aliases and other mailbox settings</summary>
 
-## Deploy to Cloudflare Workers
+For iCloud, open **Sign-In and Security → App-Specific Passwords** in your [Apple Account](https://account.apple.com). Create a password for minimail and use it as `PASSWORD`.
 
-The page is served as a static asset. `/api/*` passes the sign-in check in the Worker and is then handled by a single Durable Object, which keeps the IMAP connection open between requests and closes it after a quiet minute.
+<a name="configuration"></a>
 
-1. Put your domain in `wrangler.jsonc` (`routes` → `pattern`). Its DNS must be on Cloudflare; the record and certificate are created for you.
-2. Deploy and add the secrets:
+| Setting | What to use |
+| --- | --- |
+| `EMAIL`, `PASSWORD` | Your IMAP and SMTP login |
+| `FROM` | Sender address, optionally with a display name. Defaults to `EMAIL`. |
+| `ALIASES` | Comma-separated addresses your provider lets you send from, including iCloud+ custom-domain addresses. Replies use the address the message came to. |
+| `IMAP_HOST`, `IMAP_PORT` | Default to `imap.mail.me.com` and `993` (TLS) |
+| `SMTP_HOST`, `SMTP_PORT` | Default to `smtp.mail.me.com` and `587` (STARTTLS). Port `465` uses TLS. |
+| `NAME` | Account name in the sidebar. Defaults to `EMAIL`. |
+| `HOST`, `PORT` | Local listening address and port. Default to `127.0.0.1` and `8025`. |
+| `APP_PASSWORD` | Password for signing in to minimail. Required on Cloudflare and when listening beyond loopback. |
+| `DATA_DIR` | Local storage directory for sessions, passkeys, notification devices and scheduled jobs. Defaults to `.minimail`. |
+| `SMTP_DEBUG` | Set to `1` for SMTP logs when diagnosing send errors. |
+
+For another mailbox, add `EMAIL_2` and `PASSWORD_2`. You can suffix the sender, alias, name and mail server settings the same way, up to account 9. See [.env.example](.env.example).
+
+<a name="deliverability"></a>
+
+For a custom sender domain, iCloud signs outgoing mail with DKIM. To publish a monitoring-only DMARC policy, add a TXT record at `_dmarc.yourdomain.com` with the value `v=DMARC1; p=none`.
+
+</details>
+
+<details>
+<summary><a name="deploy-to-cloudflare-workers"></a>Deploy to Cloudflare Workers</summary>
+
+1. Use a domain whose DNS is on Cloudflare. Set the custom domain under `routes` in [wrangler.jsonc](wrangler.jsonc).
+2. Deploy the Worker and set the mailbox credentials and minimail sign-in password.
 
    ```bash
    bunx wrangler deploy
    bunx wrangler secret put EMAIL
    bunx wrangler secret put PASSWORD
-   bunx wrangler secret put FROM
-   bunx wrangler secret put ALIASES
-   bunx wrangler secret put APP_PASSWORD   # the password you'll sign in with
+   bunx wrangler secret put APP_PASSWORD
    ```
 
-3. Open your domain and sign in. A sign-in lasts a year; **Settings** lists your devices and signs any of them out. There's no separate key to set up for notifications: minimail makes its own on first use.
+3. Set any optional mailbox settings the same way, then open your domain and sign in. For local Worker development, put the same values in `.dev.vars` and run `bunx wrangler dev`.
 
-`bunx wrangler dev` runs the Worker locally in workerd. Put the same variables in `.dev.vars` for that.
+GitHub Actions checks every push and pull request. Pushes to `master` also deploy when the repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are configured.
 
-## Configuration
+</details>
 
-| Variable | Default | Description |
-|---|---|---|
-| `EMAIL` | (required) | Login for IMAP and SMTP |
-| `PASSWORD` | (required) | Password for IMAP and SMTP (app-specific password on iCloud) |
-| `FROM` | `EMAIL` | Sender address for outgoing mail |
-| `ALIASES` | (unset) | Other addresses that are you, comma-separated (`Name <a@b.c>` works too). Offered as senders, so list only addresses your provider lets you send from |
-| `MAX_ATTACHMENTS_MB` | `20` | Largest total size of a message's attachments (iCloud refuses bigger mail) |
-| `APP_PASSWORD` | (unset) | Sign-in password. Required on Cloudflare and whenever the local server listens beyond `127.0.0.1` |
-| `IMAP_HOST` / `IMAP_PORT` | `imap.mail.me.com` / `993` | IMAP server (TLS on 993) |
-| `SMTP_HOST` / `SMTP_PORT` | `smtp.mail.me.com` / `587` | SMTP server (STARTTLS on 587, TLS on 465) |
-| `HOST` / `PORT` | `127.0.0.1` / `8025` | Where the local server listens |
-| `NAME` | `EMAIL` | The account's name in the sidebar, when there are several |
-| `EMAIL_2`, `PASSWORD_2`, … | (unset) | More accounts: any setting above with `_2` … `_9` |
-| `DATA_DIR` | `.minimail` | Where the local server keeps sessions and scheduled jobs |
-| `SMTP_DEBUG` | (unset) | Set to `1` to log the SMTP conversation (login hidden) and return it with send errors |
+## Using minimail
 
-### Deliverability
+Press `/` to search, `c` to compose or `?` to see all shortcuts. On a phone, choose **Add to Home Screen** to open minimail as an app.
 
-If you send from your own domain, give it a DMARC record. iCloud signs your mail with DKIM, so with DMARC in place it passes even where SPF can't (for example mail you send to yourself, which iCloud routes through internal servers). A safe start:
+<details>
+<summary><a name="features"></a>Reading, composing and organizing mail</summary>
 
-```
-_dmarc.yourdomain.com  TXT  "v=DMARC1; p=none"
-```
+- Read a conversation with your sent replies in place. Older messages collapse to one line and quoted history folds behind `···`. Search across folders or use **Show original** to inspect a message.
+- Drop or paste attachments into a draft. Forwarding keeps them. Images and PDFs open in the browser, and other files download. The total attachment limit is 20 MB per message.
+- Compose with address suggestions, aliases, bold text, links, lists and a signature. **Send later** schedules a draft even if you close every tab. For an immediate send, you have five seconds to undo.
+- Archive, move, delete or mark conversations as spam individually or in batches. Press `z` to undo. Snooze a conversation to bring it back to the inbox unread at a time you choose.
+- Accept or decline calendar invitations from the reader. Unsubscribe there too when the sender provides an unsubscribe option.
 
-## Keyboard shortcuts
+</details>
 
-| Key | Action |
-|---|---|
-| `j` / `k` (or `↓` / `↑`) | Next / previous conversation |
-| `n` / `p` | Next / previous message in the conversation |
-| `o` | Open or fold that message |
-| `e` | Archive |
-| `#` / `⌫` | Delete |
-| `!` | Spam / not spam |
-| `v` | Move to… |
-| `s` | Star / unstar |
-| `b` | Snooze |
-| `u` | Mark read / unread |
-| `x` | Select (shift-click selects a range); actions then apply to all selected |
-| `z` | Undo |
+<details>
+<summary><a name="keyboard-shortcuts"></a>Keyboard shortcuts and search filters</summary>
+
+| Keys | Action |
+| --- | --- |
+| `j` / `k` or `↓` / `↑` | Next / previous conversation |
+| `n` / `p`, then `o` | Step between messages, then expand or fold one |
+| `e` / `#` or `⌫` | Archive / delete |
+| `v` / `!` / `b` | Move / mark as spam or not spam / snooze |
+| `s` / `u` / `x` | Toggle star / read status / selection. Shift-click selects a range. |
 | `r` / `a` / `f` | Reply / reply all / forward |
-| `c` | New message |
-| `/` | Search |
 | `g` then `i` / `s` / `d` / `a` | Go to Inbox / Sent / Drafts / Archive |
-| `⌘K` | Command palette |
-| `⌘↵` | Send |
-| `⌘B` / `⌘K` | Bold / link, while writing |
-| `?` | All shortcuts |
-| `Esc` | Close the conversation, or close the composer (the draft is kept) |
+| `⌘K` | Open the command palette |
+| `⌘B` / `⌘K` / `⌘↵` | Bold / insert link / send while composing |
+| `Esc` | Close the conversation or composer. Drafts are kept. |
 
-## Search
+<a name="search"></a>
 
-Plain words are searched in the subject, sender, recipients and body. Add filters to narrow it down:
+Search looks in the subject, sender, recipients and body. Try `in:all from:anna has:attachment newer:7d` to find recent mail from Anna with files.
 
-| Filter | Finds |
-|---|---|
-| `from:anna` `to:bob` `subject:"umowa najmu"` | Sender, recipient, subject |
-| `is:unread` `is:read` `is:starred` `is:answered` | State |
-| `has:attachment` | Messages with files |
-| `after:2026-01-01` `before:2026-06` `newer:7d` `older:1y` | Dates (`d`, `w`, `m`, `y`) |
-| `larger:5M` `smaller:100K` | Size |
-| `in:sent` `in:archive` `in:Work` | Another folder |
-| `in:all` | Every folder except Drafts, Trash and Spam |
+| Filter | Examples |
+| --- | --- |
+| Sender, recipient or subject | `from:anna`, `to:bob`, `subject:"umowa najmu"` |
+| State and attachments | `is:unread`, `is:read`, `is:starred`, `is:answered`, `has:attachment` |
+| Date and size | `after:2026-01-01`, `before:2026-06`, `newer:7d`, `older:1y`, `larger:5M`, `smaller:100K` |
+| Folder | `in:sent`, `in:Work`, or `in:all` for every folder except Drafts, Trash and Spam |
 
-## On a phone or tablet
+</details>
 
-Open your minimail address in Safari (or Chrome) and choose **Add to Home Screen**. It then opens full screen, keeps you signed in, and can show notifications and the unread count on its icon (on iPhone and iPad only once it's on the Home Screen, iOS 16.4 or newer). Turn notifications on in **Settings** (the person icon); they arrive even when minimail is closed.
+<details>
+<summary><a name="on-a-phone-or-tablet"></a>Phone gestures and notifications</summary>
 
-- Swipe a conversation left to archive it, right to mark it read or unread; hold it for more.
-- Pull the list down to refresh.
-- Back gestures and the Android back button go back a step: conversation → list → folders.
+In the inbox, swipe left to archive or right to toggle read status. Hold a conversation for more actions. Pull down to refresh. The back gesture or Android back button takes you from the reader to the list, then to folders.
 
-## How it fits together
+Turn on notifications in **Settings** to see new mail and the unread badge even when minimail is closed. On iPhone and iPad, add minimail to the Home Screen first (iOS or iPadOS 16.4 or newer).
 
-```
-public/index.html   the page: its markup and styles
-public/app.js       the interface: folders, the list, the reader, menus, keys, touch
-public/compose.js   writing: drafts, attachments, sending (and undoing it), send later, address suggestions
-public/net.js       the server's API, what the browser keeps (localStorage), push and passkeys
-public/lib.js       what only computes: dates, quoting, replies, matching (tested in test/page.test.ts)
-public/sw.js        service worker: installable app, notifications, the page and its scripts for offline starts
-public/_headers     security headers for the page (Cloudflare reads it; the local server applies it too)
-src/core.ts         IMAP/SMTP: folders, conversations, previews, messages, drafts, sending, undo, snooze, IDLE
-src/search.ts       search filters → IMAP SEARCH
-src/format.ts       light formatting (**bold**, links, lists) turned into HTML for sending
-src/ics.ts          calendar invitations: reading them and writing the reply
-src/api.ts          the mail part of the JSON API (web-standard Request/Response)
-src/http.ts         JSON answers and errors, shared by the API, sign-in and push
-src/auth.ts         sign-in: password with a limit on wrong tries, passkeys, sessions
-src/push.ts         Web Push without content, with its own VAPID key
-src/app.ts          accounts, scheduled jobs (send later, snooze), live updates; everything behind /api
-src/store.ts        where that state lives: the Durable Object's storage, or a JSON file locally
-src/headers.ts      reads public/_headers, for the local server and the Worker
-src/worker.ts       Cloudflare entry: the page (a fresh CSP nonce for each load), static files, one Durable Object (IMAP connections, storage, alarm)
-minimail.ts         local entry: Bun.serve on 127.0.0.1:8025
-test/               bun test: threading, search, sign-in and passkeys, jobs, push, the page's own logic
-```
+</details>
 
-Drafts are real messages in your Drafts folder. Each save appends a new version and removes the previous one, keeping the same `Message-ID`. Attachments are passed around by reference (folder, UID, index), so a draft's files are copied on the server instead of being uploaded again.
+## Development
 
-## Checks
+<a name="checks"></a>
 
-```bash
-bun run check   # types, tests and a Worker build
-```
+Run `bun run check` for TypeScript checks, tests and a dry-run Worker build.
 
-GitHub Actions runs the same on every push. Pushes to `main` then deploy to Cloudflare, once the repository has `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets (until then the deploy step is skipped).
+<details>
+<summary><a name="how-it-fits-together"></a>Code and storage</summary>
 
-## Design
+- <a name="design"></a>[public/](public/) holds the single-page interface, composer and service worker. The desktop layout has three columns for folders, conversations and the reader. On a phone you see one view at a time. Light and dark themes follow the system.
+- [src/core.ts](src/core.ts) talks to IMAP and SMTP. Saving a draft replaces the previous version in Drafts and keeps its message ID. The server copies existing attachments when you save.
+- [src/app.ts](src/app.ts) handles accounts, sign-in, live updates, snooze and scheduled sends. [minimail.ts](minimail.ts) runs it locally with Bun. On Cloudflare, [src/worker.ts](src/worker.ts) serves the page and routes the API to a Durable Object that manages the mail connection and scheduled jobs.
+- The browser remembers folder lists and up to 600 fetched messages for offline reading. If the server is unavailable while you write, the browser keeps a copy of the draft.
 
-minimail follows a few strict rules: one background everywhere, no lines or borders, one color (reserved for errors), actions are words, icons only on controls without a label, and a pale surface only for the selection and the places you act on. Only things that float above the content (the composer, toasts) get their own background and shadow.
+</details>
 
-## Security notes
+<details>
+<summary><a name="security-notes"></a>Security and privacy</summary>
 
-- Your mailbox password stays on the server (`.env` locally, Worker secrets on Cloudflare) and never reaches the browser.
-- `.env` and `.dev.vars` are git-ignored. Never commit them.
-- Sign-ins are random session tokens (only their hash is stored), so you can sign out one device without changing the password. The cookie is `HttpOnly`, `Secure` and `SameSite=Strict`, and requests from other origins are refused.
-- Wrong passwords are limited to 5 per address in 15 minutes and 30 in total per hour. Passkeys keep working while the limit is on.
-- The page is served with a strict Content-Security-Policy (scripts only from its own files and Cloudflare Web Analytics; on Cloudflare, the scripts Cloudflare adds to the page carry a nonce that changes with every load), `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`, so links in mail don't tell anyone where you read it.
-- Reading a message changes nothing on the server by itself; the page marks it read with a separate request.
-- Notifications carry no content. Apple's, Google's or Mozilla's push servers only see that something happened.
-- Mail HTML can't run scripts, submit forms or load remote content unless you allow images for that message.
-- The browser keeps the last list of each folder (senders, subjects, previews) in `localStorage` so the page opens instantly. *Sign out* clears it.
-- One-click unsubscribe is a POST from the server to the sender's `https` address; addresses that look local (IP literals, `localhost`, `.local`) are refused. Attachments open in the browser only for images and PDFs; everything else is served as a download with `nosniff`.
+- Mailbox credentials stay on the server in `.env` or Cloudflare secrets. Both `.env` and `.dev.vars` are git-ignored.
+- Sign in with a password or register a passkey. Sessions last a year and can be revoked individually in **Settings**. The server stores only token hashes and limits repeated password attempts. HTTPS session cookies use `HttpOnly`, `Secure` and `SameSite=Strict`.
+- HTML mail renders in a sandbox. Scripts and forms are blocked. Remote images stay off until you choose **Show** for that message.
+- Push notifications carry no message content. Your device fetches the sender and subject directly from minimail.
+
+</details>
