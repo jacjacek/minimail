@@ -159,11 +159,12 @@ function pickFolder(p) {
 
 // ---- the list of conversations ----
 export async function load({ round = 0 } = {}) {
-  const at = f + "\n" + q;
+  const at = f + "\n" + q, asked = ++ticket;
   try {
     // The list comes at once; previews the server hasn't fetched yet follow, the top of the list first, as it's asked again.
     const d = await api(`/api/threads?${q$({ f, q, n: want, wait: 0 })}`);
     if (at != f + "\n" + q) return;
+    overlay(d.list, at, asked);
     const was = current(), shown = new Map(threads.map(t => [t.id, t]));
     // A preview already on screen stays while the server fetches it again (after a restart, before it has them back).
     for (const t of d.list) {
@@ -174,7 +175,7 @@ export async function load({ round = 0 } = {}) {
     const top = shown.size ? d.list.findIndex(t => shown.has(t.id)) : -1, fresh = top > 0 ? d.list.slice(0, top).map(t => t.id) : [];
     threads = d.list; more = d.more; ready = true; filling = !!d.pending && round < 3;
     if (filling) setTimeout(() => at == f + "\n" + q && load({ round: round + 1 }));
-    if (!q && want == 100) store.set("threads:" + f, { list: threads, more });
+    keep();
     for (const id of checked) if (!byId(id)) checked.delete(id);
     render(); moveRows(fresh, true);
     const now = current();
@@ -186,6 +187,24 @@ export async function load({ round = 0 } = {}) {
     if (!threads.length) $("#list").innerHTML = `<p class="quiet err">${esc(e.message)}</p>`; else toast(e.message, { err: true });
   }
 }
+const keep = () => { if (!q && want == 100) store.set("threads:" + f, { list: threads, more }); };
+// Moves this page made that a list from the server may not show yet: one asked for before the server had done the move
+// (a reload from live updates, previews coming in) would put an archived conversation back, or take an undone one away.
+// id → { at: the list it was in, gone, or back at i as t; done: the ticket when the server had it }. A list asked for
+// after that knows; until then, lists coming back are corrected.
+let ticket = 0;
+const pending = new Map();
+function overlay(list, at, asked) {
+  for (const [id, p] of pending) {
+    if (p.done && asked > p.done) { pending.delete(id); continue; }
+    if (p.at != at) continue;
+    const j = list.findIndex(t => t.id == id);
+    if (p.gone) { if (j >= 0) list.splice(j, 1); }
+    else if (j < 0) list.splice(Math.min(p.i, list.length), 0, p.t);
+  }
+}
+const expect = (ts, p) => ts.map(([i, t]) => { const e = { at: f + "\n" + q, i, t, ...p }; pending.set(t.id, e); return e; });
+const settle = (es, ok) => { for (const e of es) if (pending.get(e.t.id) == e) ok ? (e.done = ++ticket) : pending.delete(e.t.id); };
 // filling: previews are on their way (preview null: not fetched yet); waiting: rows that showed a placeholder for one.
 let filling = false, waiting = new Set();
 function render() {
@@ -515,17 +534,25 @@ async function leave(ids) {
 // Takes conversations off the list; when the open one goes, the next one opens (on a phone: back to the list).
 // Answers where each one was, so undo can put them back.
 function remove(ts) {
-  const shown = ts.find(t => t.id == sel), i = threads.indexOf(shown);
+  const shown = ts.find(t => t.id == sel), i = threads.indexOf(shown), stays = t => !ts.includes(t);
   const removed = ts.map(t => [threads.indexOf(t), t]).filter(([j]) => j >= 0);
   for (const t of ts) checked.delete(t.id);
-  threads = threads.filter(t => !ts.includes(t));
+  // The next one is the one below it that stays (several may go at once), or else the one above.
+  const n = shown && (threads.slice(i + 1).find(stays) || threads.slice(0, i).findLast(stays));
+  threads = threads.filter(stays);
   if (shown) {
     if (isPhone()) { sel = null; back(); }
-    else { const n = threads[i] || threads[i - 1]; n ? open(n.id) : clear(); }
+    else n ? open(n.id) : clear();
   }
+  removed.open = shown && !isPhone() ? { id: shown.id, then: sel } : null;
   return removed;
 }
+// Conversations put back by undo get new UIDs where they land; until the list from the server says which, an action
+// on one of them waits for it.
+const settling = new Map(); // id → promise
 async function act(ids, a, to, { say = false } = {}) {
+  const wait = ids.map(id => settling.get(id)).filter(Boolean);
+  if (wait.length) await Promise.all(wait);
   let ts = ids.filter(id => !leaving.has(id)).map(byId).filter(Boolean); if (!ts.length) return;
   if (a == "archive" && f == path("\\Archive")) return;
   const move = ["archive", "trash", "spam", "notspam", "move"].includes(a);
@@ -534,7 +561,8 @@ async function act(ids, a, to, { say = false } = {}) {
     const here = t.msgs.filter(m => m.here), latest = here.at(-1) || t.msgs.at(-1);
     return { star: [latest], unstar: t.msgs.filter(m => m.flagged), unseen: [latest], seen: t.msgs.filter(m => !m.seen) }[a] || here;
   });
-  const removed = move ? remove(ts) : [];
+  const removed = move ? remove(ts) : [], gone = expect(removed, { gone: true });
+  if (move) keep();
   if (!move) {
     for (const t of ts) {
       for (const m of t.msgs) if (items.includes(m)) { if (a == "seen" || a == "unseen") m.seen = a == "seen"; else m.flagged = a == "star"; }
@@ -547,21 +575,31 @@ async function act(ids, a, to, { say = false } = {}) {
   try {
     const r = await api("/api/act", { items: items.map(({ f, uid }) => ({ f, uid })), act: a, to });
     const n = ts.length > 1 ? ` (${ts.length})` : "";
+    settle(gone, true);
     if (move) {
       const label = a == "move" ? `Moved to ${fname(to)}` : a == "trash" && r.gone ? "Deleted for good" : DONE[a];
-      offerUndo(label + n, r.undo?.length ? async () => {
-        for (const [i, t] of removed.sort((x, y) => x[0] - y[0])) threads.splice(i, 0, t);
-        render(); moveRows(removed.map(([, t]) => t.id), true); // they open up again where they were
-        try { for (const u of r.undo) await api("/api/act", { items: u.uids.map(uid => ({ f: u.f, uid })), act: "move", to: u.to }); }
-        catch (e) { toast(e.message, { err: true }); }
-        load(); loadFolders().catch(() => {});
+      offerUndo(label + n, r.undo?.length ? () => {
+        // They open up again where they were (if they're still off the list: one that came back meanwhile stays put).
+        const back = removed.filter(([, t]) => !byId(t.id)).sort((x, y) => x[0] - y[0]); if (!back.length) return;
+        for (const [i, t] of back) threads.splice(Math.min(i, threads.length), 0, t);
+        const es = expect(back, {}), o = removed.open;
+        if (o && sel == o.then && back.some(([, t]) => t.id == o.id)) open(o.id); else render(); // the one you had open, open again
+        moveRows(back.map(([, t]) => t.id), true); keep();
+        const done = (async () => {
+          let ok = true;
+          try { for (const u of r.undo) await api("/api/act", { items: u.uids.map(uid => ({ f: u.f, uid })), act: "move", to: u.to }); }
+          catch (e) { ok = false; toast(e.message, { err: true }); }
+          settle(es, ok); await load(); loadFolders().catch(() => {});
+        })();
+        for (const [, t] of back) settling.set(t.id, done);
+        done.finally(() => { for (const [, t] of back) if (settling.get(t.id) == done) settling.delete(t.id); });
       } : null);
     } else if (say) {
       const opposite = { seen: "unseen", unseen: "seen", star: "unstar", unstar: "star" }[a];
       offerUndo({ seen: "Marked as read", unseen: "Marked as unread", star: "Starred", unstar: "Unstarred" }[a] + n, () => act(ids, opposite));
     }
     loadFolders().catch(() => {});
-  } catch (e) { toast(e.message, { err: true }); load(); }
+  } catch (e) { settle(gone, false); toast(e.message, { err: true }); load(); }
 }
 // Toggles act on the whole group: if any is unread, all become read (and likewise for stars).
 function toggle(kind, ids = targets()) {
