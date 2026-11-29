@@ -2,7 +2,7 @@
 // the server and this browser's storage in net.js, and everything that only computes in lib.js.
 import { closeCompose, editDraft, form, format, offerBackups, signature, write } from "./compose.js";
 import {
-  $, $$, answer, attRefs, cycle, day, esc, eventSpan, fuzzy, linkify, localInput, long, morning, q$, quickTimes, size, splitQuote, when, who,
+  $, $$, answer, attRefs, cycle, day, esc, eventSpan, full, fuzzy, linkify, LOCALE, localInput, long, morning, q$, quickTimes, size, splitQuote, when, who,
 } from "./lib.js";
 import { acct, addPasskey, api, hooks, passkeyLogin, pushable, pushOff, pushOn, setAcct, store } from "./net.js";
 
@@ -287,7 +287,7 @@ function showThread(t) {
   </article>
   <nav class="tbar" aria-label="Actions">${archive ? "" : '<button data-act="archive">Archive</button>'}<button data-act="trash">Delete</button><button data-r="reply">Reply</button><button data-cmd="threadmenu">More</button></nav>`;
   t.msgs.forEach(m => paint(t, m));
-  const r = $("#reader"); r.scrollTop = 0;
+  const r = $("#reader"); r.scrollTop = 0; closeCard();
   const lastOpen = $$(".m:not(.folded)").at(-1);
   if (t.msgs.length > 3 && lastOpen) r.scrollTop = lastOpen.offsetTop - 56;
 }
@@ -304,7 +304,7 @@ async function paint(t, m) {
     return;
   }
   el.className = "m" + cur + (el.classList.contains("folded") || !got[k] ? " in" : ""); // what's new under the header fades in
-  const head =`<div class="mh" data-fold><b>${esc(name)}</b><span class="addr">${esc(m.from?.address || "")}</span><span class="date">${long(m.date)}</span></div>`;
+  const head =`<div class="mh" data-fold><button class="who" data-who="from"><b>${esc(name)}</b></button><span class="addr">${esc(m.from?.address || "")}</span><span class="date">${long(m.date)}</span></div>`;
   if (!got[k]) el.innerHTML = head;
   let b;
   try { b = await body(m); } catch (e) { el.innerHTML = head + `<p class="err">${esc(e.message)}</p>`; return; }
@@ -312,11 +312,11 @@ async function paint(t, m) {
     m.seen = true; t.unread = t.msgs.filter(x => !x.seen).length; render();
     api("/api/act", { items: [{ f: m.f, uid: m.uid }], act: "seen" }).then(() => loadFolders(), () => {});
   }
-  const to = [...b.to, ...b.cc].map(a => (a.me ? "me" : who(a))).join(", ");
+  const to = [...b.to, ...b.cc].map((a, i) => `<button class="who" data-who="${i}">${esc(a.me ? "me" : who(a))}</button>`).join(", ");
   const imgs = b.attachments.filter(a => a.view && a.type.startsWith("image/"));
   const files = b.attachments.filter(a => !imgs.includes(a));
   const url = (a, view) => `/api/att?${q$({ f: b.f, uid: b.uid, i: a.i, a: acct })}${view ? "&view" : ""}`;
-  el.innerHTML = `${head}<div class="mto"><span>to ${esc(to || "—")}</span>${b.unsubscribe ? '<button data-unsub>Unsubscribe</button>' : ""}</div>${inviteCard(b)}<div class="bd"></div>
+  el.innerHTML = `${head}<div class="mto"><span>to ${to || "—"}</span>${b.unsubscribe ? '<button data-unsub>Unsubscribe</button>' : ""}</div>${inviteCard(b)}<div class="bd"></div>
     <div class="thumbs">${imgs.map(a => `<a href="${url(a, 1)}" data-image title="${esc(a.name)}"><img src="${url(a, 1)}" alt="${esc(a.name)}" loading="lazy"></a>`).join("")}</div>
     <div class="atts">${files.map(a => `<a class="chip" href="${url(a, a.view)}" ${a.view ? 'target="_blank"' : "download"}>`
       + `<span class="nm">${esc(a.name)}</span><span class="sz">${size(a.size)}</span></a>`).join("")}</div>
@@ -392,6 +392,94 @@ async function rsvp(b, accept) {
     const t = current(), m = t?.msgs.find(x => key(x) == key(b)); if (m) paint(t, m);
   } catch (e) { toast(e.message, { err: true }); }
 }
+
+// ---- the card on a name: who it is, what the headers say about how the message got here, what you can do ----
+// A click opens it (a tap: a sheet from the bottom on a phone); with a mouse, resting on the name for a moment does too,
+// and it goes again when the pointer leaves both. A click on a card that opened that way keeps it open.
+const FAILED = ["fail", "softfail", "permerror"];
+const and = l => (l.length > 1 ? l.slice(0, -1).join(", ") + " and " + l.at(-1) : l[0]);
+// "DMARC failed · SPF and DKIM passed": bad when DMARC failed, or something failed and DMARC didn't pass to make up for it.
+function checksOf(ab) {
+  const all = [["SPF", ab.spf], ["DKIM", ab.dkim], ["DMARC", ab.dmarc]].filter(x => x[1]); if (!all.length) return null;
+  const failed = all.filter(x => FAILED.includes(x[1])).map(x => x[0]), passed = all.filter(x => x[1] == "pass").map(x => x[0]);
+  const other = all.filter(x => x[1] != "pass" && !FAILED.includes(x[1])).map(x => `${x[0]} ${x[1]}`);
+  return { text: [failed.length && `${and(failed)} failed`, passed.length && `${and(passed)} passed`, ...other].filter(Boolean).join(" · "),
+    bad: ab.dmarc == "fail" || (failed.length > 0 && ab.dmarc != "pass") };
+}
+const cardState = { el: null, pinned: false, open: 0, close: 0 };
+function closeCard() {
+  clearTimeout(cardState.open); clearTimeout(cardState.close);
+  $("#card").hidden = true; cardState.el = null; cardState.pinned = false;
+}
+function openCard(el, m, { hover = false } = {}) {
+  const c = $("#card"), sheet = isPhone() || (matchMedia("(pointer: coarse)").matches && narrowMQ.matches);
+  if (cardState.el == el && !c.hidden) { if (!hover && !cardState.pinned) pinCard(sheet); return; }
+  const b = got[key(m)], sender = el.dataset.who == "from";
+  const a = sender ? b?.from || m.from : (b ? [...b.to, ...b.cc] : [])[Number(el.dataset.who)];
+  if (!a?.address) return;
+  closeMenus();
+  const name = a.me ? "me" : a.name || "", addr = a.address, ab = sender && b?.about;
+  const initials = (a.name || addr).split(/[\s@._-]+/).filter(w => /^\p{L}/u.test(w)).slice(0, 2).map(w => w[0]).join("").toUpperCase() || "@";
+  const rows = [];
+  const fake = a.name?.match(/[^\s<>()"']+@[^\s<>()"']+\.\w+/)?.[0]; // "PayPal service@paypal.com" <x@elsewhere>
+  if (fake && fake.toLowerCase() != addr.toLowerCase()) rows.push(["Careful", "The name shows a different address than the one this came from", true]);
+  if (sender && b?.replyTo?.address && b.replyTo.address.toLowerCase() != addr.toLowerCase()) rows.push(["Reply to", full(b.replyTo)]);
+  if (ab?.sender) rows.push(["Sent by", ab.sender]);
+  if (ab?.list) rows.push(["List", ab.list.name ? `${ab.list.name} (${ab.list.id})` : ab.list.id]);
+  if (ab?.mailedBy) rows.push(["Mailed by", ab.mailedBy]);
+  if (ab?.signedBy?.length) rows.push(["Signed by", ab.signedBy.join(", ")]);
+  const ch = ab && checksOf(ab); if (ch) rows.push(["Checks", ch.text, ch.bad]);
+  if (ab?.mailer) rows.push(["Sent with", ab.mailer]);
+  if (ab?.org) rows.push(["Organization", ab.org]);
+  if (!a.me) rows.push(["History", "…"]);
+  c.innerHTML = `<div class="ch"><span class="av" aria-hidden="true">${esc(initials)}</span><div class="cn">${name ? `<b>${esc(name)}</b>` : ""}<span>${esc(addr)}</span></div></div>
+    ${rows.length ? `<dl>${rows.map(([k, v, bad]) => `<dt>${k}</dt><dd${k == "History" ? ' class="hist"' : ""}${bad ? ' class="err"' : ""}>${esc(v)}</dd>`).join("")}</dl>` : ""}
+    <div class="cacts">${a.me ? "" : '<button data-c="write">Write</button>'}<button data-c="copy">Copy address</button>${a.me ? "" : '<button data-c="find">Find mail</button>'}${sender && b?.unsubscribe ? '<button data-c="unsub">Unsubscribe</button>' : ""}</div>`;
+  c.className = sheet ? "sheet" : ""; c.hidden = false;
+  cardState.el = el; cardState.pinned = false;
+  if (!sheet) place(c, el);
+  if (!hover) pinCard(sheet);
+  c.onclick = e => {
+    const x = e.target.closest("[data-c]"); if (!x) return void (cardState.pinned || pinCard(sheet));
+    closeMenus();
+    if (x.dataset.c == "write") write({ to: full(a) });
+    if (x.dataset.c == "copy") navigator.clipboard.writeText(addr).then(() => toast("Address copied"), () => toast("Couldn't copy", { err: true }));
+    if (x.dataset.c == "find") { $("#q").value = `${addr} in:all`; $(".listpane").classList.add("searching"); runSearch(); }
+    if (x.dataset.c == "unsub") unsubscribe(b);
+  };
+  if (a.me) return;
+  api(`/api/person?${q$({ address: addr })}`).then(p => {
+    const h = c.querySelector(".hist"); if (cardState.el != el || !h) return;
+    const since = p.since && new Date(p.since).toLocaleDateString(LOCALE, { month: "long", year: "numeric" });
+    const parts = [p.from && `${p.from} from them`, p.to && `${p.to} from you`].filter(Boolean);
+    h.textContent = sender && p.from <= 1 && !p.to ? "The first message from this address" : parts.length ? parts.join(" · ") + (since ? `, since ${since}` : "") : "No other mail";
+  }, () => { const h = c.querySelector(".hist"); if (h) h.closest("dd").previousElementSibling.remove(), h.remove(); });
+}
+// Opened for good: a click outside closes it, as with menus, and the keyboard goes into it.
+function pinCard(sheet) {
+  cardState.pinned = true; clearTimeout(cardState.close);
+  cover(sheet); menu.back = cardState.el;
+  $("#card").querySelector("button")?.focus({ preventScroll: true });
+}
+(() => {
+  const r = $("#reader"), c = $("#card"), mouse = e => e.pointerType == "mouse" && mouseMQ.matches;
+  const leaveSoon = () => { clearTimeout(cardState.close); cardState.close = setTimeout(() => cardState.pinned || closeCard(), 250); };
+  r.addEventListener("pointerover", e => {
+    const w = mouse(e) && e.target.closest("[data-who]"); if (!w) return;
+    clearTimeout(cardState.open); clearTimeout(cardState.close);
+    if (w == cardState.el) return;
+    const sec = w.closest(".m"), t = current(), m = sec && t?.msgs.find(x => key(x) == sec.dataset.k); if (!m) return;
+    cardState.open = setTimeout(() => openCard(w, m, { hover: true }), cardState.el ? 120 : 450); // quicker from one name to the next
+  });
+  r.addEventListener("pointerout", e => {
+    const w = e.target.closest("[data-who]"); if (!w || w.contains(e.relatedTarget)) return;
+    clearTimeout(cardState.open);
+    if (w == cardState.el) leaveSoon();
+  });
+  r.addEventListener("scroll", () => cardState.pinned || closeCard(), { passive: true });
+  c.addEventListener("pointerenter", () => clearTimeout(cardState.close));
+  c.addEventListener("pointerleave", e => mouse(e) && leaveSoon());
+})();
 
 // ---- unsubscribe, original source, images ----
 async function unsubscribe(b) {
@@ -517,8 +605,9 @@ function place(el, at, { right = false } = {}) {
   el.style.top = (r.bottom + 4 + h < innerHeight - 8 ? r.bottom + 4 : Math.max(8, r.top - h - 4)) + "px";
 }
 export function closeMenus() {
-  const was = !$("#menu").hidden || !$("#palette").hidden || !$("#help").hidden || !$("#sigdlg").hidden;
+  const was = !$("#menu").hidden || !$("#palette").hidden || !$("#help").hidden || !$("#sigdlg").hidden || !$("#card").hidden;
   for (const s of ["#menu", "#palette", "#help", "#sigdlg", "#catch"]) $(s).hidden = true;
+  closeCard();
   if (was && menu.back?.isConnected) menu.back.focus({ preventScroll: true });
   return was;
 }
@@ -782,6 +871,7 @@ $("#reader").onclick = e => {
   const t = current(); if (!t) return;
   const sec = e.target.closest(".m"), m = sec && t.msgs.find(x => key(x) == sec.dataset.k), b = m && got[key(m)];
   const img = e.target.closest("[data-image]"); if (img) { e.preventDefault(); return viewImage(img.getAttribute("href")); }
+  const w = e.target.closest("[data-who]"); if (w) return openCard(w, m);
   if (e.target.closest("[data-unfold]")) { unfolded.add(key(m)); return paint(t, m); }
   if (e.target.closest("[data-fold]") && t.msgs.length > 1) { unfolded.delete(key(m)); return paint(t, m); }
   if (e.target.closest("[data-img]")) { images.add(key(m)); return paint(t, m); }
@@ -826,6 +916,7 @@ document.onkeydown = e => {
   }
   if (!$("#viewer").hidden && e.key == "Escape") return closeViewer();
   if (!$("#settings").hidden && e.key == "Escape") return ($("#settings").hidden = true);
+  if (!$("#card").hidden && e.key == "Escape") return closeMenus();
   if (!$("#menu").hidden) {
     const items = $$("#menu button"), i = items.indexOf(document.activeElement);
     if (e.key == "ArrowDown" || e.key == "ArrowUp") { e.preventDefault(); items[cycle(i, e.key == "ArrowDown" ? 1 : -1, items.length)]?.focus(); }

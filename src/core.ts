@@ -3,7 +3,7 @@ import { Buffer } from "node:buffer";
 import net from "node:net";
 import iconv from "iconv-lite";
 import {
-  ImapFlow, type FetchMessageObject, type FetchQueryObject, type ImapFlowOptions, type MailboxObject, type MessageStructureObject,
+  ImapFlow, type FetchMessageObject, type FetchQueryObject, type ImapFlowOptions, type MailboxObject, type MessageStructureObject, type SearchObject,
 } from "imapflow";
 import { simpleParser, type AddressObject, type ParsedMail } from "mailparser";
 import nodemailer from "nodemailer";
@@ -14,6 +14,7 @@ import { isFormatted, toHtml, toPlain } from "./format";
 import { fail } from "./http";
 import { readInvite, replyIcs } from "./ics";
 import { parseQuery, type Query } from "./search";
+import { about } from "./sender";
 
 export type Config = {
   EMAIL: string; PASSWORD: string; FROM?: string; ALIASES?: string; NAME?: string; MAX_ATTACHMENTS_MB?: string;
@@ -463,7 +464,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
       f, uid, subject: mail.subject || "", date: mail.date, html, text: mail.text || "", as,
       from: from && tag(from), replyTo: addrs(mail.replyTo)[0], to: to.map(tag), cc: cc.map(tag), bcc: bcc.map(tag),
       mid: mail.messageId || "", inReplyTo: mail.inReplyTo || "", references: [mail.references || []].flat(),
-      unsubscribe: unsubscribeOf(mail),
+      unsubscribe: unsubscribeOf(mail), about: about(mail.headerLines, from),
       invite: invite && { ...invite, i: cal, organizer: invite.organizer && { ...invite.organizer, me: mine(invite.organizer) } },
       attachments: mail.attachments
         .map((a, i) => ({
@@ -567,6 +568,32 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
     })();
     data.catch(() => (contactCache = undefined));
     contactCache = { at: Date.now(), data };
+    return data;
+  }
+
+  // ---- one person: how much mail you've had from them and written to them (the sender card) ----
+  const people = new Map<string, { at: number; data: Promise<Person> }>();
+  type Person = { from: number; to: number; since?: string };
+  function person(address: string) {
+    const a = String(address || "").trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+$/.test(a)) throw fail(400, "That isn't an address");
+    const hit = people.get(a);
+    if (hit && Date.now() - hit.at < 5 * 60_000) return hit.data;
+    // The UIDs that match in one folder, and the date of the oldest of them.
+    const look = (f: string | undefined, criteria: SearchObject) => !f ? Promise.resolve({ n: 0, since: undefined as Date | undefined }) : box(f, async c => {
+      const uids = (await c.search(criteria, { uid: true })) || [];
+      const m = uids.length ? await c.fetchOne(String(uids[0]), { internalDate: true }, { uid: true }) : undefined;
+      return { n: uids.length, since: m ? new Date(m.internalDate || 0) : undefined };
+    });
+    const data = (async () => {
+      const [inbox, archive, sent] = await Promise.all(["\\Inbox", "\\Archive", "\\Sent"].map(u => special(u)));
+      const got = [await look(inbox, { from: a }), await look(archive, { from: a })], wrote = await look(sent, { to: a });
+      const dates = [...got, wrote].map(x => x.since).filter((d): d is Date => !!d && +d > 0);
+      const since = dates.length ? new Date(Math.min(...dates.map(Number))).toISOString() : undefined;
+      return { from: got[0].n + got[1].n, to: wrote.n, since };
+    })();
+    data.catch(() => people.delete(a));
+    people.set(a, { at: Date.now(), data });
     return data;
   }
 
@@ -737,7 +764,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
 
   return {
     identities, limit, name: cfg.NAME || cfg.EMAIL, email: cfg.EMAIL,
-    folders, threads, message, attachment, raw, act, readAll, unsubscribe, contacts, saveDraft, discard, send, rsvp,
+    folders, threads, message, attachment, raw, act, readAll, unsubscribe, contacts, person, saveDraft, discard, send, rsvp,
     draftByMid, snooze, unsnooze, unread, watch,
   };
 }

@@ -14,6 +14,7 @@ export async function route(req: Request, mb: Mailbox, { local = false } = {}): 
       return json(await mb.threads(f || "INBOX", p.get("q") || "", Number(p.get("n")) || 100, { wait }));
     }
     if (path == "/api/msg") return json(await mb.message(f, uid));
+    if (path == "/api/person") return json(await mb.person(p.get("address") || ""), 200, { "Cache-Control": "private, max-age=300" });
     if (path == "/api/contacts") return json(await mb.contacts(), 200, { "Cache-Control": "private, max-age=600" });
     if (path == "/api/raw") { // the message source as text; never rendered, never sniffed
       const headers = {
