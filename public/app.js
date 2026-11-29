@@ -170,6 +170,7 @@ export async function load({ round = 0 } = {}) {
     // The list comes at once; previews the server hasn't fetched yet follow, the top of the list first, as it's asked again.
     const d = await api(`/api/threads?${q$({ f, q, n: want, wait: 0 })}`);
     if (at != f + "\n" + q) return;
+    const sent = new Map(d.list.map(t => [t.id, t])); // as the server has them, before moves on their way change the list
     overlay(d.list, at, asked);
     const was = current(), shown = new Map(threads.map(t => [t.id, t]));
     // A preview already on screen stays while the server fetches it again (after a restart, before it has them back).
@@ -186,6 +187,7 @@ export async function load({ round = 0 } = {}) {
     render(); moveRows(fresh, true);
     const now = current();
     if (was && now && now.count != was.count && !inDrafts()) showThread(now); // a new message arrived in the open conversation
+    return sent;
   } catch (e) {
     if (at != f + "\n" + q) return;
     if (filling) { filling = false; render(); } // no placeholders for previews that won't come now
@@ -554,11 +556,14 @@ function remove(ts) {
   return removed;
 }
 // Conversations put back by undo get new UIDs where they land; until the list from the server says which, an action
-// on one of them waits for it.
-const settling = new Map(); // id → promise
+// on one of them shows at once but its request waits for that list, and goes with the UIDs it has.
+const settling = new Map(); // id → promise of the server's threads by id (or nothing, if it didn't get them)
+// The messages an action is about, in each conversation.
+const itemsOf = (ts, a) => ts.flatMap(t => {
+  const here = t.msgs.filter(m => m.here), latest = here.at(-1) || t.msgs.at(-1);
+  return { star: [latest], unstar: t.msgs.filter(m => m.flagged), unseen: [latest], seen: t.msgs.filter(m => !m.seen) }[a] || here;
+});
 async function act(ids, a, to, { say = false } = {}) {
-  const wait = ids.map(id => settling.get(id)).filter(Boolean);
-  if (wait.length) await Promise.all(wait);
   let ts = ids.filter(id => !leaving.has(id)).map(byId).filter(Boolean); if (!ts.length) return;
   if (a == "archive" && f == path("\\Archive")) return;
   const move = ["archive", "trash", "spam", "notspam", "move"].includes(a), n = ts.length > 1 ? ` (${ts.length})` : "";
@@ -573,10 +578,7 @@ async function act(ids, a, to, { say = false } = {}) {
     if (job.cancelled) { for (const id of ids) moving.delete(id); render(); moveRows(ids, true); return; } // undone while closing up
     ts = ts.map(t => byId(t.id)).filter(Boolean); if (!ts.length) return; // the list may have been loaded again meanwhile
   }
-  const items = ts.flatMap(t => {
-    const here = t.msgs.filter(m => m.here), latest = here.at(-1) || t.msgs.at(-1);
-    return { star: [latest], unstar: t.msgs.filter(m => m.flagged), unseen: [latest], seen: t.msgs.filter(m => !m.seen) }[a] || here;
-  });
+  const items = itemsOf(ts, a), wait = ts.map(t => settling.get(t.id)).filter(Boolean);
   const removed = move ? remove(ts) : [], gone = expect(removed, { gone: true });
   if (move) { job.removed = removed; keep(); }
   if (!move) {
@@ -588,7 +590,14 @@ async function act(ids, a, to, { say = false } = {}) {
     }
   }
   render();
-  const req = api("/api/act", { items: items.map(({ f, uid }) => ({ f, uid })), act: a, to });
+  const req = (async () => {
+    let these = items;
+    if (wait.length) { // just undone: the same messages, where undo put them
+      const fresh = new Map((await Promise.all(wait)).flatMap(m => [...(m || [])]));
+      these = itemsOf(ts.map(t => fresh.get(t.id) || t), a);
+    }
+    return api("/api/act", { items: these.map(({ f, uid }) => ({ f, uid })), act: a, to });
+  })();
   if (move) job.res = req;
   try {
     await req;
@@ -611,12 +620,13 @@ function undoMove(job) {
   moveRows(back.map(([, t]) => t.id), true); keep();
   const done = (async () => {
     let r;
-    try { r = await job.res; } catch { return settle(es, false); } // the move didn't happen (act says so and loads the list)
+    try { r = await job.res; } catch { settle(es, false); return; } // the move didn't happen (act says so and loads the list)
     let ok = !!r.undo?.length;
     try { for (const u of r.undo || []) await api("/api/act", { items: u.uids.map(uid => ({ f: u.f, uid })), act: "move", to: u.to }); }
     catch (e) { ok = false; toast(e.message, { err: true }); }
     if (!r.undo?.length) toast("Couldn't undo that", { err: true });
-    settle(es, ok); await load(); loadFolders().catch(() => {});
+    settle(es, ok); const sent = await load(); loadFolders().catch(() => {});
+    return sent;
   })();
   for (const [, t] of back) settling.set(t.id, done);
   done.finally(() => { for (const [, t] of back) if (settling.get(t.id) == done) settling.delete(t.id); });
