@@ -1,6 +1,6 @@
 // The page's own logic (public/lib.js): quoting, replies, dates, matching. Dates are built in local time.
 import { describe, expect, test } from "bun:test";
-import { answer, b64, cycle, day, esc, eventSpan, eventTime, fuzzy, linkify, quickTimes, size, splitQuote, token, when } from "../public/lib.js";
+import { answer, b64, cycle, day, esc, eventSpan, eventTime, fuzzy, linkify, others, quickTimes, size, splitQuote, token, when } from "../public/lib.js";
 
 describe("reading", () => {
   test("quoted history at the end folds away, with its 'On …, someone wrote:'", () => {
@@ -31,6 +31,12 @@ describe("answering", () => {
     expect(a).toMatchObject({ title: "Reply all", from: "me@example.com", to: "Anna <anna@example.org>", subject: "Re: Plan", inReplyTo: "<m2@x>", references: "<m1@x> <m2@x>" });
     expect(a.cc).toBe("ola@example.org, Piotr <piotr@example.org>");
     expect(a.text).toEndWith("wrote:\n> Hi\n> there");
+  });
+
+  test("undisclosed-recipients isn't someone to reply all to", () => {
+    const u = { ...b, to: [{ name: "undisclosed-recipients", address: "" }], cc: [] };
+    expect(others(u)).toEqual([]);
+    expect(others({ ...u, to: [{ name: "undisclosed-recipients" }] })).toEqual([]);
   });
 
   test("a reply to my own message goes to its recipients; Re: isn't added twice", () => {

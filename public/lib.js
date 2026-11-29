@@ -73,10 +73,11 @@ export function splitQuote(text) {
 export const linkify = s => esc(s).replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)'"]/g, u => `<a href="${u}" target="_blank" rel="noreferrer">${u}</a>`);
 const re = (s, p) => (new RegExp(`^${p}:`, "i").test(s) ? s : `${p}: ${s}`);
 // Who reply all adds to a plain reply to message m: the other people it went to, never you. isMe says which
-// addresses are yours (a message's own body marks them; a conversation's list entry doesn't).
+// addresses are yours (a message's own body marks them; a conversation's list entry doesn't). A group with nobody in
+// it, like "undisclosed-recipients:;", comes as a name with no address and is no one to write to.
 export function others(m, isMe = a => a?.me) {
   const target = m.replyTo || m.from;
-  return [...(isMe(m.from) ? [] : m.to || []), ...(m.cc || [])].filter(a => !isMe(a) && a.address != target?.address);
+  return [...(isMe(m.from) ? [] : m.to || []), ...(m.cc || [])].filter(a => a?.address && !isMe(a) && a.address != target?.address);
 }
 // What a reply, reply all ("all") or forward ("fwd") to message b starts with; text is b as plain text.
 export function answer(kind, b, text) {
