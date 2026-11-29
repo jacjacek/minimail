@@ -36,11 +36,31 @@ export function toast(t, { err = false, action = null, ms } = {}) {
   const el = $("#toast"), b = $("#tact");
   $("#tmsg").textContent = t; el.className = err ? "err" : ""; el.hidden = false;
   b.hidden = !action; if (action) { b.textContent = action.label; b.onclick = () => { fadeOut(el); action.run(); }; }
+  placeToast(el);
   clearTimeout(toast.t); toast.t = setTimeout(() => fadeOut(el), ms || (err ? 5000 : action ? 6000 : 2000));
 }
 export function offerUndo(label, fn, ms) { lastUndo = fn; toast(label, { action: fn && { label: "Undo", run: undo }, ms }); }
 export const setUndo = fn => (lastUndo = fn);
 function undo() { const fn = lastUndo; lastUndo = null; fadeOut($("#toast")); fn ? fn() : toast("Nothing to undo"); }
+// Where the toast shows. With a mouse, near the button just clicked, so Undo is a short move away, but never on the
+// spot you'd click next: under the reader's bar (its buttons stay free for the next conversation), at the foot of the
+// list (the next row moves up under the pointer), or where Send was (the composer has gone). Otherwise at the bottom.
+let lastClick = null;
+addEventListener("pointerdown", e => {
+  const b = e.pointerType == "mouse" && !isPhone() && e.target.closest?.("button, .btn");
+  const zone = b && b.closest(".bar, #compose, .listpane");
+  lastClick = zone ? { r: b.getBoundingClientRect(), z: zone.getBoundingClientRect(), kind: zone.matches(".bar") ? "bar" : zone.id == "compose" ? "compose" : "list", at: Date.now() } : null;
+}, true);
+addEventListener("keydown", () => (lastClick = null), true);
+function placeToast(el) {
+  const c = lastClick && Date.now() - lastClick.at < 4000 ? lastClick : null;
+  el.style.left = el.style.top = el.style.bottom = "";
+  if (!c) return;
+  const w = el.offsetWidth, h = el.offsetHeight, mid = r => r.left + r.width / 2;
+  const [x, y] = c.kind == "bar" ? [mid(c.r), c.z.bottom + 8] : c.kind == "compose" ? [mid(c.r), c.r.top + (c.r.height - h) / 2] : [mid(c.z), c.z.bottom - h - 22];
+  el.style.left = Math.max(w / 2 + 12, Math.min(x, innerWidth - w / 2 - 12)) + "px";
+  el.style.top = Math.max(8, Math.min(y, innerHeight - h - 8)) + "px"; el.style.bottom = "auto";
+}
 // Hide something after its short fade (at once when motion is reduced); show() brings it back, even mid-fade.
 function fadeOut(el) {
   if (el.hidden || el.classList.contains("out")) return;
