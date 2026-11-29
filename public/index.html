@@ -111,17 +111,36 @@ iframe { display: block; width: 100%; min-height: 60px; border: 0; border-radius
 #login .logo { font: 26px/1.25 var(--serif); }
 #login input { width: 100%; height: 38px; padding: 0 14px; border-radius: var(--r); background: var(--surface); text-align: center; }
 #lerr { margin: 0; min-height: 20px; font-size: 13px; }
+/* settings and the time picker float above the content, like the composer */
+.brand span { display: flex; }
+#accounts { padding-bottom: 10px; }
+#settings { position: fixed; left: 16px; top: 56px; z-index: 4; width: min(400px, calc(100vw - 32px)); max-height: calc(100dvh - 80px); overflow-y: auto; scrollbar-width: none;
+  background: var(--popup); border-radius: 14px; box-shadow: var(--shadow); padding: 6px 18px 18px; }
+#settings header { height: 40px; display: flex; align-items: center; justify-content: space-between; font-weight: 600; margin-right: -8px; }
+#settings h2 { margin: 18px 0 6px; font-size: 12px; font-weight: 400; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); }
+#settings .row { display: flex; gap: 12px; align-items: baseline; padding: 5px 0; }
+#settings .row > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#settings .note { margin: 0; color: var(--dim); font-size: 13px; }
+#settings .acts2 { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 8px; }
+#when { position: fixed; z-index: 6; width: 260px; display: flex; flex-direction: column; padding: 8px; background: var(--popup); border-radius: 12px; box-shadow: var(--shadow); }
+#when .wt { padding: 4px 8px 6px; color: var(--dim); font-size: 12px; }
+#when > button { display: flex; justify-content: space-between; gap: 10px; padding: 6px 8px; border-radius: var(--r); color: var(--text); text-align: left; }
+#when > button:hover, #when > button:focus-visible { background: var(--surface); }
+#when label { display: flex; gap: 8px; padding: 6px 8px 2px; }
+#when input { flex: 1; min-width: 0; padding: 2px 6px; border-radius: 6px; background: var(--surface); }
+#pk { color: var(--muted); font-size: 13px; }
 @media (max-width: 900px) { .app { grid-template-columns: 300px minmax(0,1fr); } .side { display: none; } }
 </style>
 </head>
 <body>
 <div id="login" hidden>
-  <form><div class="logo">minimail</div><input id="pw" type="password" placeholder="Password" autocomplete="current-password"><p id="lerr" class="err"></p></form>
+  <form><div class="logo">minimail</div><input id="pw" type="password" placeholder="Password" autocomplete="current-password"><button type="button" id="pk" hidden>Sign in with a passkey</button><p id="lerr" class="err"></p></form>
 </div>
 
 <div class="app" id="app">
   <aside class="side">
-    <div class="brand">minimail <button class="icon" id="new" title="New message (c)"><svg viewBox="0 0 20 20"><path d="M13.5 3.5l3 3L7 16H4v-3z"/></svg></button></div>
+    <div class="brand">minimail <span><button class="icon" id="gear" title="Settings"><svg viewBox="0 0 20 20"><circle cx="10" cy="7" r="3"/><path d="M4 17c.8-3 3.2-4.5 6-4.5s5.2 1.5 6 4.5"/></svg></button><button class="icon" id="new" title="New message (c)"><svg viewBox="0 0 20 20"><path d="M13.5 3.5l3 3L7 16H4v-3z"/></svg></button></span></div>
+    <nav id="accounts" hidden></nav>
     <nav id="folders"></nav>
   </aside>
   <section class="listpane">
@@ -140,11 +159,13 @@ iframe { display: block; width: 100%; min-height: 60px; border: 0; border-radius
   <textarea name="text"></textarea>
   <div id="catts" class="atts"></div>
   <footer>
-    <button class="send">Send</button><button type="button" id="attach">Attach</button><span id="status" class="grow"></span><button type="button" id="discard">Discard</button>
+    <button class="send">Send</button><button type="button" id="later">Send later</button><button type="button" id="attach">Attach</button><span id="status" class="grow"></span><button type="button" id="unschedule" hidden>Don't send</button><button type="button" id="discard">Discard</button>
   </footer>
   <input type="file" id="files" multiple hidden>
 </form>
 <div id="toast" hidden></div>
+<section id="settings" hidden></section>
+<div id="when" hidden></div>
 
 <script>
 const $ = s => document.querySelector(s);
@@ -155,17 +176,19 @@ const I = {
   mail: svg("M3 5h14v10H3zM3.5 6l6.5 5 6.5-5"), star: svg("m10 3 2.1 4.4 4.8.6-3.5 3.3.9 4.7L10 13.7 5.7 16l.9-4.7L3.1 8l4.8-.6z"),
   clip: svg("m15.5 9.5-5.8 5.8a3.5 3.5 0 0 1-5-5l6-6a2.3 2.3 0 0 1 3.3 3.3l-5.9 5.9a1.2 1.2 0 0 1-1.7-1.7l5.4-5.4"),
 };
-const NAMES = { "\\Inbox": "Inbox", "\\Drafts": "Drafts", "\\Sent": "Sent", "\\Archive": "Archive", "\\Junk": "Spam", "\\Trash": "Trash" };
+const NAMES = { "\\Inbox": "Inbox", "\\Snoozed": "Snoozed", "\\Drafts": "Drafts", "\\Sent": "Sent", "\\Archive": "Archive", "\\Junk": "Spam", "\\Trash": "Trash" };
 const ORDER = Object.keys(NAMES);
 const VIEWABLE = ["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf"];
 let folders = [], me = "", f = "INBOX", threads = [], ready = false, sel = null, q = "";
 const bodies = {}, unfolded = new Set(), images = new Set(), quotes = new Set();
+let acct = 0, accounts = []; // which account is open, and all of them
 
-async function api(path, body) {
-  const opts = body instanceof FormData ? { method: "POST", body }
-    : body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {};
+async function api(path, body, a = acct) {
+  const headers = { "X-Account": String(a) };
+  const opts = body instanceof FormData ? { method: "POST", body, headers }
+    : body ? { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body) } : { headers };
   const r = await fetch(path, opts), d = await r.json().catch(() => ({}));
-  if (r.status == 401 && path != "/api/login") { showLogin(); throw new Error("Sign in"); }
+  if (r.status == 401 && !/^\/api\/(login|passkey\/login)/.test(path)) { showLogin(); throw new Error("Sign in"); }
   if (!r.ok) throw new Error(d.error || r.statusText);
   return d;
 }
@@ -192,11 +215,12 @@ const q$ = o => new URLSearchParams(o).toString();
 async function loadFolders() {
   const rank = x => (ORDER.indexOf(x.use) + 1 || 99);
   const d = await api("/api/folders"); me = d.me;
+  for (const x of d.list) if (x.path == "Snoozed" && !x.use) x.use = "\\Snoozed";
   folders = d.list.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
   let last;
   $("#folders").innerHTML = folders.map(x => {
     const gap = last && rank(last) < 99 && rank(x) == 99 ? '<div class="gap"></div>' : ""; last = x;
-    const loud = x.unseen && !["\\Sent", "\\Drafts", "\\Trash", "\\Junk"].includes(x.use);
+    const loud = x.unseen && !["\\Sent", "\\Drafts", "\\Trash", "\\Junk", "\\Snoozed"].includes(x.use);
     return `${gap}<button class="folder ${x.path == f ? "on" : ""} ${loud ? "new" : ""}" data-f="${esc(x.path)}">${esc(NAMES[x.use] || x.name)}${loud ? `<span class="n">${x.unseen}</span>` : ""}</button>`;
   }).join("");
   const n = folders.find(x => x.path == "INBOX")?.unseen;
@@ -218,10 +242,10 @@ function render() {
   const sent = f == path("\\Sent"), drafts = f == path("\\Drafts"), archive = f == path("\\Archive");
   $("#list").innerHTML = threads.map(t => {
     const last = t.msgs.at(-1), mineLast = [...t.msgs].reverse().find(m => m.here);
-    const label = drafts ? "To: " + (last.to.map(who).join(", ") || "—")
-      : sent ? "To: " + (mineLast?.to.map(who).join(", ") || "—") : t.people.join(", ") || "—";
+    const label = (t.scheduled ? `Sends ${when(t.scheduled)} · ` : "") + (drafts ? "To: " + (last.to.map(who).join(", ") || "—")
+      : sent ? "To: " + (mineLast?.to.map(who).join(", ") || "—") : t.people.join(", ") || "—");
     return `<div class="item ${t.unread ? "new" : ""} ${t.id == sel ? "on" : ""}" data-id="${esc(t.id)}">
-    <div class="top"><b>${esc(label)}${t.count > 1 ? `<span class="n">${t.count}</span>` : ""}</b><span class="date">${day(t.date)}</span></div>
+    <div class="top"><b>${esc(label)}${t.count > 1 ? `<span class="n">${t.count}</span>` : ""}</b><span class="date">${t.until ? "until " + when(t.until) : day(t.date)}</span></div>
     <div class="subj">${t.flagged ? I.star.replace("<svg", '<svg class="star"') : ""}${t.att ? I.clip : ""}${esc(t.subject || "(no subject)")}</div>
     <div class="acts">
       ${drafts || archive ? "" : `<button class="icon" data-act="archive" title="Archive (e)">${I.archive}</button>`}
@@ -229,7 +253,7 @@ function render() {
       ${drafts ? "" : `<button class="icon" data-act="${t.unread ? "seen" : "unseen"}" title="${t.unread ? "Mark read" : "Mark unread"} (u)">${I.mail}</button>
       <button class="icon ${t.flagged ? "on" : ""}" data-act="${t.flagged ? "unstar" : "star"}" title="Star (s)">${I.star}</button>`}
     </div></div>`;
-  }).join("") || (ready ? `<p class="quiet">${q ? "Nothing found" : "Empty"}</p>` : "");
+  }).join("") || (ready ? `<p class="quiet">${q ? "Nothing found" + (/\bin:(all|anywhere|everywhere)\b/.test(q) ? "" : '<br><br><button data-all>Search all folders</button>') : "Empty"}</p>` : "");
   $(".item.on")?.scrollIntoView({ block: "nearest" });
 }
 
@@ -240,17 +264,17 @@ async function body(m) {
 function open(id) {
   const t = threads.find(x => x.id == id); if (!t) return;
   sel = id; render();
-  if (f == path("\\Drafts")) return editDraft(t.msgs.at(-1));
+  if (f == path("\\Drafts")) return editDraft(t.msgs.at(-1), t.scheduled);
   for (const m of t.msgs) if (!m.seen) unfolded.add(key(m));
   unfolded.add(key(t.msgs.at(-1)));
   clearTimeout(open.t);
   open.t = setTimeout(() => sel == id && showThread(t), 80); // short delay so fast j/k doesn't fetch every message
 }
 function showThread(t) {
-  const archive = f == path("\\Archive");
+  const archive = f == path("\\Archive"), snoozed = f == path("\\Snoozed");
   $("#reader").innerHTML = `<article class="conv">
     <div class="bar"><button data-r="reply">Reply</button><button data-r="all">Reply all</button><button data-r="fwd">Forward</button><span></span>
-      ${archive ? "" : '<button data-act="archive">Archive</button>'}<button data-act="trash">Delete</button><button data-act="${t.flagged ? "unstar" : "star"}">${t.flagged ? "Unstar" : "Star"}</button></div>
+      ${archive ? "" : '<button data-act="archive">Archive</button>'}${snoozed ? '<button data-sn="un">Unsnooze</button>' : '<button data-sn="snooze" title="Snooze (b)">Snooze</button>'}<button data-act="trash">Delete</button><button data-act="${t.flagged ? "unstar" : "star"}">${t.flagged ? "Unstar" : "Star"}</button></div>
     <h1>${esc(t.subject || "(no subject)")}</h1>
     ${t.msgs.map(m => `<section class="m" data-k="${esc(key(m))}"></section>`).join("")}
   </article>`;
@@ -272,11 +296,11 @@ async function paint(t, m) {
   if (!bodies[key(m)]) el.innerHTML = head;
   let b;
   try { b = await body(m); } catch (e) { el.innerHTML = head + `<p class="err">${esc(e.message)}</p>`; return; }
-  if (!m.seen) { m.seen = true; t.unread = t.msgs.filter(x => !x.seen).length; render(); loadFolders(); }
+  if (!m.seen) { m.seen = true; t.unread = t.msgs.filter(x => !x.seen).length; render(); api("/api/act", { items: [{ f: m.f, uid: m.uid }], act: "seen" }).then(() => loadFolders(), () => {}); }
   const to = [...b.to, ...b.cc].map(a => (isMe(a) ? "me" : who(a))).join(", ");
   const imgs = b.attachments.filter(a => VIEWABLE.includes(a.type) && a.type.startsWith("image/"));
   const files = b.attachments.filter(a => !imgs.includes(a));
-  const url = (a, view) => `/api/att?${q$({ f: b.f, uid: b.uid, i: a.i })}${view ? "&view" : ""}`;
+  const url = (a, view) => `/api/att?${q$({ f: b.f, uid: b.uid, i: a.i, a: acct })}${view ? "&view" : ""}`;
   el.innerHTML = `${head}<div class="mto">to ${esc(to || "—")}</div><div class="bd"></div>
     <div class="thumbs">${imgs.map(a => `<a href="${url(a, 1)}" target="_blank" title="${esc(a.name)}"><img src="${url(a, 1)}" alt="${esc(a.name)}" loading="lazy"></a>`).join("")}</div>
     <div class="atts">${files.map(a => VIEWABLE.includes(a.type)
@@ -374,11 +398,11 @@ const refs = d => d.atts.map(({ f, uid, i }) => ({ f, uid, i }));
 const payload = (d, snap) => ({ ...snap, draft: d.uid, mid: d.mid, inReplyTo: d.inReplyTo, references: d.references, atts: refs(d) });
 function write(p = {}) {
   if (D) closeCompose();
-  D = { uid: p.draft || null, mid: p.mid || null, inReplyTo: p.inReplyTo || "", references: p.references || "", atts: p.atts || [], chain: Promise.resolve(), dirty: !!p.atts?.length, timer: 0 };
+  D = { acct, scheduled: p.scheduled || 0, uid: p.draft || null, mid: p.mid || null, inReplyTo: p.inReplyTo || "", references: p.references || "", atts: p.atts || [], chain: Promise.resolve(), dirty: !!p.atts?.length, timer: 0 };
   $("#ctitle").textContent = p.title || (p.draft ? "Draft" : "New message");
   for (const k of ["to", "cc", "bcc", "subject", "text"]) form[k].value = p[k] || "";
   $("#ccrow").hidden = !p.cc; $("#bccrow").hidden = !p.bcc;
-  form.hidden = false; status(p.draft ? "Draft" : ""); renderAtts();
+  form.hidden = false; status(p.scheduled ? `Sends ${when(p.scheduled)}` : p.draft ? "Draft" : ""); $("#unschedule").hidden = !p.scheduled; renderAtts();
   const el = p.to ? form.text : form.to; el.focus(); el.setSelectionRange?.(0, 0); el.scrollTop = 0;
 }
 function save(d = D, files = [], snap = fields()) {
@@ -388,7 +412,7 @@ function save(d = D, files = [], snap = fields()) {
     const fd = new FormData();
     fd.append("json", JSON.stringify(payload(d, snap)));
     for (const file of files) fd.append("file", file, file.name);
-    const r = await api("/api/draft", fd);
+    const r = await api("/api/draft", fd, d.acct);
     Object.assign(d, { uid: r.uid, mid: r.mid, atts: r.atts });
     if (d === D) { status("Saved"); renderAtts(); }
     if (f == path("\\Drafts")) load();
@@ -405,7 +429,7 @@ function addFiles(list) {
 function closeCompose() {
   const d = D, snap = fields(); form.hidden = true; D = null;
   const empty = !Object.values(snap).some(v => v.trim()) && !d.atts.length;
-  if (empty) { d.chain.then(() => d.uid && api("/api/discard", { uid: d.uid })).then(() => f == path("\\Drafts") && load()); return; }
+  if (empty) { d.chain.then(() => d.uid && api("/api/discard", { uid: d.uid }, d.acct)).then(() => f == path("\\Drafts") && load()); return; }
   if (d.dirty || !d.uid) save(d, [], snap).then(() => !d.dirty && toast("Draft saved"));
 }
 form.addEventListener("input", e => {
@@ -417,14 +441,15 @@ form.onsubmit = async e => {
   const d = D; clearTimeout(d.timer); status("Sending…");
   try {
     await d.chain;
-    await api("/api/send", payload(d, fields()));
+    if (d.scheduled) await api("/api/schedule/cancel", { mid: d.mid }, d.acct);
+    await api("/api/send", payload(d, fields()), d.acct);
     form.hidden = true; D = null; toast("Sent"); load(); loadFolders();
   } catch (err) { status(err.message, true); }
 };
 $("#close").onclick = () => closeCompose();
 $("#discard").onclick = () => {
   const d = D; form.hidden = true; D = null; clearTimeout(d.timer);
-  d.chain.then(() => d.uid && api("/api/discard", { uid: d.uid })).then(() => { toast("Discarded"); if (f == path("\\Drafts")) load(); });
+  d.chain.then(() => d.uid && api("/api/discard", { uid: d.uid }, d.acct)).then(() => { toast("Discarded"); if (f == path("\\Drafts")) load(); });
 };
 $("#showcc").onclick = () => { $("#ccrow").hidden = false; form.cc.focus(); };
 $("#showbcc").onclick = () => { $("#bccrow").hidden = false; form.bcc.focus(); };
@@ -440,12 +465,12 @@ form.ondragover = e => { if (e.dataTransfer.types.includes("Files")) { e.prevent
 form.ondragleave = e => { if (!form.contains(e.relatedTarget)) form.classList.remove("drop"); };
 form.ondrop = e => { e.preventDefault(); form.classList.remove("drop"); addFiles(e.dataTransfer.files); };
 form.text.onpaste = e => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files); } };
-async function editDraft(m) {
+async function editDraft(m, scheduled) {
   let b; try { b = await api(`/api/msg?${q$({ f: m.f, uid: m.uid })}`); } catch (e) { return toast(e.message, true); }
   const list = x => x.map(full).join(", ");
   write({
     draft: b.uid, mid: b.mid, to: list(b.to), cc: list(b.cc), bcc: list(b.bcc), subject: b.subject, text: b.text,
-    inReplyTo: b.inReplyTo, references: b.references.join(" "),
+    inReplyTo: b.inReplyTo, references: b.references.join(" "), scheduled,
     atts: b.attachments.map(a => ({ f: b.f, uid: b.uid, i: a.i, name: a.name, size: a.size })),
   });
   D.dirty = false; // nothing changed yet
@@ -454,7 +479,7 @@ $("#new").onclick = () => write();
 
 // ---- clicks and keys ----
 $("#folders").onclick = e => { const b = e.target.closest("[data-f]"); if (b) { f = b.dataset.f; q = $("#q").value = ""; threads = []; ready = false; clear(); loadFolders(); load(); } };
-$("#list").onclick = e => { const it = e.target.closest(".item"), a = e.target.closest("[data-act]"); if (!it) return; a ? act(it.dataset.id, a.dataset.act) : open(it.dataset.id); };
+$("#list").onclick = e => { if (e.target.closest("[data-all]")) { q = $("#q").value = `${q} in:all`.trim(); clear(); return load(); } const it = e.target.closest(".item"), a = e.target.closest("[data-act]"); if (!it) return; a ? act(it.dataset.id, a.dataset.act) : open(it.dataset.id); };
 $("#reader").onclick = e => {
   const t = current(); if (!t) return;
   const sec = e.target.closest(".m"), m = sec && t.msgs.find(x => key(x) == sec.dataset.k);
@@ -463,23 +488,242 @@ $("#reader").onclick = e => {
   if (e.target.closest("[data-img]")) { images.add(key(m)); return paint(t, m); }
   if (e.target.closest("[data-q]")) { quotes.has(key(m)) ? quotes.delete(key(m)) : quotes.add(key(m)); return paint(t, m); }
   const mr = e.target.closest("[data-mr]"); if (mr) return reply(mr.dataset.mr, m);
+  const sn = e.target.closest("[data-sn]"); if (sn) return sn.dataset.sn == "un" ? unsnooze(t.id) : snooze(t.id, sn);
   const r = e.target.closest("[data-r]"), a = e.target.closest(".bar [data-act]");
   if (r) reply(r.dataset.r); if (a) act(t.id, a.dataset.act);
 };
 $("#q").onkeydown = e => { if (e.key == "Enter" || e.key == "Escape") { if (e.key == "Escape") e.target.value = ""; q = e.target.value.trim(); e.target.blur(); clear(); load(); } };
 document.onkeydown = e => {
+  if (!$("#settings").hidden && e.key == "Escape") { $("#settings").hidden = true; return; }
   if (!form.hidden) { if (e.key == "Enter" && (e.metaKey || e.ctrlKey)) form.requestSubmit(); if (e.key == "Escape") closeCompose(); return; }
   if (e.target.matches("input, textarea") || e.metaKey || e.ctrlKey || e.altKey) return;
   const i = threads.findIndex(t => t.id == sel), go = d => { const t = threads[i < 0 ? 0 : Math.max(0, Math.min(threads.length - 1, i + d))]; if (t) open(t.id); };
   const keys = { j: () => go(1), ArrowDown: () => go(1), k: () => go(-1), ArrowUp: () => go(-1),
     e: () => sel && act(sel, "archive"), "#": () => sel && act(sel, "trash"), Backspace: () => sel && act(sel, "trash"),
     s: () => toggle("star"), u: () => toggle("seen"), r: () => reply("reply"), a: () => reply("all"), f: () => reply("fwd"),
-    c: () => write(), "/": () => $("#q").focus(), Escape: clear };
+    c: () => write(), b: () => sel && snooze(sel), "/": () => $("#q").focus(), Escape: clear };
   if (keys[e.key]) { e.preventDefault(); keys[e.key](); }
 };
 
+// ---- times: "today 14:00", "tomorrow 08:00", "Mon 08:00", "3 Dec 08:00" ----
+function when(ts) {
+  const d = new Date(ts), now = new Date(), days = Math.round((new Date(d.toDateString()) - new Date(now.toDateString())) / 864e5);
+  const time = d.toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit" });
+  if (days == 0) return `today ${time}`;
+  if (days == 1) return `tomorrow ${time}`;
+  if (days > 1 && days < 7) return `${d.toLocaleDateString("en", { weekday: "short" })} ${time}`;
+  return `${d.toLocaleDateString("en", { day: "numeric", month: "short" })} ${time}`;
+}
+// A small menu of times next to a button: resolves to a timestamp, or null if closed.
+function pickTime(anchor, title) {
+  return new Promise(done => {
+    const el = $("#when"), now = new Date();
+    const day8 = n => { const x = new Date(now); x.setDate(x.getDate() + n); x.setHours(8, 0, 0, 0); return +x; };
+    const later = new Date(+now + 3 * 3600e3); later.setMinutes(0, 0, 0);
+    const opts = [now.getHours() < 18 && ["Later today", +later], ["Tomorrow morning", day8(1)], ["Monday morning", day8((8 - now.getDay()) % 7 || 7)]]
+      .filter(Boolean).filter((o, i, all) => all.findIndex(x => x[1] == o[1]) == i);
+    const local = t => { const x = new Date(t - new Date(t).getTimezoneOffset() * 6e4); return x.toISOString().slice(0, 16); };
+    el.innerHTML = `<div class="wt">${esc(title)}</div>${opts.map(([l, t]) => `<button type="button" data-t="${t}"><span>${l}</span><span class="date">${when(t)}</span></button>`).join("")}
+      <label><input type="datetime-local" id="wdt" value="${local(day8(1))}"><button type="button" data-pick>Set</button></label>`;
+    el.hidden = false;
+    const r = anchor?.getBoundingClientRect() || { left: innerWidth - 300, right: innerWidth - 24, top: 60, bottom: 60 };
+    const below = r.bottom + 6 + el.offsetHeight < innerHeight;
+    el.style.top = `${below ? r.bottom + 6 : Math.max(8, r.top - 6 - el.offsetHeight)}px`;
+    el.style.left = `${Math.max(8, Math.min(r.left, innerWidth - el.offsetWidth - 8))}px`;
+    const finish = v => { el.hidden = true; document.removeEventListener("mousedown", out, true); document.removeEventListener("keydown", key, true); done(v); };
+    const out = e => { if (!el.contains(e.target)) finish(null); };
+    const key = e => { if (e.key == "Escape") { e.preventDefault(); e.stopPropagation(); finish(null); } };
+    el.onclick = e => {
+      const b = e.target.closest("[data-t]");
+      if (b) return finish(Number(b.dataset.t));
+      if (e.target.closest("[data-pick]") && $("#wdt").value) finish(+new Date($("#wdt").value));
+    };
+    setTimeout(() => { document.addEventListener("mousedown", out, true); document.addEventListener("keydown", key, true); });
+    el.querySelector("button")?.focus();
+  });
+}
+
+// ---- snooze: the conversation leaves the list and comes back to the Inbox, unread, at the chosen time ----
+function drop(t) {
+  const i = threads.indexOf(t); if (i < 0) return;
+  threads.splice(i, 1);
+  if (t.id == sel) { const n = threads[i] || threads[i - 1]; n ? open(n.id) : clear(); }
+  render();
+}
+async function snooze(id, anchor) {
+  const t = threads.find(x => x.id == id); if (!t) return;
+  const until = await pickTime(anchor || document.querySelector(".bar [data-sn]"), "Snooze until");
+  if (!until) return;
+  const items = t.msgs.filter(m => m.here).map(({ f, uid }) => ({ f, uid }));
+  drop(t);
+  try { await api("/api/snooze", { items, until }); toast(`Snoozed until ${when(until)}`); loadFolders(); }
+  catch (e) { toast(e.message, true); load(); }
+}
+async function unsnooze(id) {
+  const t = threads.find(x => x.id == id); if (!t) return;
+  const items = t.msgs.filter(m => m.here).map(({ f, uid }) => ({ f, uid }));
+  drop(t);
+  try { await api("/api/unsnooze", { items }); toast("Back in Inbox"); loadFolders(); }
+  catch (e) { toast(e.message, true); load(); }
+}
+
+// ---- send later: the draft stays in Drafts and minimail sends it at the chosen time, even with this page closed ----
+$("#later").onclick = async () => {
+  const d = D; if (!d) return;
+  const v = fields();
+  if (!v.to.trim() && !v.cc.trim() && !v.bcc.trim()) return status("Add a recipient", true);
+  const at = await pickTime($("#later"), "Send");
+  if (!at || d !== D) return;
+  status("Scheduling…");
+  try {
+    if (d.dirty || !d.uid) await save(d); else await d.chain;
+    if (d.dirty || !d.mid) throw new Error($("#status").textContent || "Couldn't save the draft");
+    await api("/api/schedule", { mid: d.mid, at }, d.acct);
+    form.hidden = true; D = null; toast(`Sends ${when(at)}`);
+    if (f == path("\\Drafts")) load();
+  } catch (e) { status(e.message, true); }
+};
+$("#unschedule").onclick = async () => {
+  const d = D; if (!d) return;
+  try {
+    await api("/api/schedule/cancel", { mid: d.mid }, d.acct);
+    d.scheduled = 0; $("#unschedule").hidden = true; status("Won't be sent");
+    if (f == path("\\Drafts")) load();
+  } catch (e) { status(e.message, true); }
+};
+
+// ---- accounts: shown above the folders when there's more than one ----
+async function loadAccounts() {
+  try { accounts = (await api("/api/accounts")).list; } catch { return; }
+  const el = $("#accounts");
+  el.hidden = accounts.length < 2;
+  el.innerHTML = accounts.length < 2 ? "" : accounts.map(x => `<button class="folder ${x.a == acct ? "on" : ""} ${x.unseen && x.a != acct ? "new" : ""}" data-acct="${x.a}" title="${esc(x.email)}">${esc(x.name)}${x.unseen && x.a != acct ? `<span class="n">${x.unseen}</span>` : ""}</button>`).join("");
+}
+$("#accounts").onclick = e => {
+  const b = e.target.closest("[data-acct]"); if (!b || Number(b.dataset.acct) == acct) return;
+  acct = Number(b.dataset.acct); f = "INBOX"; q = $("#q").value = ""; threads = []; ready = false;
+  for (const k in bodies) delete bodies[k];
+  unfolded.clear(); clear(); loadAccounts(); loadFolders(); load();
+};
+
+// ---- live: the server watches the Inbox (IMAP IDLE) and tells this page when something changes ----
+let sock = null, sockTries = 0, sockIdle;
+function live() {
+  if (sock || document.hidden || !$("#login").hidden || !window.WebSocket) return;
+  const ws = sock = new WebSocket(`${location.protocol == "https:" ? "wss" : "ws"}://${location.host}/api/live`);
+  ws.onopen = () => (sockTries = 0);
+  ws.onmessage = e => {
+    let m; try { m = JSON.parse(e.data); } catch { return; }
+    if (m.type != "changed") return;
+    if (m.a == acct) { if (!q) load(); loadFolders().catch(() => {}); }
+    if (accounts.length > 1) loadAccounts();
+  };
+  ws.onclose = () => {
+    if (sock === ws) sock = null;
+    if (!document.hidden && $("#login").hidden) setTimeout(live, Math.min(60_000, 1000 * 2 ** sockTries++));
+  };
+}
+document.addEventListener("visibilitychange", () => {
+  clearTimeout(sockIdle);
+  if (document.hidden) { sockIdle = setTimeout(() => sock?.close(), 2 * 60_000); return; } // let the server rest
+  if (!sock && $("#login").hidden) { live(); loadFolders().catch(() => {}); if (!q) load(); }
+});
+
+// ---- settings: notifications, passkeys, signed-in devices ----
+const b64 = {
+  dec: s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0)),
+  enc: b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""),
+};
+function credJSON(c) {
+  const r = c.response, out = { id: c.id, rawId: b64.enc(c.rawId), type: c.type, authenticatorAttachment: c.authenticatorAttachment || undefined,
+    clientExtensionResults: c.getClientExtensionResults?.() || {}, response: { clientDataJSON: b64.enc(r.clientDataJSON) } };
+  if (r.attestationObject) Object.assign(out.response, { attestationObject: b64.enc(r.attestationObject), transports: r.getTransports?.() || [] });
+  if (r.authenticatorData) Object.assign(out.response, { authenticatorData: b64.enc(r.authenticatorData), signature: b64.enc(r.signature), userHandle: r.userHandle ? b64.enc(r.userHandle) : undefined });
+  return out;
+}
+async function addPasskey() {
+  const o = await api("/api/passkey/register/options", {});
+  const c = await navigator.credentials.create({ publicKey: { ...o, challenge: b64.dec(o.challenge), user: { ...o.user, id: b64.dec(o.user.id) },
+    excludeCredentials: (o.excludeCredentials || []).map(x => ({ ...x, id: b64.dec(x.id) })) } });
+  await api("/api/passkey/register/verify", { response: credJSON(c) });
+}
+async function passkeyLogin() {
+  const o = await api("/api/passkey/login/options", {});
+  const c = await navigator.credentials.get({ publicKey: { ...o, challenge: b64.dec(o.challenge), allowCredentials: (o.allowCredentials || []).map(x => ({ ...x, id: b64.dec(x.id) })) } });
+  await api("/api/passkey/login/verify", { response: credJSON(c) });
+}
+async function pushState() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !window.Notification) return { supported: false };
+  const sub = await (await navigator.serviceWorker.getRegistration("/"))?.pushManager.getSubscription();
+  return { supported: true, on: !!sub && Notification.permission == "granted", denied: Notification.permission == "denied" };
+}
+async function pushOn() {
+  const reg = await navigator.serviceWorker.register("/sw.js");
+  await navigator.serviceWorker.ready;
+  if ((await Notification.requestPermission()) != "granted") throw new Error("Notifications are blocked for this site. Allow them in the browser's site settings.");
+  const { key } = await api("/api/push/key");
+  let sub = await reg.pushManager.getSubscription();
+  if (sub && sub.options.applicationServerKey && b64.enc(sub.options.applicationServerKey) != key) { await sub.unsubscribe(); sub = null; }
+  sub ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64.dec(key) });
+  await api("/api/push/subscribe", { endpoint: sub.endpoint });
+}
+async function pushOff() {
+  const sub = await (await navigator.serviceWorker.getRegistration("/"))?.pushManager.getSubscription();
+  if (sub) { await api("/api/push/unsubscribe", { endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe(); }
+}
+function openSettings() {
+  const el = $("#settings");
+  if (!el.hidden) return (el.hidden = true);
+  el.hidden = false;
+  el.innerHTML = `<header>Settings<button type="button" class="icon" data-close title="Close (Esc)">${svg("M5 5l10 10M15 5 5 15")}</button></header><p class="note">Loading…</p>`;
+  renderSettings().catch(e => toast(e.message, true));
+}
+async function renderSettings() {
+  const a = await api("/api/auth"), local = !!a.local;
+  const [keys, devs, push] = await Promise.all([local ? null : api("/api/passkeys").catch(() => null), local ? null : api("/api/sessions").catch(() => null), pushState()]);
+  const row = (name, date, btn = "") => `<div class="row"><span>${name}</span><span class="date">${date}</span>${btn}</div>`;
+  let h = `<header>Settings<button type="button" class="icon" data-close title="Close (Esc)">${svg("M5 5l10 10M15 5 5 15")}</button></header><h2>Notifications</h2>`;
+  h += !push.supported ? `<p class="note">This browser can't show notifications from minimail. On iPhone and iPad, add minimail to the Home Screen and open it from there.</p>`
+    : push.denied ? `<p class="note">Notifications are blocked for this site. Allow them in the browser's site settings.</p>`
+    : push.on ? `<div class="row"><span>On for this device</span></div><div class="acts2"><button type="button" data-push="test">Send a test</button><button type="button" data-push="off">Turn off</button></div>`
+    : `<p class="note">Get a notification when new mail arrives, even with minimail closed.</p><div class="acts2"><button type="button" data-push="on">Turn on for this device</button></div>`;
+  if (local) h += `<h2>Sign-in</h2><p class="note">This server only listens on this computer, so it needs no password.</p>`;
+  else {
+    h += `<h2>Passkeys</h2>` + (keys?.list.length ? keys.list.map(k => row(esc(k.name), `added ${day(k.created)}`, `<button type="button" data-pk-rm="${esc(k.id)}">Remove</button>`)).join("")
+      : `<p class="note">Sign in with Face ID, Touch ID or your phone instead of the password.</p>`);
+    if (window.PublicKeyCredential) h += `<div class="acts2"><button type="button" data-pk="add">Add a passkey</button></div>`;
+    h += `<h2>Signed-in devices</h2>` + (devs?.list || []).map(s => row(esc(s.agent) + (s.current ? " · this device" : ""), day(s.seen),
+      s.current ? "" : `<button type="button" data-end="${esc(s.id)}">Sign out</button>`)).join("");
+    h += `<div class="acts2">${(devs?.list.length || 0) > 1 ? '<button type="button" data-end="others">Sign out other devices</button>' : ""}<button type="button" data-logout>Sign out</button></div>`;
+  }
+  $("#settings").innerHTML = h;
+}
+$("#settings").onclick = async e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.matches("[data-close]")) return ($("#settings").hidden = true);
+  try {
+    if (b.dataset.push == "on") { await pushOn(); toast("Notifications on"); }
+    if (b.dataset.push == "off") { await pushOff(); toast("Notifications off"); }
+    if (b.dataset.push == "test") { const r = await api("/api/push/test", {}); return toast(r.sent ? "Sent. It should show up in a few seconds" : "No device to send to", !r.sent); }
+    if (b.dataset.pk == "add") { await addPasskey(); toast("Passkey added"); }
+    if (b.dataset.pkRm) await api("/api/passkey/remove", { id: b.dataset.pkRm });
+    if (b.dataset.end) await api("/api/sessions/end", b.dataset.end == "others" ? { others: true } : { id: b.dataset.end });
+    if (b.matches("[data-logout]")) { await api("/api/logout", {}); return location.reload(); }
+    await renderSettings();
+  } catch (err) { if (err.name != "NotAllowedError" && err.name != "AbortError") toast(err.message, true); }
+};
+$("#gear").onclick = () => openSettings();
+$("#pk").onclick = async () => {
+  try { await passkeyLogin(); location.reload(); }
+  catch (err) { if (err.name != "NotAllowedError" && err.name != "AbortError") $("#lerr").textContent = err.message; }
+};
+
 // ---- sign in ----
-function showLogin() { $("#app").hidden = true; form.hidden = true; $("#login").hidden = false; $("#pw").focus(); }
+function showLogin() {
+  $("#app").hidden = true; form.hidden = true; $("#settings").hidden = true; $("#login").hidden = false; $("#pw").focus();
+  sock?.close();
+  fetch("/api/auth").then(r => r.json()).then(a => { $("#pk").hidden = !(a.passkeys && window.PublicKeyCredential); }).catch(() => {});
+}
 $("#login form").onsubmit = async e => {
   e.preventDefault();
   try { await api("/api/login", { password: $("#pw").value }); location.reload(); }
@@ -487,8 +731,14 @@ $("#login form").onsubmit = async e => {
 };
 
 clear();
-loadFolders().then(load).catch(e => { if (e.message != "Sign in") $("#list").innerHTML = `<p class="quiet err">Can't reach the mailbox<br>${esc(e.message)}</p>`; });
-setInterval(() => { if (!document.hidden && !q && $("#login").hidden) { loadFolders().catch(() => {}); load(); } }, 60_000);
+loadAccounts();
+loadFolders().then(() => { load(); live(); }).catch(e => { if (e.message != "Sign in") $("#list").innerHTML = `<p class="quiet err">Can't reach the mailbox<br>${esc(e.message)}</p>`; });
+let ticks = 0;
+setInterval(() => {
+  if (document.hidden || q || !$("#login").hidden) return;
+  if (sock?.readyState == 1 && ++ticks % 5) return; // live updates cover the Inbox; still look around every 5 minutes
+  loadFolders().catch(() => {}); load();
+}, 60_000);
 </script>
 </body>
 </html>
