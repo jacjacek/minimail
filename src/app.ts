@@ -92,8 +92,8 @@ export function createApp(env: Env, host: Host, opts: { idleMs?: number; cacheBy
   function noted(mb: Mailbox, a: number): Mailbox {
     return {
       ...mb,
-      async threads(f: string, q = "") {
-        const list: any[] = await mb.threads(f, q);
+      async threads(f: string, q = "", n = 100) {
+        const res: any = await mb.threads(f, q, n), list: any[] = res.list;
         const scheduled = new Map<string, number>(), until = new Map<string, number>();
         for (const j of await jobs()) {
           if (j.a != a) continue;
@@ -105,7 +105,7 @@ export function createApp(env: Env, host: Host, opts: { idleMs?: number; cacheBy
           if (s) t.scheduled = s;
           if (u) t.until = u;
         }
-        return list as any;
+        return res;
       },
     };
   }
@@ -186,7 +186,7 @@ export function createApp(env: Env, host: Host, opts: { idleMs?: number; cacheBy
         const latest = all.flatMap(x => (x.u?.latest || []).map(l => ({ ...l, account: accounts.length > 1 ? x.name : "", a: x.i })));
         return json({ count, latest });
       }
-      return route(req, noted(mb, a));
+      return route(req, noted(mb, a), { local: !!who.local });
     } catch (e: any) {
       console.error(path, e.message);
       return json({ error: e.message }, e.status || 500);

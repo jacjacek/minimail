@@ -96,7 +96,7 @@ export function createAuth(store: Store, opts: { password?: string; label?: stri
 
     if (trustLoopback && LOCAL.includes(url.hostname)) {
       if (path == "/api/auth") return json({ signedIn: true, passkeys: false, local: true });
-      if (path == "/api/logout" || path == "/api/login") return json({ ok: true });
+      if (path == "/api/logout" || path == "/api/login") return json({ ok: true, local: true });
       return { local: true };
     }
     if (!pw) return json({ error: "Set APP_PASSWORD to use minimail here" }, 503);

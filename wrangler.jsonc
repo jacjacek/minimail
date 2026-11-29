@@ -13,5 +13,5 @@
   "routes": [{ "pattern": "mail.walasek.xyz", "custom_domain": true }],
   "workers_dev": false,
   "observability": { "enabled": true }
-  // Secrets (wrangler secret put …): EMAIL, PASSWORD, FROM, APP_PASSWORD
+  // Secrets (wrangler secret put …): EMAIL, PASSWORD, FROM, ALIASES, APP_PASSWORD
 }

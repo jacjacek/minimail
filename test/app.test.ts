@@ -11,7 +11,7 @@ function fake() {
   const mb = {
     me: "me@x", name: "Me", email: "me@x",
     folders: async () => [{ path: "INBOX", name: "INBOX", use: "\\Inbox", unseen: 1 }],
-    threads: async () => [{ id: "t1", msgs: [{ f: "Drafts", uid: 7, mid: "<d1@x>" }, { f: "Snoozed", uid: 3, mid: "<s1@x>" }] }],
+    threads: async () => ({ list: [{ id: "t1", msgs: [{ f: "Drafts", uid: 7, mid: "<d1@x>" }, { f: "Snoozed", uid: 3, mid: "<s1@x>" }] }], more: false }),
     draftByMid: async (mid: string) => (mid == "<d1@x>" ? { mid, to: "a@x", subject: "Hi", draft: 7 } : undefined),
     send: async (d: any) => { if (failSend) throw new Error("SMTP down"); log.push(`send ${d.mid}`); return { ok: true }; },
     snooze: async (items: any[]) => ({ folder: "Snoozed", moved: items.map(i => ({ uid: 3, mid: "<s1@x>" })) }),
@@ -36,7 +36,7 @@ test("send later: scheduled drafts show in the list and go out when due", async 
   const at = Date.now() + 60_000;
   expect((await app.fetch(post("/schedule", { mid: "<d1@x>", at }))).status).toBe(200);
   expect(wakes.at(-1)).toBe(at);
-  const list = await (await app.fetch(new Request("http://localhost/api/threads?f=Drafts"))).json();
+  const { list } = await (await app.fetch(new Request("http://localhost/api/threads?f=Drafts"))).json();
   expect(list[0].scheduled).toBe(at);
   await app.wake();
   expect(log).toEqual([]); // not yet
@@ -63,7 +63,7 @@ test("snooze brings messages back when due, and the list shows until when", asyn
   const { app, store, log } = setup();
   const until = Date.now() + 3600_000;
   expect((await app.fetch(post("/snooze", { items: [{ f: "INBOX", uid: 9 }], until }))).status).toBe(200);
-  const list = await (await app.fetch(new Request("http://localhost/api/threads?f=Snoozed"))).json();
+  const { list } = await (await app.fetch(new Request("http://localhost/api/threads?f=Snoozed"))).json();
   expect(list[0].until).toBe(until);
   for (const [k, j] of await store.list<any>("job:")) await store.put(k, { ...j, at: Date.now() - 1 });
   await app.wake();
