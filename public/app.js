@@ -14,6 +14,8 @@ const I = {
   pen: svg("M13.5 3.5l3 3L7 16H4v-3z"), x: svg("M5 5l10 10M15 5 5 15"), back: svg("M12.5 4.5 7 10l5.5 5.5"), side: svg("M3 4h14v12H3zM8 4v12"),
   search: svg("M8.5 14a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11zM12.5 12.5 17 17"), more: svg("M4.5 10h.01M10 10h.01M15.5 10h.01", 2.4),
   bold: svg("M6 4h5a3 3 0 0 1 0 6H6zM6 10h6a3 3 0 0 1 0 6H6z"), list: svg("M8 5.5h9M8 10h9M8 14.5h9M3.5 5.5h.01M3.5 10h.01M3.5 14.5h.01"),
+  reply: svg("M8 5 3.5 9.5 8 14M3.5 9.5H12a4.5 4.5 0 0 1 4.5 4.5v1"), fwd: svg("M12 5l4.5 4.5L12 14M16.5 9.5H8a4.5 4.5 0 0 0-4.5 4.5v1"),
+  all: svg("M10 5 5.5 9.5 10 14M6 5 1.5 9.5 6 14M5.5 9.5H13a4.5 4.5 0 0 1 4.5 4.5v1"),
   link: svg("M8.5 11.5a3 3 0 0 0 4.2 0l2.8-2.8a3 3 0 0 0-4.2-4.2l-1 1M11.5 8.5a3 3 0 0 0-4.2 0l-2.8 2.8a3 3 0 0 0 4.2 4.2l1-1"),
 };
 const NAMES = { "\\Inbox": "Inbox", "\\Snoozed": "Snoozed", "\\Drafts": "Drafts", "\\Sent": "Sent", "\\Archive": "Archive", "\\Junk": "Spam", "\\Trash": "Trash" };
@@ -22,6 +24,8 @@ const phoneMQ = matchMedia("(max-width: 700px)"), narrowMQ = matchMedia("(max-wi
 export const isPhone = () => phoneMQ.matches;
 // Shortcut hints only where there's a mouse (and so probably a keyboard); the shortcuts themselves always work.
 const tip = (label, k) => label + (mouseMQ.matches && k ? ` (${k})` : "");
+// A button's insides with a word beside the icon (the reader's bars).
+const lb = (icon, label) => `${I[icon]}<span>${esc(label)}</span>`;
 const ib = (icon, label, attrs = "", k = "", cls = "") => `<button class="icon${cls}" ${attrs} aria-label="${esc(label)}" title="${esc(tip(label, k))}">${I[icon]}</button>`;
 export let identities = [], limit = 20 * 1048576; // the addresses you send from, and the attachment limit
 let folders = [], local = false;
@@ -219,14 +223,14 @@ function render() {
     return `<div class="item${t.unread ? " new" : ""}${t.id == sel ? " on" : ""}${checked.has(t.id) ? " checked" : ""}" data-id="${esc(t.id)}" role="option" aria-selected="${t.id == sel}" tabindex="${on ? 0 : -1}"
       aria-label="${esc(`${t.unread ? "Unread. " : ""}${label}. ${t.subject || "(no subject)"}. ${day(t.date)}`)}"><div class="ib">
     <div class="top"><b>${esc(label)}${t.count > 1 ? `<span class="n">${t.count}</span>` : ""}</b><span class="date">${t.until ? "until " + when(t.until) : day(t.date)}</span></div>
-    <div class="subj">${t.flagged ? I.star.replace("<svg", '<svg class="star"') : ""}${t.att ? I.clip : ""}${esc(t.subject || "(no subject)")}</div>
+    <div class="subj">${t.flagged && starsOn() ? I.star.replace("<svg", '<svg class="star"') : ""}${t.att ? I.clip : ""}${esc(t.subject || "(no subject)")}</div>
     ${t.preview == null && filling ? (waiting.add(t.id), `<div class="prev"><i style="width:${45 + (i * 37) % 40}%"></i></div>`)
       : `<div class="prev${t.preview && was.has(t.id) ? " in" : ""}">${esc(t.preview || "")}</div>`}
     <div class="acts" aria-hidden="true">
       ${drafts || archive ? "" : ib("archive", "Archive", 'data-act="archive" tabindex="-1"', "e")}
       ${ib("trash", "Delete", 'data-act="trash" tabindex="-1"', "#")}
       ${drafts ? "" : ib("mail", t.unread ? "Mark read" : "Mark unread", `data-act="${t.unread ? "seen" : "unseen"}" tabindex="-1"`, "u")
-        + ib("star", t.flagged ? "Unstar" : "Star", `data-act="${t.flagged ? "unstar" : "star"}" tabindex="-1"`, "s", t.flagged ? " on" : "")}
+        + (starsOn() ? ib("star", t.flagged ? "Unstar" : "Star", `data-act="${t.flagged ? "unstar" : "star"}" tabindex="-1"`, "s", t.flagged ? " on" : "") : "")}
     </div></div></div>`;
   }).join("") + (more && threads.length ? '<button class="more" data-cmd="more">Show more</button>' : "")
     || (ready ? `<p class="quiet">${q ? "Nothing found" + (/\bin:(all|anywhere|everywhere)\b/.test(q) ? "" : '<br><br><button data-cmd="searchall">Search all folders</button>') : "Empty"}</p>` : ghosts);
@@ -299,12 +303,12 @@ function showThread(t) {
   const other = showThread.id != t.id && !isPhone(); showThread.id = t.id; // on a phone the whole view comes in instead
   $("#reader").innerHTML = `<article class="conv${other ? " in" : ""}">
     <div class="bar"><button class="back" data-cmd="back">${I.back}<span>${esc(fname(f))}</span></button>
-      <button data-r="reply" title="${tip("Reply", "r")}">Reply</button><button data-r="all" title="${tip("Reply all", "a")}">Reply all</button><button data-r="fwd" title="${tip("Forward", "f")}">Forward</button><span class="grow"></span>
-      ${archive ? "" : `<button data-act="archive" title="${tip("Archive", "e")}">Archive</button>`}<button data-act="trash" title="${tip("Delete", "#")}">Delete</button><button data-act="${t.flagged ? "unstar" : "star"}" title="${tip(star, "s")}">${star}</button>${ib("more", "More", 'data-cmd="threadmenu"')}</div>
+      <button data-r="reply" title="${tip("Reply", "r")}">${lb("reply", "Reply")}</button><button data-r="all" title="${tip("Reply all", "a")}">${lb("all", "Reply all")}</button><button data-r="fwd" title="${tip("Forward", "f")}">${lb("fwd", "Forward")}</button><span class="grow"></span>
+      ${archive ? "" : `<button data-act="archive" title="${tip("Archive", "e")}">${lb("archive", "Archive")}</button>`}<button data-act="trash" title="${tip("Delete", "#")}">${lb("trash", "Delete")}</button>${starsOn() ? `<button data-act="${t.flagged ? "unstar" : "star"}" class="${t.flagged ? "on" : ""}" title="${tip(star, "s")}">${lb("star", star)}</button>` : ""}${ib("more", "More", 'data-cmd="threadmenu"')}</div>
     <h1>${esc(t.subject || "(no subject)")}</h1>
     ${t.msgs.map(m => `<section class="m" data-k="${esc(key(m))}"></section>`).join("")}
   </article>
-  <nav class="tbar" aria-label="Actions">${archive ? "" : '<button data-act="archive">Archive</button>'}<button data-act="trash">Delete</button><button data-r="reply">Reply</button><button data-cmd="threadmenu">More</button></nav>`;
+  <nav class="tbar" aria-label="Actions">${archive ? "" : `<button data-act="archive">${lb("archive", "Archive")}</button>`}<button data-act="trash">${lb("trash", "Delete")}</button><button data-r="reply">${lb("reply", "Reply")}</button><button data-cmd="threadmenu">${lb("more", "More")}</button></nav>`;
   t.msgs.forEach(m => paint(t, m));
   const r = $("#reader"); r.scrollTop = 0; closeCard();
   const lastOpen = $$(".m:not(.folded)").at(-1);
@@ -568,7 +572,7 @@ async function act(ids, a, to, { say = false } = {}) {
       for (const m of t.msgs) if (items.includes(m)) { if (a == "seen" || a == "unseen") m.seen = a == "seen"; else m.flagged = a == "star"; }
       t.unread = t.msgs.filter(m => !m.seen).length; t.flagged = t.msgs.some(m => m.flagged);
       if (t.id == sel && (a == "star" || a == "unstar"))
-        for (const b of $$('#reader [data-act="star"], #reader [data-act="unstar"]')) { b.dataset.act = t.flagged ? "unstar" : "star"; b.textContent = t.flagged ? "Unstar" : "Star"; }
+        for (const b of $$('#reader [data-act="star"], #reader [data-act="unstar"]')) { const l = t.flagged ? "Unstar" : "Star"; b.dataset.act = l.toLowerCase(); b.classList.toggle("on", t.flagged); b.innerHTML = lb("star", l); b.title = tip(l, "s"); }
     }
   }
   render();
@@ -655,7 +659,7 @@ $("#scrim").onclick = closeDrawer;
 // run(ids, at): the conversations to act on, and where a menu or the time picker opens (none: the palette).
 const junk = () => f == path("\\Junk"), snoozed = () => f == path("\\Snoozed");
 const ACTIONS = {
-  star: { k: "s", label: ids => (ids.map(byId).every(t => t?.flagged) ? "Unstar" : "Star"), run: ids => toggle("star", ids) },
+  star: { k: "s", label: ids => (ids.map(byId).every(t => t?.flagged) ? "Unstar" : "Star"), run: ids => toggle("star", ids), off: () => !starsOn() },
   read: { k: "u", label: ids => (ids.map(byId).some(t => t?.unread) ? "Mark as read" : "Mark as unread"), run: ids => toggle("seen", ids) },
   move: { k: "v", label: () => "Move to…", run: (ids, at) => moveTo(ids, at) },
   spam: { k: "!", label: () => (junk() ? "Not spam" : "Spam"), run: ids => act(ids, junk() ? "notspam" : "spam") },
@@ -696,6 +700,7 @@ const general = () => [
   { label: "Refresh", run: refresh },
   { label: "Signature…", run: editSignature },
   { label: notifyOn() ? "Turn off notifications" : "Turn on notifications", run: toggleNotify },
+  { label: starsOn() ? "Turn off stars" : "Turn on stars", run: toggleStars },
   { label: "Keyboard shortcuts", k: "?", run: showHelp },
   !local && { label: "Devices and passkeys", run: openDevices },
   !local && { label: "Sign out", run: logout },
@@ -717,7 +722,7 @@ const KEYS = [["j / k", "Next / previous conversation"], ["n / p", "Next / previ
   ["g then i / s / d / a", "Go to Inbox / Sent / Drafts / Archive"], ["⌘K", "Commands"], ["⌘↵", "Send"], ["⌘B / ⌘K", "Bold / link, while writing"], ["Esc", "Close"], ["?", "This list"]];
 function showHelp() {
   closeMenus();
-  $("#help").innerHTML = "<h2>Keyboard shortcuts</h2>" + KEYS.map(([k, d]) => `<div><kbd>${esc(k)}</kbd><span>${esc(d)}</span></div>`).join("");
+  $("#help").innerHTML = "<h2>Keyboard shortcuts</h2>" + KEYS.filter(([k]) => k != "s" || starsOn()).map(([k, d]) => `<div><kbd>${esc(k)}</kbd><span>${esc(d)}</span></div>`).join("");
   $("#help").hidden = false; cover(true);
 }
 const GO = { i: "\\Inbox", s: "\\Sent", d: "\\Drafts", a: "\\Archive" }; // g then a letter
@@ -778,6 +783,13 @@ function editSignature() {
   closeMenus();
   const dlg = $("#sigdlg"), ta = dlg.querySelector("textarea");
   ta.value = signature(); dlg.hidden = false; cover(true); ta.focus();
+}
+// Stars are off unless you turn them on: no star buttons, menu entries, key or marks in the list.
+const starsOn = () => !!store.get("stars");
+function toggleStars() {
+  const on = !starsOn(); store.set("stars", on); render();
+  const t = current(); if (t) showThread(t);
+  toast(on ? "Stars are on" : "Stars are off");
 }
 const notifyOn = () => !!store.get("notify") && "Notification" in window && Notification.permission == "granted";
 async function toggleNotify() {
@@ -976,7 +988,7 @@ document.onkeydown = e => {
   const keys = {
     j: () => move(1), ArrowDown: () => move(1), k: () => move(-1), ArrowUp: () => move(-1),
     n: () => step(1), p: () => step(-1), o: fold,
-    e: on("archive"), "#": on("trash"), Backspace: on("trash"), Delete: on("trash"), "!": on("spam"), v: on("move"), s: on("star"), u: on("read"),
+    e: on("archive"), "#": on("trash"), Backspace: on("trash"), Delete: on("trash"), "!": on("spam"), v: on("move"), s: () => starsOn() && on("star")(), u: on("read"),
     b: () => sel && snooze(sel), x: () => sel && toggleCheck(sel), z: undo,
     r: () => reply("reply"), a: () => reply("all"), f: () => reply("fwd"), c: () => write(),
     "/": openSearch, "?": showHelp, g: () => { gWait = true; setTimeout(() => (gWait = false), 1500); },
