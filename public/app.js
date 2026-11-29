@@ -30,7 +30,7 @@ const ib = (icon, label, attrs = "", k = "", cls = "") => `<button class="icon${
 export let identities = [], limit = 20 * 1048576; // the addresses you send from, and the attachment limit
 let folders = [], local = false;
 let f = "INBOX", threads = [], more = false, want = 100, ready = false, sel = null, q = "", curKey = null;
-const checked = new Set(), bodies = {}, got = {}, unfolded = new Set(), images = new Set(), quotes = new Set();
+const checked = new Set(), bodies = {}, got = {}, unfolded = new Set(), quotes = new Set();
 let lastUndo = null, anchor = null;
 let accounts = []; // every account (net.js says which one is open)
 
@@ -381,9 +381,29 @@ function showThread(t) {
   const lastOpen = $$(".m:not(.folded)").at(-1);
   if (t.msgs.length > 3 && lastOpen) r.scrollTop = lastOpen.offsetTop - 56;
 }
-// Someone's picture: mail carries none, so their initials (from the name, else the address).
-const avatar = a => `<span class="av" aria-hidden="true">${esc((a?.name || a?.address || "").split(/[\s@._-]+/)
-  .filter(w => /^\p{L}/u.test(w)).slice(0, 2).map(w => w[0]).join("").toUpperCase() || "@")}</span>`;
+// Someone's picture: their Gravatar, and their initials (from the name, else the address) until it comes or if there's none.
+const faces = new Map(); // address → its picture's URL, null for none, a Promise while it's asked for
+function face(addr) {
+  if (faces.has(addr)) return faces.get(addr);
+  if (!addr || /\.(example|test|invalid|localhost)$/.test(addr) || !crypto.subtle) return faces.set(addr, null), null; // the sample's made-up people ask nobody
+  const ask = (async () => {
+    const h = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(addr)))].map(x => x.toString(16).padStart(2, "0")).join("");
+    const url = `https://gravatar.com/avatar/${h}?s=96&d=404`; // 404: nobody there, so the initials stay
+    await new Promise((ok, no) => { const i = new Image(); i.onload = ok; i.onerror = no; i.src = url; });
+    return url;
+  })().catch(() => null).then(url => {
+    faces.set(addr, url);
+    if (url) for (const s of document.querySelectorAll(`.av[data-av="${CSS.escape(addr)}"]`)) s.innerHTML = `<img src="${url}" alt="">`;
+    return url;
+  });
+  faces.set(addr, ask);
+  return ask;
+}
+const avatar = a => {
+  const addr = (a?.address || "").trim().toLowerCase(), url = face(addr);
+  const initials = (a?.name || addr).split(/[\s@._-]+/).filter(w => /^\p{L}/u.test(w)).slice(0, 2).map(w => w[0]).join("").toUpperCase() || "@";
+  return `<span class="av" data-av="${esc(addr)}" aria-hidden="true">${typeof url == "string" ? `<img src="${url}" alt="">` : esc(initials)}</span>`;
+};
 async function paint(t, m) {
   const el = document.querySelector(`.m[data-k="${CSS.escape(key(m))}"]`); if (!el) return;
   const k = key(m), name = m.mine ? "me" : who(m.from), cur = k == curKey ? " cur" : "";
@@ -438,11 +458,10 @@ function renderBody(el, b, inThread) {
       ? `<button class="dots" data-q aria-label="Show quoted text" title="Show quoted text">···</button><div class="text qt" ${quotes.has(k) ? "" : "hidden"}>${linkify(quoted)}</div>` : "");
     return;
   }
-  // Mail HTML runs in a sandbox: no scripts, no referrer, remote (tracking) images blocked until you click.
-  const remote = /(src|background)\s*=\s*["']?\s*(https?:)?\/\/|url\(\s*["']?(https?:)?\/\//i.test(b.html);
-  const allow = images.has(k) ? " https: http:" : "";
+  // Mail HTML runs in a sandbox: no scripts, no referrer. Its images, styles and fonts come from wherever it says.
+  const allow = " https: http:";
   const hideQuotes = inThread && !quotes.has(k) && /gmail_quote|type="?cite/i.test(b.html);
-  el.innerHTML = remote && !allow ? `<div class="imgs">Images blocked<button data-img>Show</button></div>` : "";
+  el.innerHTML = "";
   const frame = document.createElement("div"), sizer = document.createElement("div"), fr = document.createElement("iframe");
   frame.className = "frame"; frame.append(sizer); sizer.append(fr);
   fr.sandbox = "allow-same-origin allow-popups allow-popups-to-escape-sandbox";
@@ -586,7 +605,7 @@ function pinCard(sheet) {
   c.addEventListener("pointerleave", e => mouse(e) && leaveSoon());
 })();
 
-// ---- unsubscribe, original source, images ----
+// ---- unsubscribe, original source ----
 async function unsubscribe(b) {
   const u = b.unsubscribe; if (!u) return;
   if (u.oneClick) {
@@ -1039,7 +1058,6 @@ $("#reader").onclick = e => {
   const w = e.target.closest("[data-who]"); if (w) return openCard(w, m);
   if (e.target.closest("[data-unfold]")) { unfolded.add(key(m)); return paint(t, m); }
   if (e.target.closest("[data-fold]") && t.msgs.length > 1) { unfolded.delete(key(m)); return paint(t, m); }
-  if (e.target.closest("[data-img]")) { images.add(key(m)); return paint(t, m); }
   if (e.target.closest("[data-q]")) {
     quotes.has(key(m)) ? quotes.delete(key(m)) : quotes.add(key(m));
     const qt = sec.querySelector(".text.qt"); if (qt) return void (qt.hidden = !quotes.has(key(m))); // plain text: just show it (it fades in)

@@ -141,9 +141,10 @@ svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width:
 .bar .back svg { width: 20px; height: 20px; }
 .tbar { display: none; }
 h1 { margin: 18px 0 22px; font: 400 26px/1.25 var(--serif); letter-spacing: -.2px; overflow-wrap: anywhere; }
-/* each message, open or folded, starts with the sender's picture and stands well clear of the next */
-.m { margin-bottom: 36px; }
+/* each message, open or folded, starts with the sender's picture */
+.m { margin-bottom: 16px; }
 .m .av { width: 32px; height: 32px; flex-shrink: 0; display: grid; place-items: center; border-radius: 50%; background: var(--surface2); color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .02em; line-height: 1; }
+.av img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
 .m.cur > .mh, .m.cur > .mrow { background: var(--surface); border-radius: var(--r); margin-inline: -8px; padding-inline: 8px; }
 .mrow { display: flex; gap: 12px; width: 100%; padding: 6px 0; min-height: var(--tap); align-items: center; text-align: left; color: var(--muted); }
 .mrow b { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -165,8 +166,6 @@ h1 { margin: 18px 0 22px; font: 400 26px/1.25 var(--serif); letter-spacing: -.2p
 .mfoot button { min-height: var(--tap); display: inline-flex; align-items: center; gap: 6px; }
 @media (hover: hover) { .m:hover .mfoot, .m:focus-within .mfoot { opacity: 1; } }
 @media (hover: none) { .mfoot { opacity: 1; } section.m:last-of-type .mfoot { display: none; } }
-.imgs { margin-bottom: 12px; color: var(--dim); font-size: 13px; }
-.imgs button { color: var(--muted); margin-left: 10px; min-height: var(--tap); }
 .text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; line-height: 1.65; }
 .text.qt { color: var(--dim); }
 .dots { display: block; margin-top: 6px; padding: 0 8px; border-radius: var(--r); background: var(--surface); line-height: 18px; letter-spacing: 1px; }

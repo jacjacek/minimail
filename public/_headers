@@ -1,6 +1,6 @@
 # Headers for the page and its files. Cloudflare reads this file; the local server (minimail.ts) applies it too.
 # Mail HTML is shown in a srcdoc iframe, which inherits this policy, so images, styles and fonts may come from
-# https: (they still need your click: the iframe's own policy blocks them until you choose "Show").
+# https: and http:. So may pictures of people (Gravatar).
 # Scripts come from the page's own files (app.js and the modules it loads) and Cloudflare Web Analytics, never inline.
 # On Cloudflare the Worker serves the page itself and adds a fresh nonce for each answer, which Cloudflare puts on the
 # scripts it adds to the page (Web Analytics, bot detection), so those run too (src/worker.ts).

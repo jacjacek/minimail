@@ -140,7 +140,8 @@ Run `bun run check` for TypeScript checks, tests and a dry-run Worker build.
 
 - Mailbox credentials stay on the server in `.env` or Cloudflare secrets. Both `.env` and `.dev.vars` are git-ignored.
 - Sign in with a password or register a passkey. Sessions last a year and can be revoked individually in **Settings**. The server stores only token hashes and limits repeated password attempts. HTTPS session cookies use `HttpOnly`, `Secure` and `SameSite=Strict`.
-- HTML mail renders in a sandbox. Scripts and forms are blocked. Remote images stay off until you choose **Show** for that message.
+- HTML mail renders in a sandbox. Scripts and forms are blocked. Remote images load as they would in most mail apps.
+- Each sender's picture comes from Gravatar, which is asked by a hash of their address. Without one, their initials show.
 - Push notifications carry no message content. Your device fetches the sender and subject directly from minimail.
 
 </details>
