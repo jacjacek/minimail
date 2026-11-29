@@ -116,7 +116,10 @@ const smtpLine = (lvl: string) => (_: unknown, msg: string, ...args: unknown[]) 
 };
 const smtpLog = { info: smtpLine("info"), debug: smtpLine("debug"), error: smtpLine("error"), warn: smtpLine("warn"), trace() {}, fatal() {}, level() {} };
 
-export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 64 * 2 ** 20 } = {}) {
+// Somewhere to keep previews between restarts (the Durable Object's storage); without it they live in memory only.
+export type PreviewStore = { get(keys: string[]): Promise<Map<string, string>>; put(entries: [string, string][]): Promise<void> };
+
+export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 64 * 2 ** 20, keep }: { idleMs?: number; cacheBytes?: number; keep?: PreviewStore } = {}) {
   if (!cfg.EMAIL || !cfg.PASSWORD) throw fail(500, "EMAIL and PASSWORD must be set");
   const auth = { user: cfg.EMAIL, pass: cfg.PASSWORD };
   const imapPort = Number(cfg.IMAP_PORT || 993), smtpPort = Number(cfg.SMTP_PORT || 587);
@@ -217,6 +220,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
   // The newest n messages in a folder, or the newest n that match a search (src/search.ts); `more` says whether older ones exist.
   type Filter = { criteria: Record<string, any> | null; att?: boolean };
   const recent = (f: string, n: number, q: Filter = { criteria: null }, query: object = QUERY) => box(f, async c => {
+    validity.set(f, String((c.mailbox as any).uidValidity));
     const exists = (c.mailbox as any).exists as number, wide = q.att ? 4 * n : n; // with attachments only: look further back
     const found = q.criteria ? (await c.search(q.criteria, { uid: true })) || [] : [];
     const range = q.criteria ? found.slice(-wide) : exists ? `${Math.max(1, exists - n + 1)}:*` : [];
@@ -268,9 +272,21 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
     contextCache.set(f, { at: Date.now(), data });
     return data;
   }
-  // Previews never change, so each one is fetched once (the first few KB of the text part) and kept.
-  const previewCache = new Map<string, string>();
-  const missing = (m: Summary) => !!m.tp && !previewCache.has(`${m.f}:${m.uid}`);
+  // Previews never change, so each one is fetched once (the first few KB of the text part) and kept: by Message-ID,
+  // so a message keeps its preview when it moves to another folder, and in `keep` too, so it survives a restart.
+  // Without a Message-ID: by folder and UID (in `keep` also by account and UIDVALIDITY, which changes if UIDs get reused).
+  // A draft changes under the same Message-ID, so drafts are kept in memory only.
+  const previewCache = new Map<string, string>(), validity = new Map<string, string>();
+  const pkey = (m: Summary) => m.mid && !m.draft ? m.mid : `${m.f}:${m.uid}`;
+  const skey = (m: Summary) => m.draft ? undefined : m.mid || (validity.has(m.f) ? `${cfg.EMAIL}\n${m.f}\n${validity.get(m.f)}\n${m.uid}` : undefined);
+  const missing = (m: Summary) => !!m.tp && !previewCache.has(pkey(m));
+  async function restore(msgs: Summary[]) {
+    const want = new Map<string, Summary>();
+    for (const m of msgs) { const k = missing(m) && skey(m); if (k) want.set(k, m); }
+    if (!keep || !want.size) return;
+    try { for (const [k, v] of await keep.get([...want.keys()])) previewCache.set(pkey(want.get(k)!), v); }
+    catch (e: any) { console.error("previews:", e.message); }
+  }
   // One run at a time, so a list asked for while previews download doesn't fetch them twice.
   let previewing: Promise<unknown> = Promise.resolve();
   function previews(msgs: Summary[]) {
@@ -282,13 +298,15 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
   // asking again once that's in (the page does, with ?wait=0 again) shows it while the rest still downloads.
   async function withPreviews(out: ReturnType<typeof toThread>[], wait: boolean) {
     const lasts = out.map(t => t.last);
+    await restore(lasts);
     if (wait) await previews(lasts);
     else if (lasts.some(missing)) {
       await previewing; // a run started by the previous request
       const top = lasts.slice(0, 25).some(missing) ? lasts.slice(0, 25) : lasts;
       if (lasts.some(missing)) previews(top).catch(() => {});
     }
-    const list = out.map(({ last, ...t }) => ({ ...t, preview: previewCache.get(`${last.f}:${last.uid}`) || "" }));
+    // preview: null while it's still being fetched, "" when there is none
+    const list = out.map(({ last, ...t }) => ({ ...t, preview: missing(last) ? null : previewCache.get(pkey(last)) || "" }));
     return lasts.some(missing) ? { list, pending: true } : { list };
   }
   async function fetchPreviews(msgs: Summary[]) {
@@ -299,13 +317,18 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
     }
     for (const [k, list] of todo) {
       const [f, part, type] = JSON.parse(k);
-      const byUid = new Map(list.map(m => [m.uid, m]));
+      const byUid = new Map(list.map(m => [m.uid, m])), got: [string, string][] = [];
       await box(f, async c => {
         for await (const r of c.fetch(list.map(m => m.uid).join(","), { uid: true, bodyParts: [{ key: part, start: 0, maxLength: type == "text/html" ? 6000 : 1200 }] }, { uid: true })) {
           const m = byUid.get(r.uid), buf = r.bodyParts?.values().next().value;
-          if (m && buf) previewCache.set(`${f}:${m.uid}`, previewOf(buf, m.tp!));
+          if (!m || !buf) continue;
+          const text = previewOf(buf, m.tp!);
+          previewCache.set(pkey(m), text);
+          const k = skey(m);
+          if (k) got.push([k, text]);
         }
       }).catch(e => console.error("previews:", e.message));
+      if (keep && got.length) await keep.put(got).catch(e => console.error("previews:", e.message));
     }
     while (previewCache.size > 5000) previewCache.delete(previewCache.keys().next().value!);
   }

@@ -20,7 +20,7 @@ export class Mailbox extends DurableObject<Env> {
         const now = await s.getAlarm();
         if (!now || now > t || now < Date.now()) await s.setAlarm(t);
       },
-    }, { idleMs: 60_000, cacheBytes: 24 * 2 ** 20 });
+    }, { idleMs: 60_000, cacheBytes: 24 * 2 ** 20, keepPreviews: true });
   }
   async fetch(req: Request) {
     // Only the Worker below talks to this object, and it puts /v2 in front of the path. During a deploy an older Worker

@@ -2,7 +2,7 @@
 // (send later, snooze), live updates and push. The host gives it a Store and a way to be woken up later.
 import { route } from "./api";
 import { createAuth, json, type Who } from "./auth";
-import { createMailbox, SNOOZED, type Config, type Item, type Mailbox } from "./core";
+import { createMailbox, SNOOZED, type Config, type Item, type Mailbox, type PreviewStore } from "./core";
 import { createPush } from "./push";
 import type { Host } from "./store";
 
@@ -27,9 +27,20 @@ export function accountsFrom(env: Env): Config[] {
   return list.length ? list : [env as unknown as Config]; // createMailbox explains what's missing
 }
 
-export function createApp(env: Env, host: Host, opts: { idleMs?: number; cacheBytes?: number; trustLoopback?: boolean; mailboxes?: Mailbox[] } = {}) {
+// keepPreviews: keep list previews in the store too (the Worker: its memory goes when the Durable Object sleeps).
+export function createApp(env: Env, host: Host, opts: { idleMs?: number; cacheBytes?: number; trustLoopback?: boolean; keepPreviews?: boolean; mailboxes?: Mailbox[] } = {}) {
   const store = host.store;
-  const accounts = opts.mailboxes || accountsFrom(env).map(cfg => createMailbox(cfg, { idleMs: opts.idleMs, cacheBytes: opts.cacheBytes }));
+  const keepIn = (prefix: string): PreviewStore => ({
+    async get(keys) {
+      const out = new Map<string, string>();
+      await Promise.all(keys.map(async k => { const v = await store.get<string>(prefix + k); if (typeof v == "string") out.set(k, v); }));
+      return out;
+    },
+    async put(entries) { await Promise.all(entries.map(([k, v]) => store.put(prefix + k, v))); },
+  });
+  const accounts = opts.mailboxes || accountsFrom(env).map(cfg =>
+    // One set for every account: a Message-ID is the same message whichever mailbox it reached (the rest name the account).
+    createMailbox(cfg, { idleMs: opts.idleMs, cacheBytes: opts.cacheBytes, keep: opts.keepPreviews ? keepIn("pv:") : undefined }));
   const auth = createAuth(store, { password: env.APP_PASSWORD, label: accounts[0].email });
   const push = createPush(store);
   const pages = new Set<(msg: string) => void>(); // open pages, for live updates
