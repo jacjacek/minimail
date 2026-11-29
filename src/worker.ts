@@ -23,8 +23,15 @@ export class Mailbox extends DurableObject<Env> {
     }, { idleMs: 60_000, cacheBytes: 24 * 2 ** 20 });
   }
   async fetch(req: Request) {
+    // Only the Worker below talks to this object, and it puts /v2 in front of the path. During a deploy an older Worker
+    // may still be running next to this code (or the other way round); requests from it then get a 404 instead of
+    // reaching the mailbox, because older versions checked the sign-in in the Worker and this one checks it here.
+    const url = new URL(req.url);
+    if (!url.pathname.startsWith("/v2/api/")) return new Response("Not found", { status: 404 });
+    url.pathname = url.pathname.slice(3);
+    req = new Request(url, req);
     const ip = req.headers.get("cf-connecting-ip") || "";
-    if (new URL(req.url).pathname != "/api/live") return this.app.fetch(req, { ip });
+    if (url.pathname != "/api/live") return this.app.fetch(req, { ip });
     if (req.headers.get("upgrade")?.toLowerCase() != "websocket") return new Response("Expected a WebSocket", { status: 426 });
     const who = await this.app.gate(req, { ip });
     if (who instanceof Response) return who;
@@ -44,6 +51,7 @@ export default {
   fetch(req: Request, env: Env) {
     const url = new URL(req.url);
     if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(req);
-    return env.MAILBOX.get(env.MAILBOX.idFromName("mailbox")).fetch(req);
+    url.pathname = "/v2" + url.pathname; // see Mailbox.fetch
+    return env.MAILBOX.get(env.MAILBOX.idFromName("mailbox")).fetch(new Request(url, req));
   },
 } satisfies ExportedHandler<Env>;
