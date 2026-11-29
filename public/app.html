@@ -142,6 +142,8 @@ svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width:
 .tbar { display: none; }
 h1 { margin: 18px 0 22px; font: 400 26px/1.25 var(--serif); letter-spacing: -.2px; overflow-wrap: anywhere; }
 .m { margin-bottom: 26px; }
+/* an open message with another below ends well clear of it, so a conversation doesn't read as one long message */
+.m:not(.folded):has(+ .m) { margin-bottom: 72px; }
 .m.folded { margin-bottom: 4px; }
 .m.cur > .mh, .m.cur > .mrow { background: var(--surface); border-radius: var(--r); margin-inline: -8px; padding-inline: 8px; }
 .mrow { display: flex; gap: 12px; width: 100%; padding: 6px 0; min-height: var(--tap); align-items: center; text-align: left; color: var(--muted); }
