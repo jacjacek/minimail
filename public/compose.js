@@ -59,7 +59,20 @@ function addFiles(list) {
   save(D, files);
 }
 const isEmpty = (snap, d) => !["to", "cc", "bcc", "subject"].some(k => snap[k].trim()) && !snap.text.replace(`-- \n${signature()}`, "").trim() && !d.atts.length;
-function hideCompose(stay) { form.hidden = true; D = null; closeSugg(); if (!stay && history.state?.v == "compose") history.back(); }
+function hideCompose(stay) {
+  if (!stay) sinkAway();
+  form.hidden = true; D = null; closeSugg(); if (!stay && history.state?.v == "compose") history.back();
+}
+// When the composer closes (sent, kept as a draft, discarded), a copy of it slides down and fades, while the real one
+// is already hidden: keys and the next message don't wait for it. (stay: another message opens in its place.)
+function sinkAway() {
+  if (form.hidden || !matchMedia("(prefers-reduced-motion: no-preference)").matches) return;
+  const g = form.cloneNode(true);
+  g.classList.add("gone"); g.inert = true; g.setAttribute("aria-hidden", "true");
+  form.after(g); g.querySelector("textarea").scrollTop = form.text.scrollTop;
+  g.addEventListener("animationend", () => g.remove());
+  setTimeout(() => g.remove(), 400); // in case the animation never runs
+}
 export function closeCompose(stay) { // the draft is kept
   if (!D) return;
   const d = D, snap = fields(); hideCompose(stay);

@@ -309,6 +309,7 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; borde
 @keyframes pop { from { opacity: 0; translate: 0 -4px; scale: .98; } }
 @keyframes rise { from { opacity: 0; translate: 0 10px; } }
 @keyframes fade-out { to { opacity: 0; } }
+@keyframes sink { to { opacity: 0; translate: 0 16px; } }
 @keyframes from-r { from { opacity: 0; translate: 28px 0; } }
 @keyframes from-l { from { opacity: 0; translate: -28px 0; } }
 @keyframes shake { 25% { translate: -6px 0; } 50% { translate: 5px 0; } 75% { translate: -2px 0; } }
@@ -324,6 +325,9 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; borde
   .item { transition: color 140ms; }
   .chip { transition: background 140ms; }
   #login form.shake { animation: shake 320ms var(--ease); }
+  #compose.gone { animation: sink 180ms var(--ease) forwards; pointer-events: none; } /* a copy, see sinkAway() */
+  .lhead, .search, #selbar { animation: fade-in 150ms; } /* the list's header swaps for search or the selection bar */
+  #ccrow, #bccrow, .text.qt { animation: fade-in 180ms; }
 }
 /* phone: the next view comes in from the right, going back from the left */
 @media (prefers-reduced-motion: no-preference) and (max-width: 700px) {

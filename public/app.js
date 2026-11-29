@@ -66,8 +66,9 @@ function reveal(el, box, top = 0) {
 // ---- views: on a phone one of folders / list / conversation, each step a page in the browser history ----
 let view = "list", rooted = false;
 const DEPTH = { folders: 0, list: 1, thread: 2 };
-function setView(v) {
-  if (v != view) document.body.dataset.dir = DEPTH[v] > DEPTH[view] ? "fwd" : "back"; // which side the view comes in from
+// still: the browser has already animated this step (Safari's swipe back), so the view doesn't slide in again.
+function setView(v, still = false) {
+  if (v != view) document.body.dataset.dir = still ? "" : DEPTH[v] > DEPTH[view] ? "fwd" : "back"; // which side the view comes in from
   view = v; document.body.dataset.view = v; if (v != "thread") curKey = null;
 }
 function go(v, extra = {}) {
@@ -81,14 +82,20 @@ function toFolders() {
 }
 function openDrawer() { history.pushState({ v: "drawer" }, ""); document.body.classList.add("drawer"); show($("#scrim")); }
 function closeDrawer() { if (history.state?.v == "drawer") history.back(); else { document.body.classList.remove("drawer"); fadeOut($("#scrim")); } }
+// A touch that began at the screen's edge and never ended here was most likely taken by the system's swipe back
+// or forward; browsers that know say so themselves (hasUAVisualTransition).
+let edge = 0;
+addEventListener("touchstart", e => { const x = e.touches[0].clientX; edge = x < 16 || x > innerWidth - 16 ? Date.now() : 0; }, { capture: true, passive: true });
+addEventListener("touchend", () => (edge = 0), { capture: true, passive: true });
 addEventListener("popstate", e => {
-  const s = e.state || { v: "list" };
+  const s = e.state || { v: "list" }, still = !!e.hasUAVisualTransition || (edge && Date.now() - edge < 2000);
+  edge = 0;
   if (!form.hidden && s.v != "compose") closeCompose();
   if (!$("#viewer").hidden && s.v != "viewer") $("#viewer").hidden = true;
   closeMenus();
   document.body.classList.toggle("drawer", s.v == "drawer"); s.v == "drawer" ? show($("#scrim")) : fadeOut($("#scrim"));
-  if (s.v == "folders" || s.v == "list") setView(s.v);
-  if (s.v == "thread") { if (s.id && byId(s.id)) { if (s.id != sel) open(s.id, { push: false }); setView("thread"); } else setView("list"); }
+  if (s.v == "folders" || s.v == "list") setView(s.v, still);
+  if (s.v == "thread") { if (s.id && byId(s.id)) { if (s.id != sel) open(s.id, { push: false }); setView("thread", still); } else setView("list", still); }
 });
 phoneMQ.addEventListener("change", () => { if (!isPhone() && view == "folders") setView("list"); if (isPhone() && view == "thread" && !sel) setView("list"); });
 
@@ -143,11 +150,13 @@ export async function load({ round = 0 } = {}) {
       const o = t.preview == null && shown.get(t.id);
       if (o && o.preview != null && key(o.msgs.at(-1)) == key(t.msgs.at(-1))) t.preview = o.preview;
     }
+    // New mail: conversations above the first one that was already here open up at the top of the list.
+    const top = shown.size ? d.list.findIndex(t => shown.has(t.id)) : -1, fresh = top > 0 ? d.list.slice(0, top).map(t => t.id) : [];
     threads = d.list; more = d.more; ready = true; filling = !!d.pending && round < 3;
     if (filling) setTimeout(() => at == f + "\n" + q && load({ round: round + 1 }));
     if (!q && want == 100) store.set("threads:" + f, { list: threads, more });
     for (const id of checked) if (!byId(id)) checked.delete(id);
-    render();
+    render(); moveRows(fresh, true);
     const now = current();
     if (was && now && now.count != was.count && !inDrafts()) showThread(now); // a new message arrived in the open conversation
   } catch (e) {
@@ -185,7 +194,29 @@ function render() {
   const on = $(".item.on");
   if (view == "list" || !isPhone()) reveal(on, $("#list"));
   if (focused) ($(".item.on") || $(".item"))?.focus({ preventScroll: true });
-  renderSel();
+  renderSel(); replay();
+}
+// Rows coming into the list open up, rows leaving it close; render() replays what's still moving on the rows it
+// makes anew, so a list that loads again meanwhile doesn't cut a row short.
+const MOVE = 200, moving = new Map(); // id → { into, at }
+const motion = matchMedia("(prefers-reduced-motion: no-preference)");
+const row = id => $(`.item[data-id="${CSS.escape(id)}"]`);
+function moveRows(ids, into) {
+  if (!motion.matches || !ids.length || ids.length > 30) return false;
+  const at = performance.now();
+  for (const id of ids) moving.set(id, { into, at });
+  replay();
+  setTimeout(() => { for (const id of ids) if (moving.get(id)?.at == at) moving.delete(id); }, MOVE);
+  return true;
+}
+function replay() {
+  const now = performance.now();
+  for (const [id, m] of moving) {
+    const r = row(id); if (!r || r.getAnimations().length) continue;
+    const frames = [{ height: 0, opacity: 0 }, { height: r.offsetHeight + "px", opacity: 1 }];
+    const a = r.animate(m.into ? frames : frames.reverse(), { duration: MOVE, easing: "cubic-bezier(.2, .8, .3, 1)", fill: m.into ? "none" : "forwards" });
+    a.currentTime = Math.min(now - m.at, MOVE - 1);
+  }
 }
 const ghosts = '<div class="ghosts" aria-hidden="true">' + [62, 48, 70, 55, 66, 44, 58].map(w => `<div class="ghost"><i></i><i style="width:${w}%"></i><i style="width:${w + 20}%"></i></div>`).join("") + "</div>";
 function showMore() { want += 100; $("[data-cmd=more]") && ($("[data-cmd=more]").textContent = "Loading…"); load(); }
@@ -244,8 +275,12 @@ async function paint(t, m) {
   const el = document.querySelector(`.m[data-k="${CSS.escape(key(m))}"]`); if (!el) return;
   const k = key(m), name = m.mine ? "me" : who(m.from), cur = k == curKey ? " cur" : "";
   if (!unfolded.has(k)) {
+    const open = el.childElementCount && !el.classList.contains("folded"), h = el.offsetHeight, mb = getComputedStyle(el).marginBottom;
     el.className = "m folded" + cur;
     el.innerHTML = `<button class="mrow" data-unfold aria-expanded="false"><b>${esc(name)}</b><span class="date">${day(m.date)}</span></button>`;
+    // folding: the message shrinks to its line, so what's below moves up instead of jumping (clipped only top and bottom)
+    if (open && motion.matches) el.animate([{ height: h + "px", marginBottom: mb }, { height: el.offsetHeight + "px", marginBottom: getComputedStyle(el).marginBottom }]
+      .map(x => ({ ...x, clipPath: "inset(0 -20px)" })), { duration: MOVE, easing: "cubic-bezier(.2, .8, .3, 1)" });
     return;
   }
   el.className = "m" + cur + (el.classList.contains("folded") || !got[k] ? " in" : ""); // what's new under the header fades in
@@ -363,12 +398,10 @@ const DONE = { archive: "Archived", trash: "Deleted", spam: "Marked as spam", no
 // While they do, they take no other action: a second "e" pressed meanwhile doesn't archive them twice.
 const leaving = new Set();
 async function leave(ids) {
-  if ((isPhone() && view != "list") || !matchMedia("(prefers-reduced-motion: no-preference)").matches) return;
-  const rows = ids.map(id => $(`.item[data-id="${CSS.escape(id)}"]`)).filter(Boolean);
-  if (!rows.length || rows.length > 30) return;
+  if (isPhone() && view != "list") return;
+  if (!moveRows(ids.filter(id => row(id)), false)) return;
   for (const id of ids) leaving.add(id);
-  for (const r of rows) r.animate([{ height: r.offsetHeight + "px" }, { height: 0, opacity: 0 }], { duration: 180, easing: "cubic-bezier(.2, .8, .3, 1)", fill: "forwards" });
-  await new Promise(r => setTimeout(r, 180));
+  await new Promise(r => setTimeout(r, MOVE));
   for (const id of ids) leaving.delete(id);
 }
 // Takes conversations off the list; when the open one goes, the next one opens (on a phone: back to the list).
@@ -410,7 +443,7 @@ async function act(ids, a, to, { say = false } = {}) {
       const label = a == "move" ? `Moved to ${fname(to)}` : a == "trash" && r.gone ? "Deleted for good" : DONE[a];
       offerUndo(label + n, r.undo?.length ? async () => {
         for (const [i, t] of removed.sort((x, y) => x[0] - y[0])) threads.splice(i, 0, t);
-        render();
+        render(); moveRows(removed.map(([, t]) => t.id), true); // they open up again where they were
         try { for (const u of r.undo) await api("/api/act", { items: u.uids.map(uid => ({ f: u.f, uid })), act: "move", to: u.to }); }
         catch (e) { toast(e.message, { err: true }); }
         load(); loadFolders().catch(() => {});
@@ -732,7 +765,11 @@ $("#reader").onclick = e => {
   if (e.target.closest("[data-unfold]")) { unfolded.add(key(m)); return paint(t, m); }
   if (e.target.closest("[data-fold]") && t.msgs.length > 1) { unfolded.delete(key(m)); return paint(t, m); }
   if (e.target.closest("[data-img]")) { images.add(key(m)); return paint(t, m); }
-  if (e.target.closest("[data-q]")) { quotes.has(key(m)) ? quotes.delete(key(m)) : quotes.add(key(m)); return paint(t, m); }
+  if (e.target.closest("[data-q]")) {
+    quotes.has(key(m)) ? quotes.delete(key(m)) : quotes.add(key(m));
+    const qt = sec.querySelector(".text.qt"); if (qt) return void (qt.hidden = !quotes.has(key(m))); // plain text: just show it (it fades in)
+    return paint(t, m);
+  }
   if (e.target.closest("[data-unsub]") && b) return unsubscribe(b);
   const rs = e.target.closest("[data-rsvp]"); if (rs && b) return rsvp(b, rs.dataset.rsvp == "accept");
   const mr = e.target.closest("[data-mr]"); if (mr) return mr.dataset.mr == "raw" ? original(m) : reply(mr.dataset.mr, m);
