@@ -303,6 +303,33 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; borde
   #sugg { left: 8px !important; right: 8px; width: auto !important; }
   .dialog { top: calc(8px + var(--sat)); }
 }
+
+/* motion: small and quick, only to show where something came from or went; none when the system asks for less.
+   Things appear with a short fade and a few pixels of travel; menus and dialogs close at once, the toast and the scrim fade (fadeOut). */
+@keyframes pop { from { opacity: 0; translate: 0 -4px; scale: .98; } }
+@keyframes rise { from { opacity: 0; translate: 0 10px; } }
+@keyframes fade-out { to { opacity: 0; } }
+@keyframes from-r { from { opacity: 0; translate: 28px 0; } }
+@keyframes from-l { from { opacity: 0; translate: -28px 0; } }
+@keyframes shake { 25% { translate: -6px 0; } 50% { translate: 5px 0; } 75% { translate: -2px 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  :root { --ease: cubic-bezier(.2, .8, .3, 1); }
+  #menu, #when, #settings, .dialog { animation: pop 150ms var(--ease); transform-origin: top; }
+  #sugg { animation: fade-in 120ms; }
+  #menu.sheet, #toast, #compose { animation: rise 200ms var(--ease); }
+  #catch.dim, #scrim, #viewer { animation: fade-in 200ms; }
+  .out { animation: fade-out 150ms forwards !important; pointer-events: none; }
+  .conv.in { animation: fade-in 180ms; }        /* another conversation in the reader */
+  .m.in > :not(.mh) { animation: fade-in 220ms; } /* a message unfolded, or its text just arrived */
+  .item { transition: color 140ms; }
+  .chip { transition: background 140ms; }
+  #login form.shake { animation: shake 320ms var(--ease); }
+}
+/* phone: the next view comes in from the right, going back from the left */
+@media (prefers-reduced-motion: no-preference) and (max-width: 700px) {
+  body[data-dir=fwd][data-view=list] .listpane, body[data-dir=fwd][data-view=thread] #reader { animation: from-r 220ms var(--ease); }
+  body[data-dir=back][data-view=folders] .side, body[data-dir=back][data-view=list] .listpane { animation: from-l 220ms var(--ease); }
+}
 </style>
 </head>
 <body data-view="list">
@@ -437,11 +464,20 @@ function setOffline(on) { $("#offline").hidden = !on; }
 function toast(t, { err = false, action = null, ms } = {}) {
   const el = $("#toast"), b = $("#tact");
   $("#tmsg").textContent = t; el.className = err ? "err" : ""; el.hidden = false;
-  b.hidden = !action; if (action) { b.textContent = action.label; b.onclick = () => { el.hidden = true; action.run(); }; }
-  clearTimeout(toast.t); toast.t = setTimeout(() => (el.hidden = true), ms || (err ? 5000 : action ? 6000 : 2000));
+  b.hidden = !action; if (action) { b.textContent = action.label; b.onclick = () => { fadeOut(el); action.run(); }; }
+  clearTimeout(toast.t); toast.t = setTimeout(() => fadeOut(el), ms || (err ? 5000 : action ? 6000 : 2000));
 }
 function offerUndo(label, fn) { lastUndo = fn; toast(label, { action: fn && { label: "Undo", run: undo } }); }
-function undo() { const fn = lastUndo; lastUndo = null; $("#toast").hidden = true; fn ? fn() : toast("Nothing to undo"); }
+function undo() { const fn = lastUndo; lastUndo = null; fadeOut($("#toast")); fn ? fn() : toast("Nothing to undo"); }
+// Hide something after its short fade (at once when motion is reduced); show() brings it back, even mid-fade.
+function fadeOut(el) {
+  if (el.hidden || el.classList.contains("out")) return;
+  el.classList.add("out");
+  const done = () => { if (el.classList.contains("out")) { el.classList.remove("out"); el.hidden = true; } };
+  const ms = parseFloat(getComputedStyle(el).animationDuration) * 1000;
+  ms ? setTimeout(done, ms) : done();
+}
+function show(el) { el.classList.remove("out"); el.hidden = false; }
 const who = a => a ? a.name || a.address : "";
 const full = a => a ? (a.name ? `${a.name} <${a.address}>` : a.address) : "";
 const size = n => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.ceil(n / 1024)} KB` : `${(n / 1048576).toFixed(1).replace(/\.0$/, "")} MB`;
@@ -469,7 +505,11 @@ function reveal(el, box, top = 0) {
 
 // ---- views: on a phone one of folders / list / conversation, each step a page in the browser history ----
 let view = "list", rooted = false;
-function setView(v) { view = v; document.body.dataset.view = v; if (v != "thread") curKey = null; }
+const DEPTH = { folders: 0, list: 1, thread: 2 };
+function setView(v) {
+  if (v != view) document.body.dataset.dir = DEPTH[v] > DEPTH[view] ? "fwd" : "back"; // which side the view comes in from
+  view = v; document.body.dataset.view = v; if (v != "thread") curKey = null;
+}
 function go(v, extra = {}) {
   if (isPhone()) (history.state?.v == v ? history.replaceState : history.pushState).call(history, { v, ...extra }, "");
   setView(v);
@@ -479,14 +519,14 @@ function toFolders() {
   if (history.state?.v == "list" && rooted) history.back();
   else { history.replaceState({ v: "folders" }, ""); setView("folders"); }
 }
-function openDrawer() { history.pushState({ v: "drawer" }, ""); document.body.classList.add("drawer"); $("#scrim").hidden = false; }
-function closeDrawer() { if (history.state?.v == "drawer") history.back(); else { document.body.classList.remove("drawer"); $("#scrim").hidden = true; } }
+function openDrawer() { history.pushState({ v: "drawer" }, ""); document.body.classList.add("drawer"); show($("#scrim")); }
+function closeDrawer() { if (history.state?.v == "drawer") history.back(); else { document.body.classList.remove("drawer"); fadeOut($("#scrim")); } }
 addEventListener("popstate", e => {
   const s = e.state || { v: "list" };
   if (!form.hidden && s.v != "compose") closeCompose();
   if (!$("#viewer").hidden && s.v != "viewer") $("#viewer").hidden = true;
   closeMenus();
-  document.body.classList.toggle("drawer", s.v == "drawer"); $("#scrim").hidden = s.v != "drawer";
+  document.body.classList.toggle("drawer", s.v == "drawer"); s.v == "drawer" ? show($("#scrim")) : fadeOut($("#scrim"));
   if (s.v == "folders" || s.v == "list") setView(s.v);
   if (s.v == "thread") { if (s.id && byId(s.id)) { if (s.id != sel) open(s.id, { push: false }); setView("thread"); } else setView("list"); }
 });
@@ -626,7 +666,8 @@ function open(id, { push = true } = {}) {
 }
 function showThread(t) {
   const archive = f == path("\\Archive"), star = t.flagged ? "Unstar" : "Star";
-  $("#reader").innerHTML = `<article class="conv">
+  const other = showThread.id != t.id && !isPhone(); showThread.id = t.id; // on a phone the whole view comes in instead
+  $("#reader").innerHTML = `<article class="conv${other ? " in" : ""}">
     <div class="bar"><button class="back" data-cmd="back">${I.back}<span>${esc(fname(f))}</span></button>
       <button data-r="reply" title="${tip("Reply", "r")}">Reply</button><button data-r="all" title="${tip("Reply all", "a")}">Reply all</button><button data-r="fwd" title="${tip("Forward", "f")}">Forward</button><span class="grow"></span>
       ${archive ? "" : `<button data-act="archive" title="${tip("Archive", "e")}">Archive</button>`}<button data-act="trash" title="${tip("Delete", "#")}">Delete</button><button data-act="${t.flagged ? "unstar" : "star"}" title="${tip(star, "s")}">${star}</button>${ib("more", "More", 'data-cmd="threadmenu"')}</div>
@@ -647,8 +688,8 @@ async function paint(t, m) {
     el.innerHTML = `<button class="mrow" data-unfold aria-expanded="false"><b>${esc(name)}</b><span class="date">${day(m.date)}</span></button>`;
     return;
   }
-  el.className = "m" + cur;
-  const head = `<div class="mh" data-fold><b>${esc(name)}</b><span class="addr">${esc(m.from?.address || "")}</span><span class="date">${long(m.date)}</span></div>`;
+  el.className = "m" + cur + (el.classList.contains("folded") || !got[k] ? " in" : ""); // what's new under the header fades in
+  const head =`<div class="mh" data-fold><b>${esc(name)}</b><span class="addr">${esc(m.from?.address || "")}</span><span class="date">${long(m.date)}</span></div>`;
   if (!got[k]) el.innerHTML = head;
   let b;
   try { b = await body(m); } catch (e) { el.innerHTML = head + `<p class="err">${esc(e.message)}</p>`; return; }
@@ -722,7 +763,7 @@ function renderBody(el, b, inThread) {
   if (hideQuotes) el.insertAdjacentHTML("beforeend", '<button class="dots" data-q aria-label="Show quoted text" title="Show quoted text">···</button>');
 }
 function clear() {
-  sel = null; curKey = null;
+  sel = null; curKey = null; showThread.id = null;
   $("#reader").innerHTML = '<p class="quiet">Quiet.</p>';
   render();
   if (isPhone() && view == "thread") back();
@@ -777,10 +818,23 @@ function closeViewer() { if (history.state?.v == "viewer") history.back(); else 
 
 // ---- actions on conversations (one or several); moves can be undone ----
 const DONE = { archive: "Archived", trash: "Deleted", spam: "Marked as spam", notspam: "Moved to Inbox" };
+// Rows that leave the list (archived, deleted, moved) close up first, so you see where they went.
+// While they do, they take no other action: a second "e" pressed meanwhile doesn't archive them twice.
+const leaving = new Set();
+async function leave(ids) {
+  if ((isPhone() && view != "list") || !matchMedia("(prefers-reduced-motion: no-preference)").matches) return;
+  const rows = ids.map(id => $(`.item[data-id="${CSS.escape(id)}"]`)).filter(Boolean);
+  if (!rows.length || rows.length > 30) return;
+  for (const id of ids) leaving.add(id);
+  for (const r of rows) r.animate([{ height: r.offsetHeight + "px" }, { height: 0, opacity: 0 }], { duration: 180, easing: "cubic-bezier(.2, .8, .3, 1)", fill: "forwards" });
+  await new Promise(r => setTimeout(r, 180));
+  for (const id of ids) leaving.delete(id);
+}
 async function act(ids, a, to, { say = false } = {}) {
-  const ts = ids.map(byId).filter(Boolean); if (!ts.length) return;
+  let ts = ids.filter(id => !leaving.has(id)).map(byId).filter(Boolean); if (!ts.length) return;
   if (a == "archive" && f == path("\\Archive")) return;
   const move = ["archive", "trash", "spam", "notspam", "move"].includes(a);
+  if (move) { await leave(ts.map(t => t.id)); ts = ts.map(t => byId(t.id)).filter(Boolean); if (!ts.length) return; } // the list may have been loaded again meanwhile
   const items = ts.flatMap(t => {
     const here = t.msgs.filter(m => m.here), latest = here.at(-1) || t.msgs.at(-1);
     return { star: [latest], unstar: t.msgs.filter(m => m.flagged), unseen: [latest], seen: t.msgs.filter(m => !m.seen) }[a] || here;
@@ -1638,7 +1692,10 @@ function showLogin() {
 $("#login form").onsubmit = async e => {
   e.preventDefault(); $("#lerr").textContent = "";
   try { await api("/api/login", { password: $("#pw").value }); location.reload(); }
-  catch (err) { $("#lerr").textContent = err.message; $("#pw").select(); }
+  catch (err) {
+    $("#lerr").textContent = err.message; $("#pw").select();
+    const fm = e.target; fm.classList.remove("shake"); void fm.offsetWidth; fm.classList.add("shake"); // again on every wrong try
+  }
 };
 
 // ---- start: icons and labels, the last list from this browser at once, then fresh data ----
