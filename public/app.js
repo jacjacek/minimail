@@ -339,10 +339,10 @@ async function paint(t, m) {
   const imgs = b.attachments.filter(a => a.view && a.type.startsWith("image/"));
   const files = b.attachments.filter(a => !imgs.includes(a));
   const url = (a, view) => `/api/att?${q$({ f: b.f, uid: b.uid, i: a.i, a: acct })}${view ? "&view" : ""}`;
-  el.innerHTML = `${head}<div class="mto"><span>to ${to || "—"}</span>${b.unsubscribe ? '<button data-unsub>Unsubscribe</button>' : ""}</div>${inviteCard(b)}<div class="bd"></div>
+  el.innerHTML = `${head}<div class="mto"><span>to ${to || "—"}</span>${b.unsubscribe ? '<button data-unsub>Unsubscribe</button>' : ""}</div>${inviteCard(b)}
     <div class="thumbs">${imgs.map(a => `<a href="${url(a, 1)}" data-image title="${esc(a.name)}"><img src="${url(a, 1)}" alt="${esc(a.name)}" loading="lazy"></a>`).join("")}</div>
     <div class="atts">${files.map(a => `<a class="chip" href="${url(a, a.view)}" ${a.view ? 'target="_blank"' : "download"}>`
-      + `<span class="nm">${esc(a.name)}</span><span class="sz">${size(a.size)}</span></a>`).join("")}</div>
+      + `${I.clip}<span class="nm">${esc(a.name)}</span><span class="sz">${size(a.size)}</span></a>`).join("")}</div><div class="bd"></div>
     <div class="mfoot"><button data-mr="reply">${lb("reply", "Reply")}</button>${others(b).length ? `<button data-mr="all">${lb("all", "Reply all")}</button>` : ""}<button data-mr="fwd">${lb("fwd", "Forward")}</button></div>`;
   renderBody(el.querySelector(".bd"), b, t.msgs.length > 1);
 }
