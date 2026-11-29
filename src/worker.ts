@@ -55,11 +55,14 @@ export class Mailbox extends DurableObject<Env> {
 // in the CSP. Cloudflare puts that nonce on the scripts it adds to the page (Web Analytics, bot detection), so they
 // run, while any other inline script stays blocked.
 const PAGE = headersFor(parseHeaders(headersFile), "/");
+// The sample mailbox (/demo) is the mailbox page itself, with headers of its own.
+const DEMO = headersFor(parseHeaders(headersFile), "/demo");
 async function page(req: Request, env: Env) {
+  const demo = new URL(req.url).pathname == "/demo", file = new URL(demo ? "/app" : req.url, req.url);
   // Asked without If-None-Match, so it's never a 304 that would pair an old copy with a new nonce.
-  const res = await env.ASSETS.fetch(new Request(req.url, { method: req.method }));
+  const res = await env.ASSETS.fetch(new Request(file, { method: req.method }));
   const out = new Response(res.body, res), nonce = b64url(crypto.getRandomValues(new Uint8Array(16)));
-  for (const [k, v] of PAGE) out.headers.set(k, /^content-security-policy$/i.test(k) ? withNonce(v, nonce) : v);
+  for (const [k, v] of demo ? DEMO : PAGE) out.headers.set(k, /^content-security-policy$/i.test(k) ? withNonce(v, nonce) : v);
   out.headers.set("Cache-Control", "no-store"); // a stored copy would carry an old nonce
   out.headers.delete("ETag");
   return out;
@@ -68,7 +71,7 @@ async function page(req: Request, env: Env) {
 export default {
   fetch(req: Request, env: Env) {
     const url = new URL(req.url);
-    if (url.pathname == "/" || url.pathname == "/app") return page(req, env);
+    if (url.pathname == "/" || url.pathname == "/app" || url.pathname == "/demo") return page(req, env);
     if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(req);
     url.pathname = "/v2" + url.pathname; // see Mailbox.fetch
     return env.MAILBOX.get(env.MAILBOX.idFromName("mailbox")).fetch(new Request(url, req));

@@ -14,6 +14,15 @@ test("the page gets a strict policy: its own scripts and Cloudflare's analytics,
   expect(page.get("Cache-Control")).toBe("no-cache");
 });
 
+test("the sample mailbox (/demo) may be framed by this site only; the mailbox itself by nobody", () => {
+  const demo = new Map(headersFor(rules, "/demo")), app = new Map(headersFor(rules, "/app"));
+  expect(demo.get("Content-Security-Policy")).toEndWith("frame-ancestors 'self'");
+  expect(demo.get("X-Frame-Options")).toBe("SAMEORIGIN");
+  expect(demo.get("Content-Security-Policy")!.replace(/'self'$/, "'none'")).toBe(page.get("Content-Security-Policy")!); // otherwise the same policy
+  expect(app.get("Content-Security-Policy")).toEndWith("frame-ancestors 'none'");
+  expect(app.get("X-Frame-Options")).toBe("DENY");
+});
+
 test("a nonce goes into script-src only", () => {
   const csp = withNonce("default-src 'self'; script-src 'self' https://x.test; style-src 'self' 'unsafe-inline'", "abc");
   expect(csp).toBe("default-src 'self'; script-src 'self' https://x.test 'nonce-abc'; style-src 'self' 'unsafe-inline'");

@@ -35,7 +35,7 @@ const app = createApp(env, host, { trustLoopback });
 // The page's headers come from public/_headers, the same file Cloudflare reads.
 const rules = parseHeaders(existsSync(`${pub}/_headers`) ? readFileSync(`${pub}/_headers`, "utf8") : "");
 function serveStatic(path: string) {
-  const name = path == "/" ? "/index.html" : path == "/app" ? "/app.html" : decodeURIComponent(path);
+  const name = path == "/" ? "/index.html" : path == "/app" || path == "/demo" ? "/app.html" : decodeURIComponent(path);
   if (name.includes("..") || /\/[._]/.test(name)) return new Response("", { status: 404 });
   const f = Bun.file(pub + name), headers = new Headers();
   for (const [k, v] of headersFor(rules, path)) headers.set(k, v);

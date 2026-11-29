@@ -4,9 +4,9 @@
   "main": "src/worker.ts",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
-  // Static files are served as they are. The Worker answers /api/* and both pages, which it gives a fresh
+  // Static files are served as they are. The Worker answers /api/* and the pages (/, /app and /demo), which it gives a fresh
   // CSP nonce for the scripts Cloudflare adds (Web Analytics, bot detection); its headers come from public/_headers.
-  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/", "/app"] },
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/", "/app", "/demo"] },
   "rules": [{ "type": "Text", "globs": ["**/_headers"], "fallthrough": true }],
   // One Durable Object holds the IMAP connection.
   "durable_objects": { "bindings": [{ "name": "MAILBOX", "class_name": "Mailbox" }] },

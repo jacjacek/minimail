@@ -1,6 +1,10 @@
 // Talking to the server, and what this browser keeps for minimail (localStorage).
 import { b64, credJSON } from "./lib.js";
 
+// The sample mailbox on the home page is this page at /demo, with a pretend server and storage in the browser
+// (demo.js). It loads before anything here or in app.js runs.
+if (location.pathname == "/demo") await import("./demo.js");
+
 // Which account is open; the server can have several.
 export let acct = (() => { try { return Number(localStorage.getItem("mm:acct")) || 0; } catch { return 0; } })();
 export function setAcct(a) { acct = a; store.set("acct", a); }

@@ -5,73 +5,239 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#111111" media="(prefers-color-scheme: dark)">
-  <meta name="description" content="minimail is a keyboard-first mail client for the browser. Try the sample inbox to read, search, and archive conversations.">
-  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <meta name="description" content="minimail is a quiet, keyboard-first mail client for the browser. It opens the mailbox you already have. Try it with a sample mailbox.">
+  <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="icon" href="/icon.svg" sizes="any" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/icon-180.png">
   <link rel="manifest" href="/manifest.json">
   <link rel="stylesheet" href="/landing/style.css">
-  <script type="module" src="/landing/demo.js"></script>
-  <title>minimail — A keyboard-first mail client</title>
+  <script type="module" src="/landing/site.js"></script>
+  <title>minimail — a quiet mail client for the browser</title>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <symbol id="inbox" viewBox="0 0 20 20"><path d="M2.5 11.5 5 5h10l2.5 6.5v4h-15zM3 11h4l1.5 2h3L13 11h4"/></symbol>
-    <symbol id="sent" viewBox="0 0 20 20"><path d="m2.5 8 15-5-5.2 14-2.8-5.8L2.5 8ZM9.5 11.2 17 3.5"/></symbol>
-    <symbol id="archive" viewBox="0 0 20 20"><path d="M3 4h14v4H3zM4.5 8v7.5h11V8M8 11h4"/></symbol>
-    <symbol id="search" viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m12.5 12.5 4.5 4.5"/></symbol>
+    <symbol id="i-play" viewBox="0 0 20 20"><path d="M6.5 4.5v11l9-5.5z"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 20 20"><path d="M10 4v12M5 11l5 5 5-5"/></symbol>
+    <symbol id="i-out" viewBox="0 0 20 20"><path d="M8 4H4v12h12v-4M11 3h6v6M17 3l-8 8"/></symbol>
+    <symbol id="i-flow" viewBox="0 0 20 20"><circle cx="4.5" cy="10" r="2"/><circle cx="15.5" cy="10" r="2"/><path d="M6.5 10h7"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 20 20"><path d="M3.5 3.5h5v5h-5zM11.5 3.5h5v5h-5zM3.5 11.5h5v5h-5zM11.5 11.5h5v5h-5z"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 20 20"><path d="M6 2.5h8a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1zM9 15h2"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 20 20"><path d="M5 9h10v8H5zM7 9V6.5a3 3 0 0 1 6 0V9"/></symbol>
+    <symbol id="i-browser" viewBox="0 0 20 20"><path d="M2.5 4h15v12h-15zM2.5 7.5h15M5 5.8h.01M7 5.8h.01"/></symbol>
+    <symbol id="i-server" viewBox="0 0 20 20"><path d="M3.5 3.5h13v5h-13zM3.5 11.5h13v5h-13zM6 6h.01M6 14h.01"/></symbol>
+    <symbol id="i-mailbox" viewBox="0 0 20 20"><path d="M2.5 11.5 5 5h10l2.5 6.5v4h-15zM3 11h4l1.5 2h3L13 11h4"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 20 20"><path d="M7 5 3 9l4 4M3 9h9a5 5 0 0 1 0 10h-2"/></symbol>
+    <symbol id="i-thread" viewBox="0 0 20 20"><path d="M3 4.5h14M3 9h10M3 13.5h14M7 17.5h6"/></symbol>
+    <symbol id="i-dots" viewBox="0 0 20 20"><path d="M4.5 10h.01M10 10h.01M15.5 10h.01" style="stroke-width:2.4"/></symbol>
+    <symbol id="i-search" viewBox="0 0 20 20"><path d="M8.5 14a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11zM12.5 12.5 17 17"/></symbol>
+    <symbol id="i-command" viewBox="0 0 20 20"><path d="M7 7h6v6H7zM7 7H5.5A2 2 0 1 1 7 5.5zM13 7V5.5A2 2 0 1 1 14.5 7zM13 13h1.5a2 2 0 1 1-1.5 1.5zM7 13v1.5A2 2 0 1 1 5.5 13z"/></symbol>
+    <symbol id="i-clip" viewBox="0 0 20 20"><path d="m15.5 9.5-5.8 5.8a3.5 3.5 0 0 1-5-5l6-6a2.3 2.3 0 0 1 3.3 3.3l-5.9 5.9a1.2 1.2 0 0 1-1.7-1.7l5.4-5.4"/></symbol>
+    <symbol id="i-cal" viewBox="0 0 20 20"><path d="M3.5 5h13v11.5h-13zM3.5 8.5h13M7 3v3.5M13 3v3.5"/></symbol>
+    <symbol id="i-unsub" viewBox="0 0 20 20"><path d="M3 5h14v10H3zM3.5 6l6.5 5 6.5-5M4 16 16 4"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 20 20"><path d="M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM10 6v4l3 2"/></symbol>
+    <symbol id="i-send" viewBox="0 0 20 20"><path d="m2.5 8 15-5-5.2 14-2.8-5.8L2.5 8ZM9.5 11.2 17 3.5"/></symbol>
+    <symbol id="i-at" viewBox="0 0 20 20"><path d="M13 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM13 10v1.5a2.2 2.2 0 0 0 4.4 0V10a7.4 7.4 0 1 0-3 6"/></symbol>
+    <symbol id="i-stack" viewBox="0 0 20 20"><path d="M10 3 3 6.5 10 10l7-3.5zM3 10l7 3.5 7-3.5M3 13.5 10 17l7-3.5"/></symbol>
+    <symbol id="i-offline" viewBox="0 0 20 20"><path d="M3 3l14 14M6.3 8.5A5 5 0 0 0 5 16h9.5M9 5.2A5 5 0 0 1 15 9a3.5 3.5 0 0 1 2.4 5.2"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 20 20"><path d="M16 12.5A6.5 6.5 0 0 1 7.5 4a6.5 6.5 0 1 0 8.5 8.5z"/></symbol>
+    <symbol id="i-people" viewBox="0 0 20 20"><path d="M7.5 9a2.75 2.75 0 1 0 0-5.5 2.75 2.75 0 0 0 0 5.5zM2.5 16.5c0-2.8 2.2-4.5 5-4.5s5 1.7 5 4.5M13 4a2.5 2.5 0 0 1 0 5M15 12.3c1.5.6 2.5 2 2.5 4.2"/></symbol>
+    <symbol id="i-pen" viewBox="0 0 20 20"><path d="M13.5 3.5l3 3L7 16H4v-3z"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 20 20"><path d="M10 2.5 4 5v4.5c0 3.7 2.6 6.6 6 8 3.4-1.4 6-4.3 6-8V5z"/></symbol>
+    <symbol id="i-image" viewBox="0 0 20 20"><path d="M3 4h14v12H3zM3 13l4-4 4 4 2-2 4 4M13 8h.01"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 20 20"><path d="M5 13.5V9a5 5 0 0 1 10 0v4.5l1.5 2h-13zM8.5 17.5h3"/></symbol>
+    <symbol id="i-key" viewBox="0 0 20 20"><path d="M7 13a4 4 0 1 1 3.9-4.8L17 8.2v3h-2v2h-2.5l-1.6-1.7A4 4 0 0 1 7 13zM6.5 9h.01"/></symbol>
+    <symbol id="i-check" viewBox="0 0 20 20"><path d="m4.5 10.5 3.5 3.5 7.5-8"/></symbol>
   </svg>
   <a class="skip" href="#main">Skip to content</a>
-  <header class="masthead">
-    <a class="wordmark" href="/" aria-label="minimail home"><img src="/icon.svg" alt="" width="25" height="25">minimail</a>
-    <a class="app-link" href="/app">Open mailbox</a>
-  </header>
-  <main id="main">
-    <header class="intro">
-      <h1>A keyboard-first mail client.</h1>
-      <p>Read and reply in your browser. Your messages and drafts stay in the mailbox you already use.</p>
-    </header>
 
-    <section id="demo" aria-labelledby="demo-title" tabindex="-1">
-      <div class="demo-caption">
-        <h2 id="demo-title">Try the sample inbox</h2>
-        <p class="key-hint"><kbd>J</kbd> <kbd>K</kbd> to move between threads</p>
+  <header class="nav">
+    <a class="brand" href="/" aria-label="minimail home"><img src="/icon.svg" alt="" width="26" height="26"><span>minimail</span></a>
+    <nav class="sections" aria-label="Sections">
+      <a href="#try">Try it</a><a href="#how">How it works</a><a href="#features">Features</a><a href="#phone">Phone</a><a href="#privacy">Privacy</a>
+    </nav>
+    <a class="button dark small" href="/app">Open mailbox</a>
+  </header>
+
+  <main id="main">
+    <section class="hero">
+      <a class="pill" href="#try"><span class="tag">Live</span>The real app, with a sample mailbox<svg class="icon"><use href="#i-arrow"/></svg></a>
+      <h1>minimail is a quiet, keyboard-first mail client for the browser.</h1>
+      <p class="lede">It opens the mailbox you already have, over IMAP and SMTP. No new address and nothing to move: your mail, drafts and folders stay where they are.</p>
+      <div class="actions">
+        <a class="button dark" href="#try"><svg class="icon"><use href="#i-play"/></svg>Try the sample inbox</a>
+        <a class="button soft" href="#how">How it works</a>
       </div>
-      <noscript><p>Enable JavaScript to try the sample inbox.</p></noscript>
-      <div class="mail-window" id="mail-window" data-view="list" hidden>
-        <nav class="folders" aria-label="Sample mailbox folders">
-          <span class="folder-label" aria-hidden="true">Folders</span>
-          <button type="button" data-folder="inbox" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#inbox"/></svg>Inbox <span class="folder-count"></span></button>
-          <button type="button" data-folder="sent" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#sent"/></svg>Sent</button>
-          <button type="button" data-folder="archive" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#archive"/></svg>Archive</button>
-        </nav>
-        <section class="message-list" aria-labelledby="folder-title">
-          <div class="list-head">
-            <h3 id="folder-title">Inbox</h3>
-            <button type="button" class="icon-button" id="search-toggle" aria-label="Search this folder" aria-expanded="false" aria-controls="demo-search"><svg class="icon" aria-hidden="true"><use href="#search"/></svg></button>
-          </div>
-          <input id="demo-search" type="search" aria-label="Search this folder" placeholder="Search this folder" hidden>
-          <div id="rows"></div>
-        </section>
-        <section class="reader" aria-label="Selected conversation">
-          <div class="reader-tools">
-            <button id="back-list" type="button">Back to list</button>
-            <button type="button" id="archive-button"><svg class="icon" aria-hidden="true"><use href="#archive"/></svg>Archive thread</button>
-          </div>
-          <div id="message"></div>
-        </section>
-      </div>
-      <div class="feedback"><span id="demo-status" role="status"></span><button id="undo" type="button" hidden>Undo</button></div>
+      <p class="fine">iCloud Mail by default, any IMAP server otherwise · runs on Bun or Cloudflare Workers</p>
     </section>
 
-    <section class="guide" aria-labelledby="guide-title">
-      <h2 id="guide-title">How it works</h2>
-      <dl>
-        <div><dt>Reading</dt><dd>Replies stay together in a thread. Press <kbd>E</kbd> to archive it or <kbd>Z</kbd> to undo. On a phone, swipe left to archive.</dd></div>
-        <div><dt>Search</dt><dd>Press <kbd>/</kbd> to search. In your mailbox, <code>from:nora has:attachment</code> finds messages from Nora that include a file.</dd></div>
-        <div><dt>Sending</dt><dd>Start a draft here and finish it in another mail app. Choose <strong>Send later</strong> to schedule a reply, even if you close the tab.</dd></div>
-        <div><dt>Your account</dt><dd>minimail uses IMAP to read mail and SMTP to send it. Open your configured mailbox with its password or passkey.</dd></div>
+    <section class="stage" id="try" aria-label="Sample mailbox">
+      <div class="canvas-panel">
+        <canvas class="paint" data-palette="pond" data-seed="4" aria-hidden="true"></canvas>
+        <div class="window">
+          <div class="titlebar" aria-hidden="true"><i></i><i></i><i></i><span>Sample mailbox<span class="wide"> · nothing here leaves your browser</span></span><a href="/demo" target="_blank" title="Open in a new tab"><svg class="icon"><use href="#i-out"/></svg></a></div>
+          <div class="viewport" id="viewport">
+            <iframe id="demo" src="/demo" title="minimail with a sample mailbox"></iframe>
+          </div>
+        </div>
+      </div>
+      <div class="tour">
+        <div class="chips" role="group" aria-label="Show me">
+          <button type="button" data-step="read">Read a conversation</button>
+          <button type="button" data-step="archive">Archive, then undo</button>
+          <button type="button" data-step="search">Search with filters</button>
+          <button type="button" data-step="write">Write, send later</button>
+          <button type="button" data-step="snooze">Snooze</button>
+          <button type="button" data-step="sender">Who sent this?</button>
+          <button type="button" data-step="palette">Command palette</button>
+          <button type="button" data-step="keys">All shortcuts</button>
+        </div>
+        <p class="caption" id="caption" aria-live="polite">This is minimail itself, not a picture of it. Click inside and use it like your own mail, or pick a step above.</p>
+      </div>
+      <template id="captions">
+        <p data-step="read">Replies stay together, yours included. Older messages fold to a line and quoted history hides behind <b>···</b>. <kbd>J</kbd> <kbd>K</kbd> move between conversations.</p>
+        <p data-step="archive">Archived, with Undo right where you clicked. <kbd>E</kbd> archives and <kbd>Z</kbd> undoes, even after you've moved on.</p>
+        <p data-step="search">Filters like <code>from:</code>, <code>has:attachment</code>, <code>is:unread</code> or <code>newer:7d</code>, and <code>in:all</code> for every folder. Press <kbd>/</kbd> to search.</p>
+        <p data-step="write">The draft saves to your Drafts folder as you type, so you can finish it in any mail app. <b>Send later</b> goes out even with every tab closed.</p>
+        <p data-step="snooze">The conversation leaves the Inbox and comes back unread at the time you pick. Press <kbd>B</kbd>.</p>
+        <p data-step="sender">The card on a name shows who really sent it: the server it came through, its signatures, and the SPF, DKIM and DMARC checks. This one fails them.</p>
+        <p data-step="palette">Every action has a command. <kbd>⌘</kbd><kbd>K</kbd> finds it as you type.</p>
+        <p data-step="keys">Press <kbd>?</kbd> any time for the full list. Almost everything has a key.</p>
+        <p data-step="arrived">New mail just came in, without a refresh. minimail hears about it the moment it lands.</p>
+      </template>
+    </section>
+
+    <section class="section how" id="how">
+      <div class="head reveal">
+        <span class="eyebrow"><svg class="icon"><use href="#i-flow"/></svg>How it works</span>
+        <h2>Your mail stays where it is.</h2>
+        <p>minimail is a page and a small server. The server keeps one connection open to your mailbox, and the page shows what's in it. There is no copy of your mail to keep in step, and nothing to lose.</p>
+      </div>
+      <ol class="flow reveal">
+        <li>
+          <svg class="icon big"><use href="#i-browser"/></svg>
+          <h3>The page</h3>
+          <p>Folders, conversations and the reader. It keeps the last list and up to 600 messages, so it opens at once and reads offline.</p>
+        </li>
+        <li class="link" aria-hidden="true"><span>HTTPS<br>live updates</span></li>
+        <li>
+          <svg class="icon big"><use href="#i-server"/></svg>
+          <h3>minimail</h3>
+          <p>On your computer with Bun, or on Cloudflare Workers. It holds the connection, your sign-in, and the jobs: send later and snooze.</p>
+        </li>
+        <li class="link" aria-hidden="true"><span>IMAP<br>SMTP</span></li>
+        <li>
+          <svg class="icon big"><use href="#i-mailbox"/></svg>
+          <h3>Your mailbox</h3>
+          <p>iCloud Mail by default, any IMAP server otherwise. Messages, drafts and folders live here, as they always have.</p>
+        </li>
+      </ol>
+      <div class="three reveal">
+        <div><h3>Nothing to migrate</h3><p>Sign in and your folders are there, the ones you made too. Stop using minimail and nothing changes.</p></div>
+        <div><h3>Drafts are real drafts</h3><p>Saved to your Drafts folder as you type, attachments included. Pick one up later in your phone's Mail app.</p></div>
+        <div><h3>The server keeps time</h3><p>Send later and snooze happen when you said, even with every tab closed and the laptop asleep.</p></div>
+      </div>
+    </section>
+
+    <section class="section features" id="features">
+      <div class="head reveal">
+        <span class="eyebrow"><svg class="icon"><use href="#i-grid"/></svg>Features</span>
+        <h2>And the rest of the day.</h2>
+        <p>Small things, each where you'd look for it.</p>
+      </div>
+      <ul class="tiles reveal">
+        <li><svg class="icon"><use href="#i-undo"/></svg><b>Undo send</b><span>Five seconds to take a message back.</span></li>
+        <li><svg class="icon"><use href="#i-thread"/></svg><b>Your replies in place</b><span>Sent mail sits in the conversation it answers.</span></li>
+        <li><svg class="icon"><use href="#i-dots"/></svg><b>Quotes fold away</b><span>Long chains end in a quiet ···.</span></li>
+        <li><svg class="icon"><use href="#i-search"/></svg><b>Search filters</b><span>from:, has:attachment, newer:7d, in:all.</span></li>
+        <li><svg class="icon"><use href="#i-command"/></svg><b>Command palette</b><span>⌘K for every action, by name.</span></li>
+        <li><svg class="icon"><use href="#i-clip"/></svg><b>Attachments</b><span>Drop or paste them in. Images and PDFs open in place.</span></li>
+        <li><svg class="icon"><use href="#i-cal"/></svg><b>Invitations</b><span>Accept or decline from the message.</span></li>
+        <li><svg class="icon"><use href="#i-unsub"/></svg><b>Unsubscribe</b><span>One click, when the sender allows it.</span></li>
+        <li><svg class="icon"><use href="#i-clock"/></svg><b>Snooze</b><span>Back in the Inbox, unread, when you say.</span></li>
+        <li><svg class="icon"><use href="#i-send"/></svg><b>Send later</b><span>Goes out on time with every tab closed.</span></li>
+        <li><svg class="icon"><use href="#i-at"/></svg><b>Aliases</b><span>Replies leave from the address the mail came to.</span></li>
+        <li><svg class="icon"><use href="#i-stack"/></svg><b>Several mailboxes</b><span>Up to nine accounts, one tap apart.</span></li>
+        <li><svg class="icon"><use href="#i-offline"/></svg><b>Reads offline</b><span>The last 600 messages stay in the browser.</span></li>
+        <li><svg class="icon"><use href="#i-people"/></svg><b>Address suggestions</b><span>From the people you write to most.</span></li>
+        <li><svg class="icon"><use href="#i-pen"/></svg><b>Signature</b><span>Plain text, below every new message.</span></li>
+        <li><svg class="icon"><use href="#i-moon"/></svg><b>Light and dark</b><span>Follows your system, page and mail.</span></li>
+      </ul>
+    </section>
+
+    <section class="section split phone" id="phone">
+      <div class="copy reveal">
+        <span class="eyebrow"><svg class="icon"><use href="#i-phone"/></svg>On your phone</span>
+        <h2>Add it to your Home Screen. It's an app.</h2>
+        <p>One view at a time, with the gestures you'd expect. Notifications arrive even with minimail closed, on iPhone too.</p>
+        <ul class="ticks">
+          <li><svg class="icon"><use href="#i-check"/></svg>Swipe left to archive, right for read</li>
+          <li><svg class="icon"><use href="#i-check"/></svg>Hold a conversation for everything else</li>
+          <li><svg class="icon"><use href="#i-check"/></svg>Pull down to refresh</li>
+          <li><svg class="icon"><use href="#i-check"/></svg>The back gesture goes back to the list</li>
+        </ul>
+        <p class="note">The phone beside this is the same sample at phone size. Open this page on your phone to swipe for real.</p>
+      </div>
+      <div class="canvas-panel device-panel reveal">
+        <canvas class="paint" data-palette="dusk" data-seed="12" aria-hidden="true"></canvas>
+        <div class="device"><iframe data-src="/demo" title="minimail at phone size, with a sample mailbox" loading="lazy"></iframe></div>
+      </div>
+    </section>
+
+    <section class="section split privacy" id="privacy">
+      <div class="canvas-panel quiet-panel reveal">
+        <canvas class="paint" data-palette="sea" data-seed="21" aria-hidden="true"></canvas>
+        <div class="card-float">
+          <div class="av">NB</div>
+          <div><b>Northwind Bank security@…</b><span>alerts@northwind-secure.example</span></div>
+          <dl>
+            <dt>Careful</dt><dd class="warn">The name shows a different address than the one this came from</dd>
+            <dt>Mailed by</dt><dd>northwind-secure.example</dd>
+            <dt>Checks</dt><dd class="warn">SPF and DMARC failed</dd>
+            <dt>History</dt><dd>The first message from this address</dd>
+          </dl>
+        </div>
+      </div>
+      <div class="copy reveal">
+        <span class="eyebrow"><svg class="icon"><use href="#i-lock"/></svg>Privacy</span>
+        <h2>Private by default.</h2>
+        <ul class="points">
+          <li><svg class="icon"><use href="#i-key"/></svg><div><b>Your password stays on the server.</b><span>Mailbox credentials live in the server's settings and never reach the page.</span></div></li>
+          <li><svg class="icon"><use href="#i-shield"/></svg><div><b>Mail can't run code.</b><span>HTML mail opens in a sandbox: no scripts, no forms.</span></div></li>
+          <li><svg class="icon"><use href="#i-image"/></svg><div><b>Remote images wait.</b><span>Tracking pixels stay blocked until you choose Show.</span></div></li>
+          <li><svg class="icon"><use href="#i-bell"/></svg><div><b>Notifications say nothing.</b><span>A push carries no content. Your device asks minimail what's new.</span></div></li>
+          <li><svg class="icon"><use href="#i-lock"/></svg><div><b>Passkeys.</b><span>Sign in with Face ID or Touch ID. End any session from Settings.</span></div></li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="section numbers">
+      <div class="head reveal">
+        <h2>Small on purpose.</h2>
+        <p>No framework and no build step. The page is five plain files.</p>
+      </div>
+      <dl class="stats reveal">
+        <div><dt>The whole page, compressed</dt><dd>&lt;50<small>KB</small></dd></div>
+        <div><dt>Messages ready offline</dt><dd>600</dd></div>
+        <div><dt>To take back a sent message</dt><dd>5<small>s</small></dd></div>
+        <div><dt>Keyboard shortcuts</dt><dd>30+</dd></div>
       </dl>
     </section>
+
+    <section class="closing">
+      <div class="canvas-panel reveal">
+        <canvas class="paint" data-palette="meadow" data-seed="8" aria-hidden="true"></canvas>
+        <div class="closing-card">
+          <h2>That's minimail.</h2>
+          <p>It runs on this site for one mailbox. If it's yours, it's a click away.</p>
+          <div class="actions"><a class="button dark" href="/app">Open mailbox</a><a class="button soft" href="/demo" target="_blank">Sample in a new tab</a></div>
+        </div>
+      </div>
+    </section>
   </main>
+
+  <footer class="foot">
+    <span class="brand small"><img src="/icon.svg" alt="" width="18" height="18">minimail</span>
+    <span>A quiet mail client for the browser.</span>
+  </footer>
 </body>
 </html>
