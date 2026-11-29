@@ -1,4 +1,4 @@
-# Every push and pull request: types, tests and a Worker build. Pushes to main then deploy to Cloudflare,
+# Every push and pull request: types, tests and a Worker build. Pushes to master then deploy to Cloudflare,
 # once the repository has the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets (until then that step is skipped).
 name: CI
 on:
@@ -18,7 +18,7 @@ jobs:
 
   deploy:
     needs: check
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     concurrency: deploy
     env:
