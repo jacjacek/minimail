@@ -175,14 +175,11 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; borde
 .chip .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .chip .sz { color: var(--dim); white-space: nowrap; }
 .chip button { color: var(--dim); width: var(--tap); height: var(--tap); margin: -8px -12px -8px -6px; flex-shrink: 0; }
-.thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
-.thumbs:empty { display: none; }
-.thumbs a { max-width: 100%; }
-.thumbs img { display: block; height: 160px; max-width: min(300px, 100%); object-fit: cover; border-radius: var(--r); background: var(--surface); }
-/* a message's own files sit above its text, larger than the composer's */
+/* a message's own files sit above its text, larger than the composer's; a picture shows a tiny preview where a file has the clip */
 .m .atts { gap: 8px; margin: 0 0 16px; }
 .m .chip { gap: 8px; min-height: 44px; padding: 8px 16px 8px 12px; font-size: 14px; }
 .m .chip svg { flex-shrink: 0; color: var(--muted); }
+.m .chip img { flex-shrink: 0; width: 28px; height: 28px; margin: -2px 0 -2px -4px; object-fit: cover; border-radius: 4px; background: var(--surface2); }
 
 /* composer: floats above the content (fills the screen on a phone) */
 #compose { position: fixed; z-index: 10; right: 16px; bottom: 16px; width: min(620px, calc(100vw - 32px)); height: min(560px, calc(100dvh - 32px));
