@@ -170,7 +170,8 @@ src/auth.ts         sign-in: password with a limit on wrong tries, passkeys, ses
 src/push.ts         Web Push without content, with its own VAPID key
 src/app.ts          accounts, scheduled jobs (send later, snooze), live updates; everything behind /api
 src/store.ts        where that state lives: the Durable Object's storage, or a JSON file locally
-src/worker.ts       Cloudflare entry: static page + one Durable Object (IMAP connections, storage, alarm)
+src/headers.ts      reads public/_headers, for the local server and the Worker
+src/worker.ts       Cloudflare entry: the page (a fresh CSP nonce for each load), static files, one Durable Object (IMAP connections, storage, alarm)
 minimail.ts         local entry: Bun.serve on 127.0.0.1:8025
 test/               bun test: threading, search, sign-in and passkeys, jobs, push, the page's own logic
 ```
@@ -195,7 +196,7 @@ minimail follows a few strict rules: one background everywhere, no lines or bord
 - `.env` and `.dev.vars` are git-ignored. Never commit them.
 - Sign-ins are random session tokens (only their hash is stored), so you can sign out one device without changing the password. The cookie is `HttpOnly`, `Secure` and `SameSite=Strict`, and requests from other origins are refused.
 - Wrong passwords are limited to 5 per address in 15 minutes and 30 in total per hour. Passkeys keep working while the limit is on.
-- The page is served with a strict Content-Security-Policy (scripts only from its own files, nothing inline), `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`, so links in mail don't tell anyone where you read it.
+- The page is served with a strict Content-Security-Policy (scripts only from its own files and Cloudflare Web Analytics; on Cloudflare, the scripts Cloudflare adds to the page carry a nonce that changes with every load), `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`, so links in mail don't tell anyone where you read it.
 - Reading a message changes nothing on the server by itself; the page marks it read with a separate request.
 - Notifications carry no content. Apple's, Google's or Mozilla's push servers only see that something happened.
 - Mail HTML can't run scripts, submit forms or load remote content unless you allow images for that message.

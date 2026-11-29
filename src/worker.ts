@@ -1,7 +1,11 @@
-// Cloudflare entry. The page is a static asset; every /api/* request goes to one Durable Object, which checks the
-// sign-in, keeps the IMAP connections open between requests, stores sessions and jobs, and wakes itself with an alarm.
+// Cloudflare entry. Static files are served as they are and the page by page() below; every /api/* request goes to
+// one Durable Object, which checks the sign-in, keeps the IMAP connections open between requests, stores sessions
+// and jobs, and wakes itself with an alarm.
 import { DurableObject } from "cloudflare:workers";
+import headersFile from "../public/_headers";
 import { createApp, type App } from "./app";
+import { b64url } from "./auth";
+import { headersFor, parseHeaders, withNonce } from "./headers";
 import type { Store } from "./store";
 
 type Env = Record<string, string | undefined> & { ASSETS: Fetcher; MAILBOX: DurableObjectNamespace<Mailbox> };
@@ -47,9 +51,24 @@ export class Mailbox extends DurableObject<Env> {
   }
 }
 
+// The page, with the headers from public/_headers (they don't apply to what a Worker answers) and a nonce of its own
+// in the CSP. Cloudflare puts that nonce on the scripts it adds to the page (Web Analytics, bot detection), so they
+// run, while any other inline script stays blocked.
+const PAGE = headersFor(parseHeaders(headersFile), "/");
+async function page(req: Request, env: Env) {
+  // Asked without If-None-Match, so it's never a 304 that would pair an old copy with a new nonce.
+  const res = await env.ASSETS.fetch(new Request(new URL("/", req.url), { method: req.method }));
+  const out = new Response(res.body, res), nonce = b64url(crypto.getRandomValues(new Uint8Array(16)));
+  for (const [k, v] of PAGE) out.headers.set(k, /^content-security-policy$/i.test(k) ? withNonce(v, nonce) : v);
+  out.headers.set("Cache-Control", "no-store"); // a stored copy would carry an old nonce
+  out.headers.delete("ETag");
+  return out;
+}
+
 export default {
   fetch(req: Request, env: Env) {
     const url = new URL(req.url);
+    if (url.pathname == "/") return page(req, env);
     if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(req);
     url.pathname = "/v2" + url.pathname; // see Mailbox.fetch
     return env.MAILBOX.get(env.MAILBOX.idFromName("mailbox")).fetch(new Request(url, req));

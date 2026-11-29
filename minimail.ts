@@ -1,6 +1,7 @@
 // Local server: bun minimail.ts → http://localhost:8025 (reads .env next to this file).
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createApp } from "./src/app";
+import { headersFor, parseHeaders } from "./src/headers";
 import { memoryStore, type Host } from "./src/store";
 
 const env = Bun.env as Record<string, string | undefined>;
@@ -32,17 +33,12 @@ const host: Host = {
 const app = createApp(env, host, { trustLoopback });
 
 // The page's headers come from public/_headers, the same file Cloudflare reads.
-const rules: [string, [string, string][]][] = [];
-for (const line of (existsSync(`${pub}/_headers`) ? readFileSync(`${pub}/_headers`, "utf8") : "").split("\n")) {
-  if (!line.trim() || line.trim().startsWith("#")) continue;
-  if (!/^\s/.test(line)) rules.push([line.trim(), []]);
-  else if (rules.length && line.includes(":")) rules.at(-1)![1].push([line.slice(0, line.indexOf(":")).trim(), line.slice(line.indexOf(":") + 1).trim()]);
-}
+const rules = parseHeaders(existsSync(`${pub}/_headers`) ? readFileSync(`${pub}/_headers`, "utf8") : "");
 function serveStatic(path: string) {
   const name = path == "/" ? "/index.html" : decodeURIComponent(path);
   if (name.includes("..") || /\/[._]/.test(name)) return new Response("", { status: 404 });
   const f = Bun.file(pub + name), headers = new Headers();
-  for (const [pattern, list] of rules) if (pattern == "/*" || pattern == path) for (const [k, v] of list) headers.set(k, v);
+  for (const [k, v] of headersFor(rules, path)) headers.set(k, v);
   return f.exists().then(ok => (ok ? new Response(f, { headers }) : new Response("", { status: 404 })));
 }
 

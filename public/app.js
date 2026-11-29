@@ -859,8 +859,9 @@ $("#accounts").onclick = e => {
 
 // ---- live: the server watches the Inbox (IMAP IDLE) and tells this page when something changes ----
 let sock = null, sockTries = 0, sockIdle;
+let started = false; // the start (at the end of this file) found you signed in; until then nothing asks the server
 function live() {
-  if (sock || document.hidden || !$("#login").hidden || !window.WebSocket) return;
+  if (sock || !started || document.hidden || !$("#login").hidden || !window.WebSocket) return;
   const ws = sock = new WebSocket(`${location.protocol == "https:" ? "wss" : "ws"}://${location.host}/api/live`);
   ws.onopen = () => (sockTries = 0);
   ws.onmessage = e => {
@@ -920,11 +921,13 @@ $("#pk").onclick = async () => {
 };
 
 // ---- sign in ----
-function showLogin() {
+// auth: what /api/auth said, if it was just asked.
+function showLogin(auth) {
   store.clear("threads:"); store.del("folders"); $("#app").hidden = true; form.hidden = true; $("#settings").hidden = true; $("#login").hidden = false; $("#pw").focus();
   sock?.close();
-  fetch("/api/auth").then(r => r.json()).then(a => { $("#pk").hidden = !(a.passkeys && window.PublicKeyCredential); }).catch(() => {});
+  (auth ? Promise.resolve(auth) : signedIn()).then(a => { $("#pk").hidden = !(a.passkeys && window.PublicKeyCredential); }).catch(() => {});
 }
+const signedIn = () => fetch("/api/auth").then(r => r.json());
 $("#login form").onsubmit = async e => {
   e.preventDefault(); $("#lerr").textContent = "";
   try { await api("/api/login", { password: $("#pw").value }); location.reload(); }
@@ -946,17 +949,23 @@ const cachedF = store.get("folders"), cachedT = store.get("threads:" + f);
 if (cachedF) { ({ identities, limit, local } = cachedF); folders = cachedF.list; renderFolders(); }
 clear();
 if (cachedT) { threads = cachedT.list; more = cachedT.more; ready = true; render(); }
-loadAccounts().then(() => { if (acct >= Math.max(1, accounts.length)) setAcct(0); });
-loadFolders().then(load).then(() => { live(); offerBackups(); }).catch(e => {
-  if (e.message == "Sign in") return;
-  if (!threads.length) $("#list").innerHTML = `<p class="quiet err">${e.offline ? "No connection" : `Can't reach the mailbox<br>${esc(e.message)}`}</p>`;
-  offerBackups();
+// Nothing kept from last time (signing out clears it): ask first, so a signed-out start shows the sign-in screen
+// without requests that fail. Signed in, the cached folders are there and nothing waits for this.
+(cachedF ? Promise.resolve({}) : signedIn().catch(() => ({}))).then(auth => {
+  if (auth.signedIn === false) return showLogin(auth);
+  started = true;
+  loadAccounts().then(() => { if (acct >= Math.max(1, accounts.length)) setAcct(0); });
+  loadFolders().then(load).then(() => { live(); offerBackups(); }).catch(e => {
+    if (e.message == "Sign in") return;
+    if (!threads.length) $("#list").innerHTML = `<p class="quiet err">${e.offline ? "No connection" : `Can't reach the mailbox<br>${esc(e.message)}`}</p>`;
+    offerBackups();
+  });
 });
 // A fresh look at folders and the list: when the server says something changed (live), and every minute without it
 // (also in the background when notifications are on and this browser has no Web Push).
 const pageNotify = () => notifyOn() && !store.get("push");
 async function poll() {
-  if ((document.hidden && !pageNotify()) || q || !$("#login").hidden) return;
+  if (!started || (document.hidden && !pageNotify()) || q || !$("#login").hidden) return;
   const before = folders.find(x => x.path == "INBOX")?.unseen ?? 0;
   try { await loadFolders(); } catch { return; }
   await load();
