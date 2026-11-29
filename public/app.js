@@ -2,7 +2,7 @@
 // the server and this browser's storage in net.js, and everything that only computes in lib.js.
 import { closeCompose, editDraft, form, format, offerBackups, signature, write } from "./compose.js";
 import {
-  $, $$, answer, attRefs, cycle, day, esc, eventSpan, full, fuzzy, linkify, LOCALE, localInput, long, morning, q$, quickTimes, size, splitQuote, when, who,
+  $, $$, answer, attRefs, cycle, day, esc, eventSpan, full, fuzzy, linkify, LOCALE, localInput, long, morning, others, q$, quickTimes, size, splitQuote, when, who,
 } from "./lib.js";
 import { acct, addPasskey, api, hooks, passkeyLogin, pushable, pushOff, pushOn, setAcct, store } from "./net.js";
 
@@ -303,7 +303,7 @@ function showThread(t) {
   const other = showThread.id != t.id && !isPhone(); showThread.id = t.id; // on a phone the whole view comes in instead
   $("#reader").innerHTML = `<article class="conv${other ? " in" : ""}">
     <div class="bar"><button class="back" data-cmd="back">${I.back}<span>${esc(fname(f))}</span></button>
-      <button data-r="reply" title="${tip("Reply", "r")}">${lb("reply", "Reply")}</button><button data-r="all" title="${tip("Reply all", "a")}">${lb("all", "Reply all")}</button><button data-r="fwd" title="${tip("Forward", "f")}">${lb("fwd", "Forward")}</button><span class="grow"></span>
+      <button data-r="reply" title="${tip("Reply", "r")}">${lb("reply", "Reply")}</button>${toMany(t) ? `<button data-r="all" title="${tip("Reply all", "a")}">${lb("all", "Reply all")}</button>` : ""}<button data-r="fwd" title="${tip("Forward", "f")}">${lb("fwd", "Forward")}</button><span class="grow"></span>
       ${archive ? "" : `<button data-act="archive" title="${tip("Archive", "e")}">${lb("archive", "Archive")}</button>`}<button data-act="trash" title="${tip("Delete", "#")}">${lb("trash", "Delete")}</button>${starsOn() ? `<button data-act="${t.flagged ? "unstar" : "star"}" class="${t.flagged ? "on" : ""}" title="${tip(star, "s")}">${lb("star", star)}</button>` : ""}${ib("more", "More", 'data-cmd="threadmenu"')}</div>
     <h1>${esc(t.subject || "(no subject)")}</h1>
     ${t.msgs.map(m => `<section class="m" data-k="${esc(key(m))}"></section>`).join("")}
@@ -343,7 +343,7 @@ async function paint(t, m) {
     <div class="thumbs">${imgs.map(a => `<a href="${url(a, 1)}" data-image title="${esc(a.name)}"><img src="${url(a, 1)}" alt="${esc(a.name)}" loading="lazy"></a>`).join("")}</div>
     <div class="atts">${files.map(a => `<a class="chip" href="${url(a, a.view)}" ${a.view ? 'target="_blank"' : "download"}>`
       + `<span class="nm">${esc(a.name)}</span><span class="sz">${size(a.size)}</span></a>`).join("")}</div>
-    <div class="mfoot"><button data-mr="reply">Reply</button><button data-mr="all">Reply all</button><button data-mr="fwd">Forward</button><button data-mr="raw">Show original</button></div>`;
+    <div class="mfoot"><button data-mr="reply">${lb("reply", "Reply")}</button>${others(b).length ? `<button data-mr="all">${lb("all", "Reply all")}</button>` : ""}<button data-mr="fwd">${lb("fwd", "Forward")}</button></div>`;
   renderBody(el.querySelector(".bd"), b, t.msgs.length > 1);
 }
 // Plain text: links, and the quoted history at the end folded behind "···".
@@ -559,14 +559,24 @@ async function act(ids, a, to, { say = false } = {}) {
   if (wait.length) await Promise.all(wait);
   let ts = ids.filter(id => !leaving.has(id)).map(byId).filter(Boolean); if (!ts.length) return;
   if (a == "archive" && f == path("\\Archive")) return;
-  const move = ["archive", "trash", "spam", "notspam", "move"].includes(a);
-  if (move) { await leave(ts.map(t => t.id)); ts = ts.map(t => byId(t.id)).filter(Boolean); if (!ts.length) return; } // the list may have been loaded again meanwhile
+  const move = ["archive", "trash", "spam", "notspam", "move"].includes(a), n = ts.length > 1 ? ` (${ts.length})` : "";
+  // A move says so (with Undo) at once, not once the server has done it: undo puts them back here straight away
+  // and moves them back on the server when it can.
+  const job = move && { cancelled: false, removed: null, res: null };
+  if (move) {
+    const forGood = a == "trash" && (f == path("\\Trash") || !path("\\Trash"));
+    offerUndo((a == "move" ? `Moved to ${fname(to)}` : forGood ? "Deleted for good" : DONE[a]) + n, forGood ? null : () => undoMove(job));
+    const ids = ts.map(t => t.id);
+    await leave(ids);
+    if (job.cancelled) { for (const id of ids) moving.delete(id); render(); moveRows(ids, true); return; } // undone while closing up
+    ts = ts.map(t => byId(t.id)).filter(Boolean); if (!ts.length) return; // the list may have been loaded again meanwhile
+  }
   const items = ts.flatMap(t => {
     const here = t.msgs.filter(m => m.here), latest = here.at(-1) || t.msgs.at(-1);
     return { star: [latest], unstar: t.msgs.filter(m => m.flagged), unseen: [latest], seen: t.msgs.filter(m => !m.seen) }[a] || here;
   });
   const removed = move ? remove(ts) : [], gone = expect(removed, { gone: true });
-  if (move) keep();
+  if (move) { job.removed = removed; keep(); }
   if (!move) {
     for (const t of ts) {
       for (const m of t.msgs) if (items.includes(m)) { if (a == "seen" || a == "unseen") m.seen = a == "seen"; else m.flagged = a == "star"; }
@@ -576,34 +586,38 @@ async function act(ids, a, to, { say = false } = {}) {
     }
   }
   render();
+  const req = api("/api/act", { items: items.map(({ f, uid }) => ({ f, uid })), act: a, to });
+  if (move) job.res = req;
   try {
-    const r = await api("/api/act", { items: items.map(({ f, uid }) => ({ f, uid })), act: a, to });
-    const n = ts.length > 1 ? ` (${ts.length})` : "";
+    await req;
     settle(gone, true);
-    if (move) {
-      const label = a == "move" ? `Moved to ${fname(to)}` : a == "trash" && r.gone ? "Deleted for good" : DONE[a];
-      offerUndo(label + n, r.undo?.length ? () => {
-        // They open up again where they were (if they're still off the list: one that came back meanwhile stays put).
-        const back = removed.filter(([, t]) => !byId(t.id)).sort((x, y) => x[0] - y[0]); if (!back.length) return;
-        for (const [i, t] of back) threads.splice(Math.min(i, threads.length), 0, t);
-        const es = expect(back, {}), o = removed.open;
-        if (o && sel == o.then && back.some(([, t]) => t.id == o.id)) open(o.id); else render(); // the one you had open, open again
-        moveRows(back.map(([, t]) => t.id), true); keep();
-        const done = (async () => {
-          let ok = true;
-          try { for (const u of r.undo) await api("/api/act", { items: u.uids.map(uid => ({ f: u.f, uid })), act: "move", to: u.to }); }
-          catch (e) { ok = false; toast(e.message, { err: true }); }
-          settle(es, ok); await load(); loadFolders().catch(() => {});
-        })();
-        for (const [, t] of back) settling.set(t.id, done);
-        done.finally(() => { for (const [, t] of back) if (settling.get(t.id) == done) settling.delete(t.id); });
-      } : null);
-    } else if (say) {
+    if (!move && say) {
       const opposite = { seen: "unseen", unseen: "seen", star: "unstar", unstar: "star" }[a];
       offerUndo({ seen: "Marked as read", unseen: "Marked as unread", star: "Starred", unstar: "Unstarred" }[a] + n, () => act(ids, opposite));
     }
     loadFolders().catch(() => {});
   } catch (e) { settle(gone, false); toast(e.message, { err: true }); load(); }
+}
+// Undo of a move: the conversations open up again where they were (if they're still off the list: one that came back
+// meanwhile stays put), and go back on the server once it has said where the move put them.
+function undoMove(job) {
+  if (!job.removed) return void (job.cancelled = true); // still closing up: it opens again instead of going
+  const back = job.removed.filter(([, t]) => !byId(t.id)).sort((x, y) => x[0] - y[0]); if (!back.length) return;
+  for (const [i, t] of back) threads.splice(Math.min(i, threads.length), 0, t);
+  const es = expect(back, {}), o = job.removed.open;
+  if (o && sel == o.then && back.some(([, t]) => t.id == o.id)) open(o.id); else render(); // the one you had open, open again
+  moveRows(back.map(([, t]) => t.id), true); keep();
+  const done = (async () => {
+    let r;
+    try { r = await job.res; } catch { return settle(es, false); } // the move didn't happen (act says so and loads the list)
+    let ok = !!r.undo?.length;
+    try { for (const u of r.undo || []) await api("/api/act", { items: u.uids.map(uid => ({ f: u.f, uid })), act: "move", to: u.to }); }
+    catch (e) { ok = false; toast(e.message, { err: true }); }
+    if (!r.undo?.length) toast("Couldn't undo that", { err: true });
+    settle(es, ok); await load(); loadFolders().catch(() => {});
+  })();
+  for (const [, t] of back) settling.set(t.id, done);
+  done.finally(() => { for (const [, t] of back) if (settling.get(t.id) == done) settling.delete(t.id); });
 }
 // Toggles act on the whole group: if any is unread, all become read (and likewise for stars).
 function toggle(kind, ids = targets()) {
@@ -618,9 +632,14 @@ async function readAll() {
   catch (e) { toast(e.message, { err: true }); load(); }
 }
 const plain = b => b.text || new DOMParser().parseFromString(b.html || "", "text/html").body.textContent || "";
+// The message a reply from the bar (or r / a) answers: the last one someone else sent; forward takes the last one.
+const answers = t => [...t.msgs].reverse().find(x => !x.mine) || t.msgs.at(-1);
+// Whether reply all would reach anyone a plain reply doesn't (from the message itself once it's here, else from the list).
+const isMe = a => !!a?.address && identities.some(x => x.address.toLowerCase() == a.address.toLowerCase());
+const toMany = t => { const m = answers(t), b = got[key(m)]; return others(b || m, b ? undefined : isMe).length > 0; };
 async function reply(kind, m) {
   const t = current(); if (!t) return;
-  m ||= kind == "fwd" ? t.msgs.at(-1) : [...t.msgs].reverse().find(x => !x.mine) || t.msgs.at(-1);
+  m ||= kind == "fwd" ? t.msgs.at(-1) : answers(t);
   let b; try { b = await body(m); } catch (e) { return toast(e.message, { err: true }); }
   write({ ...answer(kind, b, plain(b)), atts: kind == "fwd" ? attRefs(b) : [] });
 }
@@ -685,7 +704,7 @@ function threadMenu(at) {
   const t = current(); if (!t) return;
   const ids = [t.id], ub = [...t.msgs].reverse().map(x => got[key(x)]).find(x => x?.unsubscribe);
   menu([
-    isPhone() && { label: "Reply all", run: () => reply("all") },
+    isPhone() && toMany(t) && { label: "Reply all", run: () => reply("all") },
     isPhone() && { label: "Forward", run: () => reply("fwd") },
     isPhone() && entry("star", ids),
     { label: "Mark as unread", run: () => { act(ids, "unseen"); if (isPhone()) back(); } },
@@ -728,7 +747,7 @@ function showHelp() {
 const GO = { i: "\\Inbox", s: "\\Sent", d: "\\Drafts", a: "\\Archive" }; // g then a letter
 function commands() {
   const t = current(), ids = targets();
-  const replies = [["reply", "Reply", "r"], ["all", "Reply all", "a"], ["fwd", "Forward", "f"]].map(([kind, label, k]) => ({ label, k, run: () => reply(kind) }));
+  const replies = [["reply", "Reply", "r"], ...(t && toMany(t) ? [["all", "Reply all", "a"]] : []), ["fwd", "Forward", "f"]].map(([kind, label, k]) => ({ label, k, run: () => reply(kind) }));
   const go = use => Object.keys(GO).filter(c => GO[c] == use).map(c => "g " + c)[0];
   return [
     { label: "New message", k: "c", run: () => write() },
@@ -932,7 +951,7 @@ $("#reader").onclick = e => {
   }
   if (e.target.closest("[data-unsub]") && b) return unsubscribe(b);
   const rs = e.target.closest("[data-rsvp]"); if (rs && b) return rsvp(b, rs.dataset.rsvp == "accept");
-  const mr = e.target.closest("[data-mr]"); if (mr) return mr.dataset.mr == "raw" ? original(m) : reply(mr.dataset.mr, m);
+  const mr = e.target.closest("[data-mr]"); if (mr) return reply(mr.dataset.mr, m);
   const r = e.target.closest("[data-r]"), a = e.target.closest("[data-act]");
   if (r) reply(r.dataset.r);
   if (a) a.dataset.act.includes("star") ? toggle("star", [t.id]) : act([t.id], a.dataset.act);
