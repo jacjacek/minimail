@@ -5,21 +5,21 @@ if (location.pathname === "/" && (matchMedia("(display-mode: standalone)").match
 
 // All demo messages and edits live in this page. Opening the tour needs no mailbox connection.
 const mail = [
-  { id: "papier", folder: "inbox", from: "Ola ze Studia Forma", time: "10:42", subject: "Papier na nowe wydanie",
-    body: ["Cześć!", "Przyszły próbki z drukarni. Ten lekko kremowy papier świetnie pasuje do naszych ilustracji. Zostawiam Ci komplet na stole przy oknie.", "Do zobaczenia!\nOla"],
-    earlier: "Masz już próbki do nowego wydania? Chętnie zobaczę, jak wychodzi na nich kobalt." },
-  { id: "kawa", folder: "inbox", from: "Michał Nowak", time: "09:18", subject: "Kawa po drodze?",
-    body: ["Hej,", "Będę jutro rano na Powiślu. Masz chwilę na kawę w tej małej księgarni przy stacji?", "Michał"] },
-  { id: "list", folder: "inbox", from: "Listy z pracowni", time: "Wczoraj", subject: "Zapiski z końca tygodnia",
-    body: ["Dzień dobry z pracowni,", "W piątek wyjęliśmy z prasy pierwsze odbitki. Jeszcze schną, ale w sobotę będzie można je obejrzeć przy otwartych drzwiach.", "Zespół pracowni"] },
-  { id: "spacer", folder: "inbox", from: "Lena Wolska", time: "Wczoraj", subject: "Spacer nad Wisłą",
-    body: ["Cześć,", "Spotkajmy się pod mostem o dziesiątej. Zabieram aparat i notes, a trasę wybierzemy na miejscu.", "Lena"] },
-  { id: "proba", folder: "sent", from: "Ty", to: "Ola ze Studia Forma", time: "Wczoraj", subject: "Próbny druk okładki",
-    body: ["Olu,", "Okładka jest już gotowa do próbnego druku. Sprawdźmy jeszcze, jak wygląda na kremowym papierze.", "Dzięki!"] },
-  { id: "odbior", folder: "archive", from: "Drukarnia Nad Rzeką", time: "Śr.", subject: "Odbiór poprzedniego nakładu",
-    body: ["Dzień dobry,", "Poprzedni nakład został odebrany w komplecie. Dziękujemy za wspólną pracę nad tym wydaniem.", "Zespół drukarni"] },
+  { id: "lunch", folder: "inbox", from: "Nora Ellis", time: "10:42", subject: "Saturday lunch",
+    body: ["Hi Sam,", "I booked the table by the window at Mabel’s for 12:30. They can fit all six of us.", "See you Saturday,\nNora"],
+    earlier: "Could you book a table for six? My sister is coming along." },
+  { id: "proofs", folder: "inbox", from: "Ben Carter", time: "09:18", subject: "Print proofs",
+    body: ["Morning Sam,", "The proofs are on your desk. Have a look at the photo on page eight before I send them back to the printer.", "Ben"] },
+  { id: "book", folder: "inbox", from: "West End Library", time: "Yesterday", subject: "Your hold is ready",
+    body: ["Hi Sam,", "The Summer Book is ready to collect. We’ll keep it at the front desk until Friday.", "West End Library"] },
+  { id: "keys", folder: "inbox", from: "June Park", time: "Yesterday", subject: "Spare keys",
+    body: ["Sam,", "I left the spare keys in the blue bowl by the door. Thanks for watering the plants while I’m away.", "June"] },
+  { id: "cover", folder: "sent", from: "You", to: "Ben Carter", time: "Yesterday", subject: "Cover paper",
+    body: ["Hi Ben,", "Let’s go with the uncoated stock for the cover. Could you ask for a proof before the full run?", "Sam"] },
+  { id: "pickup", folder: "archive", from: "North Street Press", time: "Wed", subject: "Pickup receipt",
+    body: ["Hi Sam,", "We’ve marked the two boxes of posters as collected. Thanks for picking them up.", "North Street Press"] },
 ];
-const folders = { inbox: "Odebrane", sent: "Wysłane", archive: "Archiwum" };
+const folders = { inbox: "Inbox", sent: "Sent", archive: "Archive" };
 const $ = selector => document.querySelector(selector);
 const panel = $("#mail-window");
 const search = $("#demo-search");
@@ -39,9 +39,9 @@ function element(tag, text, className) {
 }
 
 function visibleMail() {
-  const term = search.value.trim().toLocaleLowerCase("pl");
+  const term = search.value.trim().toLowerCase();
   return mail.filter(item => item.folder === folder && [item.from, item.to, item.subject, ...item.body, item.earlier]
-    .join(" ").toLocaleLowerCase("pl").includes(term));
+    .join(" ").toLowerCase().includes(term));
 }
 
 function renderReader() {
@@ -51,18 +51,13 @@ function renderReader() {
   const heading = element("h3", selected.subject);
   heading.tabIndex = -1;
   const byline = element("div", "", "byline");
-  const initials = selected.from.split(" ").slice(0, 2).map(word => word[0]).join("");
-  const avatar = element("span", initials, "avatar");
-  avatar.setAttribute("aria-hidden", "true");
-  const author = element("div", "");
-  author.append(element("b", selected.from), element("small", "Do: " + (selected.to || "mnie") + " · " + selected.time));
-  byline.append(avatar, author);
+  byline.append(element("b", selected.from), element("small", "To " + (selected.to || "me") + " · " + selected.time));
   const letter = element("div", "", "letter");
   selected.body.forEach(paragraph => letter.append(element("p", paragraph)));
   message.append(heading);
   if (selected.earlier) {
     const earlier = element("details", "", "previous");
-    earlier.append(element("summary", "Ty · wcześniejsza wiadomość"), element("p", selected.earlier));
+    earlier.append(element("summary", "You · earlier in this thread"), element("p", selected.earlier));
     message.append(earlier);
   }
   message.append(byline, letter);
@@ -85,15 +80,15 @@ function render() {
     row.append(element("b", item.from), element("small", item.time), element("span", item.subject));
     rows.append(row);
   }
-  if (!items.length) rows.append(element("p", search.value ? "Brak pasujących rozmów." : "Ten folder jest pusty.", "empty"));
+  if (!items.length) rows.append(element("p", search.value ? "No matching threads." : "This folder is empty.", "empty"));
   renderReader();
 }
 
-function openMessage(item, focusReader) {
+function openMessage(item) {
   selected = item;
   render();
   panel.dataset.view = "reader";
-  if (focusReader && matchMedia("(max-width: 650px)").matches) $("#message h3").focus({ preventScroll: true });
+  if (matchMedia("(max-width: 650px)").matches) $("#message h3").focus({ preventScroll: true });
   else rows.querySelector('[aria-current="true"]')?.focus({ preventScroll: true });
 }
 
@@ -110,7 +105,7 @@ function archive() {
   if (!selected || folder !== "inbox") return;
   archived = selected;
   archived.folder = "archive";
-  status.textContent = "Przeniesiono do archiwum: " + archived.subject + ".";
+  status.textContent = "Archived “" + archived.subject + "”.";
   undo.hidden = false;
   panel.dataset.view = "list";
   render();
@@ -123,7 +118,7 @@ function restore() {
   selected = archived;
   archived = null;
   changeFolder("inbox");
-  status.textContent = "Przywrócono rozmowę do odebranych.";
+  status.textContent = "Thread moved back to Inbox.";
   undo.hidden = true;
   rows.querySelector('[aria-current="true"]').focus({ preventScroll: true });
 }
@@ -133,7 +128,7 @@ for (const button of panel.querySelectorAll("[data-folder]")) {
 }
 rows.onclick = event => {
   const row = event.target.closest("[data-id]");
-  if (row) openMessage(mail.find(item => item.id === row.dataset.id), true);
+  if (row) openMessage(mail.find(item => item.id === row.dataset.id));
 };
 $("#back-list").onclick = () => {
   panel.dataset.view = "list";
@@ -166,7 +161,7 @@ $("#demo").onkeydown = event => {
     return;
   }
   const items = visibleMail();
-  if (items.length) openMessage(items[(items.indexOf(selected) + (event.key === "j" ? 1 : -1) + items.length) % items.length], true);
+  if (items.length) openMessage(items[(items.indexOf(selected) + (event.key === "j" ? 1 : -1) + items.length) % items.length]);
 };
 render();
 panel.hidden = false;

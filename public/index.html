@@ -1,112 +1,77 @@
 <!doctype html>
-<html lang="pl">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#faf9f6">
-  <meta name="description" content="Poznaj minimail, lekki klient poczty w przeglądarce. Wypróbuj przykładową skrzynkę, skróty klawiaturowe i czytanie całych rozmów.">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#111111" media="(prefers-color-scheme: dark)">
+  <meta name="description" content="minimail is a keyboard-first mail client for the browser. Try the sample inbox to read, search, and archive conversations.">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/icon-180.png">
   <link rel="manifest" href="/manifest.json">
-  <link rel="preload" href="/landing/instrument-serif.ttf" as="font" type="font/ttf" crossorigin>
   <link rel="stylesheet" href="/landing/style.css">
   <script type="module" src="/landing/demo.js"></script>
-  <title>minimail — Poczta we własnym rytmie</title>
+  <title>minimail — A keyboard-first mail client</title>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <symbol id="mail" viewBox="0 0 20 20"><path d="M3 5h14v10H3zM3.5 6l6.5 5 6.5-5"/></symbol>
     <symbol id="inbox" viewBox="0 0 20 20"><path d="M2.5 11.5 5 5h10l2.5 6.5v4h-15zM3 11h4l1.5 2h3L13 11h4"/></symbol>
     <symbol id="sent" viewBox="0 0 20 20"><path d="m2.5 8 15-5-5.2 14-2.8-5.8L2.5 8ZM9.5 11.2 17 3.5"/></symbol>
     <symbol id="archive" viewBox="0 0 20 20"><path d="M3 4h14v4H3zM4.5 8v7.5h11V8M8 11h4"/></symbol>
     <symbol id="search" viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m12.5 12.5 4.5 4.5"/></symbol>
-    <symbol id="clock" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><path d="M10 5.5V10l3 2"/></symbol>
-    <symbol id="preview" viewBox="0 0 20 20"><rect x="2" y="3.5" width="16" height="13" rx="2"/><path d="M7.5 4v12"/></symbol>
   </svg>
-  <a class="skip" href="#main">Przejdź do treści</a>
-  <header class="masthead wrap">
-    <a class="wordmark" href="/" aria-label="minimail — strona główna"><img src="/icon.svg" alt="" width="31" height="31">minimail</a>
-    <nav aria-label="Na stronie"><a href="#demo">Demo</a><a href="#funkcje">Funkcje</a><a href="#start">Jak zacząć</a></nav>
-    <a class="app-link" href="/app">Otwórz pocztę</a>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="masthead">
+    <a class="wordmark" href="/" aria-label="minimail home"><img src="/icon.svg" alt="" width="25" height="25">minimail</a>
+    <a class="app-link" href="/app">Open mailbox</a>
   </header>
-  <main id="main" class="wrap">
-    <section class="hero" aria-labelledby="headline">
-      <div class="hero-copy">
-        <p class="overline"><span class="airmail" aria-hidden="true"></span>Klient poczty w przeglądarce</p>
-        <h1 id="headline">Poczta we<br><em>własnym rytmie.</em></h1>
-        <p class="intro">Czytaj całe rozmowy, odpowiadaj ze swoich aliasów i wracaj do wiadomości, kiedy masz na to czas. Wszystko w skrzynce, którą już masz.</p>
-        <div class="hero-actions">
-          <a class="button primary" href="#demo"><svg class="icon" aria-hidden="true"><use href="#preview"/></svg>Wypróbuj demo</a>
-          <a class="guide-link" href="#funkcje">Poznaj funkcje</a>
-        </div>
-      </div>
-      <div class="hero-art"><img src="/landing/pigeon.jpg" width="1280" height="853" fetchpriority="high" alt="Gołąb pocztowy w locie z listem w dziobie, na kobaltowej rycinie."></div>
-    </section>
+  <main id="main">
+    <header class="intro">
+      <h1>A keyboard-first mail client.</h1>
+      <p>Read and reply in your browser. Your messages and drafts stay in the mailbox you already use.</p>
+    </header>
 
-    <section class="demo" id="demo" aria-labelledby="demo-title" tabindex="-1">
+    <section id="demo" aria-labelledby="demo-title" tabindex="-1">
       <div class="demo-caption">
-        <h2 class="overline" id="demo-title"><svg class="icon" aria-hidden="true"><use href="#preview"/></svg>Skrzynka demonstracyjna</h2>
-        <span class="key-hint">Przechodź między rozmowami <kbd>J</kbd> <kbd>K</kbd></span>
+        <h2 id="demo-title">Try the sample inbox</h2>
+        <p class="key-hint"><kbd>J</kbd> <kbd>K</kbd> to move between threads</p>
       </div>
-      <noscript><p>Włącz JavaScript, aby otwierać przykładowe wiadomości w demie.</p></noscript>
+      <noscript><p>Enable JavaScript to try the sample inbox.</p></noscript>
       <div class="mail-window" id="mail-window" data-view="list" hidden>
-        <div class="window-bar" aria-hidden="true"><span class="window-dots"><i></i><i></i><i></i></span><span>minimail</span></div>
-        <div class="mail-columns">
-          <nav class="folders" aria-label="Foldery przykładowej skrzynki">
-            <span class="demo-brand"><img src="/icon.svg" alt="" width="22" height="22">minimail</span>
-            <button type="button" data-folder="inbox" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#inbox"/></svg>Odebrane <span class="folder-count"></span></button>
-            <button type="button" data-folder="sent" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#sent"/></svg>Wysłane</button>
-            <button type="button" data-folder="archive" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#archive"/></svg>Archiwum</button>
-          </nav>
-          <section class="message-list" aria-labelledby="folder-title">
-            <div class="list-head"><h3 id="folder-title">Odebrane</h3><button type="button" class="icon-button" id="search-toggle" aria-label="Szukaj w folderze" aria-expanded="false" aria-controls="demo-search"><svg class="icon" aria-hidden="true"><use href="#search"/></svg></button></div>
-            <input id="demo-search" type="search" aria-label="Szukaj w folderze" placeholder="Szukaj w folderze…" hidden>
-            <div id="rows"></div>
-          </section>
-          <section class="reader" aria-label="Treść wybranej rozmowy">
-            <div class="reader-tools"><button id="back-list" type="button">Lista rozmów</button><button type="button" id="archive-button"><svg class="icon" aria-hidden="true"><use href="#archive"/></svg><span>Archiwizuj</span></button></div>
-            <div id="message"></div>
-          </section>
-        </div>
+        <nav class="folders" aria-label="Sample mailbox folders">
+          <span class="folder-label" aria-hidden="true">Folders</span>
+          <button type="button" data-folder="inbox" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#inbox"/></svg>Inbox <span class="folder-count"></span></button>
+          <button type="button" data-folder="sent" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#sent"/></svg>Sent</button>
+          <button type="button" data-folder="archive" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#archive"/></svg>Archive</button>
+        </nav>
+        <section class="message-list" aria-labelledby="folder-title">
+          <div class="list-head">
+            <h3 id="folder-title">Inbox</h3>
+            <button type="button" class="icon-button" id="search-toggle" aria-label="Search this folder" aria-expanded="false" aria-controls="demo-search"><svg class="icon" aria-hidden="true"><use href="#search"/></svg></button>
+          </div>
+          <input id="demo-search" type="search" aria-label="Search this folder" placeholder="Search this folder" hidden>
+          <div id="rows"></div>
+        </section>
+        <section class="reader" aria-label="Selected conversation">
+          <div class="reader-tools">
+            <button id="back-list" type="button">Back to list</button>
+            <button type="button" id="archive-button"><svg class="icon" aria-hidden="true"><use href="#archive"/></svg>Archive thread</button>
+          </div>
+          <div id="message"></div>
+        </section>
       </div>
-      <div class="demo-foot"><span id="demo-status" role="status">Wybierz przykładową rozmowę, żeby ją przeczytać.</span><button id="undo" type="button" hidden>Cofnij</button></div>
+      <div class="feedback"><span id="demo-status" role="status"></span><button id="undo" type="button" hidden>Undo</button></div>
     </section>
 
-    <section class="features section" id="funkcje" aria-labelledby="feature-title">
-      <p class="overline">Funkcje</p>
-      <h2 id="feature-title">Co możesz zrobić <em>z wiadomością?</em></h2>
-      <div class="feature-grid">
-        <article>
-          <div class="specimen keyboard-spec" aria-hidden="true"><span class="keycap">J</span><span class="keycap">K</span><span class="keycap blue-key">E</span></div>
-          <h3>Obsłuż ją z klawiatury</h3><p>Klawiszami <kbd>J</kbd> i <kbd>K</kbd> przechodzisz między rozmowami. <kbd>E</kbd> przenosi wątek do archiwum, a <kbd>Z</kbd> cofa ostatnią akcję.</p>
-        </article>
-        <article>
-          <div class="specimen search-spec" aria-hidden="true"><span><svg class="icon"><use href="#search"/></svg>from:ola <b>has:attachment</b></span></div>
-          <h3>Znajdź ten jeden plik</h3><p>Połącz nadawcę, datę i filtr załączników. Dodaj <code>in:all</code>, żeby szukać także poza odebranymi.</p>
-        </article>
-        <article>
-          <div class="specimen time-spec" aria-hidden="true"><span class="date-tile"><b>PN</b><svg class="icon"><use href="#clock"/></svg></span><span>Wyślij później<strong>poniedziałek, 08:00</strong></span></div>
-          <h3>Wybierz porę wysyłki</h3><p>Napisz odpowiedź wieczorem i zaplanuj ją na rano. Serwer wyśle wiadomość, nawet gdy zamkniesz przeglądarkę.</p>
-        </article>
-      </div>
-    </section>
-
-    <section id="start" class="setup section" aria-labelledby="setup-title">
-      <div class="setup-intro">
-        <p class="overline"><span class="airmail" aria-hidden="true"></span>Jak zacząć</p>
-        <h2 id="setup-title">Twój adres.<br><em>Twoja skrzynka.</em></h2>
-        <p>Minimail odbiera pocztę przez IMAP i wysyła ją przez SMTP. Wiadomości i szkice zostają u Twojego dostawcy.</p>
-        <a class="text-link" href="/app">Przejdź do logowania</a>
-      </div>
-      <div class="questions">
-        <details open><summary>Jak zalogować się do skrzynki?</summary><p>Wybierz <a href="/app">Otwórz pocztę</a> i podaj hasło ustalone przez osobę, która uruchomiła tę skrzynkę. Po zalogowaniu możesz dodać klucz dostępu w ustawieniach.</p></details>
-        <details><summary>Jak podłączyć własną pocztę?</summary><p>Jeśli uruchamiasz własną kopię minimail przez Bun lub na Cloudflare Workers, ustaw na serwerze adres, hasło i dane IMAP oraz SMTP. Dla iCloud adresy serwerów są już wpisane. Do połączenia użyj hasła aplikacji z konta Apple.</p></details>
-        <details><summary>Czy mogę dokończyć szkic na telefonie?</summary><p>Tak. Minimail zapisuje szkice w folderze pocztowym, więc możesz wrócić do nich w innej aplikacji. Na telefonie możesz też dodać minimail do ekranu początkowego i włączyć powiadomienia o nowej poczcie.</p></details>
-        <details><summary>Co z aliasami i dodatkowymi kontami?</summary><p>Możesz skonfigurować do dziewięciu kont i przełączać się między nimi w pasku bocznym. Dodaj aliasy obsługiwane przez dostawcę, a minimail przy odpowiedzi wybierze adres, na który przyszła wiadomość.</p></details>
-        <details><summary>Kiedy ładują się obrazy z wiadomości?</summary><p>Obrazy z zewnętrznych serwerów pozostają ukryte, dopóki nie wybierzesz „Show” w danej wiadomości. Treść HTML otwiera się w izolowanym czytniku, który blokuje skrypty i formularze.</p></details>
-      </div>
+    <section class="guide" aria-labelledby="guide-title">
+      <h2 id="guide-title">How it works</h2>
+      <dl>
+        <div><dt>Reading</dt><dd>Replies stay together in a thread. Press <kbd>E</kbd> to archive it or <kbd>Z</kbd> to undo. On a phone, swipe left to archive.</dd></div>
+        <div><dt>Search</dt><dd>Press <kbd>/</kbd> to search. In your mailbox, <code>from:nora has:attachment</code> finds messages from Nora that include a file.</dd></div>
+        <div><dt>Sending</dt><dd>Start a draft here and finish it in another mail app. Choose <strong>Send later</strong> to schedule a reply, even if you close the tab.</dd></div>
+        <div><dt>Your account</dt><dd>minimail uses IMAP to read mail and SMTP to send it. Open your configured mailbox with its password or passkey.</dd></div>
+      </dl>
     </section>
   </main>
-  <footer class="footer wrap"><a class="wordmark" href="/"><img src="/icon.svg" alt="" width="25" height="25">minimail</a><div><a href="#demo">Demo</a><a href="/app">Otwórz pocztę</a></div></footer>
 </body>
 </html>
