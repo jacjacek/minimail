@@ -153,21 +153,26 @@ Open your minimail address in Safari (or Chrome) and choose **Add to Home Screen
 ## How it fits together
 
 ```
-public/index.html   the whole interface (HTML, CSS, JS)
-public/sw.js        service worker: installable app, notifications, the page for offline starts
+public/index.html   the page: its markup and styles
+public/app.js       the interface: folders, the list, the reader, menus, keys, touch
+public/compose.js   writing: drafts, attachments, sending (and undoing it), send later, address suggestions
+public/net.js       the server's API, what the browser keeps (localStorage), push and passkeys
+public/lib.js       what only computes: dates, quoting, replies, matching (tested in test/page.test.ts)
+public/sw.js        service worker: installable app, notifications, the page and its scripts for offline starts
 public/_headers     security headers for the page (Cloudflare reads it; the local server applies it too)
 src/core.ts         IMAP/SMTP: folders, conversations, previews, messages, drafts, sending, undo, snooze, IDLE
 src/search.ts       search filters → IMAP SEARCH
 src/format.ts       light formatting (**bold**, links, lists) turned into HTML for sending
 src/ics.ts          calendar invitations: reading them and writing the reply
 src/api.ts          the mail part of the JSON API (web-standard Request/Response)
+src/http.ts         JSON answers and errors, shared by the API, sign-in and push
 src/auth.ts         sign-in: password with a limit on wrong tries, passkeys, sessions
 src/push.ts         Web Push without content, with its own VAPID key
 src/app.ts          accounts, scheduled jobs (send later, snooze), live updates; everything behind /api
 src/store.ts        where that state lives: the Durable Object's storage, or a JSON file locally
 src/worker.ts       Cloudflare entry: static page + one Durable Object (IMAP connections, storage, alarm)
 minimail.ts         local entry: Bun.serve on 127.0.0.1:8025
-test/               bun test: threading, search, sign-in and passkeys, jobs, push
+test/               bun test: threading, search, sign-in and passkeys, jobs, push, the page's own logic
 ```
 
 Drafts are real messages in your Drafts folder. Each save appends a new version and removes the previous one, keeping the same `Message-ID`. Attachments are passed around by reference (folder, UID, index), so a draft's files are copied on the server instead of being uploaded again.
@@ -190,7 +195,7 @@ minimail follows a few strict rules: one background everywhere, no lines or bord
 - `.env` and `.dev.vars` are git-ignored. Never commit them.
 - Sign-ins are random session tokens (only their hash is stored), so you can sign out one device without changing the password. The cookie is `HttpOnly`, `Secure` and `SameSite=Strict`, and requests from other origins are refused.
 - Wrong passwords are limited to 5 per address in 15 minutes and 30 in total per hour. Passkeys keep working while the limit is on.
-- The page is served with a strict Content-Security-Policy, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`, so links in mail don't tell anyone where you read it.
+- The page is served with a strict Content-Security-Policy (scripts only from its own files, nothing inline), `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`, so links in mail don't tell anyone where you read it.
 - Reading a message changes nothing on the server by itself; the page marks it read with a separate request.
 - Notifications carry no content. Apple's, Google's or Mozilla's push servers only see that something happened.
 - Mail HTML can't run scripts, submit forms or load remote content unless you allow images for that message.

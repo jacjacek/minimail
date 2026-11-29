@@ -1,15 +1,15 @@
 // Web Push without a payload: the push only wakes the phone, and the service worker then asks minimail
 // what's new. Nothing about your mail passes through Apple's, Google's or Mozilla's push servers.
 // The VAPID key pair is made on first use and kept in the Store, so there's nothing to configure.
-import { b64url, device } from "./auth";
+import { b64url, device, hex, sha256 } from "./auth";
+import { fail } from "./http";
 import type { Store } from "./store";
 
 const enc = new TextEncoder();
 type Keys = { publicKey: string; privateJwk: JsonWebKey };
 type Sub = { endpoint: string; created: number; agent: string };
 
-const idOf = async (endpoint: string) =>
-  [...new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(endpoint)))].slice(0, 12).map(x => x.toString(16).padStart(2, "0")).join("");
+const idOf = async (endpoint: string) => hex(await sha256(endpoint)).slice(0, 24);
 
 export function createPush(store: Store) {
   async function keys(): Promise<Keys> {
@@ -37,7 +37,7 @@ export function createPush(store: Store) {
   const subs = async () => [...(await store.list<Sub>("push:")).entries()];
 
   async function subscribe(endpoint: string, ua: string) {
-    if (!/^https:\/\//.test(endpoint)) throw Object.assign(new Error("Not a push endpoint"), { status: 400 });
+    if (!/^https:\/\//.test(endpoint)) throw fail(400, "Not a push endpoint");
     await store.put(`push:${await idOf(endpoint)}`, { endpoint, created: Date.now(), agent: device(ua) } satisfies Sub);
   }
   async function unsubscribe(endpoint: string) {
@@ -63,6 +63,6 @@ export function createPush(store: Store) {
     return sent;
   }
 
-  return { keys, vapid, subscribe, unsubscribe, notify, count: async () => (await subs()).length, list: subs };
+  return { keys, vapid, subscribe, unsubscribe, notify, count: async () => (await subs()).length };
 }
 export type Push = ReturnType<typeof createPush>;

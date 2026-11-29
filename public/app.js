@@ -1,0 +1,972 @@
+// The page: folders, the list of conversations, the reader, menus, keys and touch. Writing is in compose.js,
+// the server and this browser's storage in net.js, and everything that only computes in lib.js.
+import { closeCompose, editDraft, form, format, offerBackups, signature, write } from "./compose.js";
+import {
+  $, $$, answer, attRefs, cycle, day, esc, eventSpan, fuzzy, linkify, localInput, long, morning, q$, quickTimes, size, splitQuote, when, who,
+} from "./lib.js";
+import { acct, addPasskey, api, hooks, passkeyLogin, pushable, pushOff, pushOn, setAcct, store } from "./net.js";
+
+const svg = (d, w) => `<svg viewBox="0 0 20 20"${w ? ` style="stroke-width:${w}"` : ""}><path d="${d}"/></svg>`;
+const I = {
+  archive: svg("M3 4h14v4H3zM4.5 8v7.5h11V8M8 11h4"), trash: svg("M4 6h12M8 6V4h4v2M5.5 6l.8 10h7.4l.8-10"),
+  mail: svg("M3 5h14v10H3zM3.5 6l6.5 5 6.5-5"), star: svg("m10 3 2.1 4.4 4.8.6-3.5 3.3.9 4.7L10 13.7 5.7 16l.9-4.7L3.1 8l4.8-.6z"),
+  clip: svg("m15.5 9.5-5.8 5.8a3.5 3.5 0 0 1-5-5l6-6a2.3 2.3 0 0 1 3.3 3.3l-5.9 5.9a1.2 1.2 0 0 1-1.7-1.7l5.4-5.4"),
+  pen: svg("M13.5 3.5l3 3L7 16H4v-3z"), x: svg("M5 5l10 10M15 5 5 15"), back: svg("M12.5 4.5 7 10l5.5 5.5"), side: svg("M3 4h14v12H3zM8 4v12"),
+  search: svg("M8.5 14a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11zM12.5 12.5 17 17"), more: svg("M4.5 10h.01M10 10h.01M15.5 10h.01", 2.4),
+  bold: svg("M6 4h5a3 3 0 0 1 0 6H6zM6 10h6a3 3 0 0 1 0 6H6z"), list: svg("M8 5.5h9M8 10h9M8 14.5h9M3.5 5.5h.01M3.5 10h.01M3.5 14.5h.01"),
+  link: svg("M8.5 11.5a3 3 0 0 0 4.2 0l2.8-2.8a3 3 0 0 0-4.2-4.2l-1 1M11.5 8.5a3 3 0 0 0-4.2 0l-2.8 2.8a3 3 0 0 0 4.2 4.2l1-1"),
+};
+const NAMES = { "\\Inbox": "Inbox", "\\Snoozed": "Snoozed", "\\Drafts": "Drafts", "\\Sent": "Sent", "\\Archive": "Archive", "\\Junk": "Spam", "\\Trash": "Trash" };
+const ORDER = Object.keys(NAMES);
+const phoneMQ = matchMedia("(max-width: 700px)"), narrowMQ = matchMedia("(max-width: 1100px)"), mouseMQ = matchMedia("(hover: hover) and (pointer: fine)");
+export const isPhone = () => phoneMQ.matches;
+// Shortcut hints only where there's a mouse (and so probably a keyboard); the shortcuts themselves always work.
+const tip = (label, k) => label + (mouseMQ.matches && k ? ` (${k})` : "");
+const ib = (icon, label, attrs = "", k = "", cls = "") => `<button class="icon${cls}" ${attrs} aria-label="${esc(label)}" title="${esc(tip(label, k))}">${I[icon]}</button>`;
+export let identities = [], limit = 20 * 1048576; // the addresses you send from, and the attachment limit
+let folders = [], local = false;
+let f = "INBOX", threads = [], more = false, want = 100, ready = false, sel = null, q = "", curKey = null;
+const checked = new Set(), bodies = {}, got = {}, unfolded = new Set(), images = new Set(), quotes = new Set();
+let lastUndo = null, anchor = null;
+let accounts = []; // every account (net.js says which one is open)
+
+hooks.offline = on => { $("#offline").hidden = !on; };
+hooks.signIn = () => showLogin();
+export function toast(t, { err = false, action = null, ms } = {}) {
+  const el = $("#toast"), b = $("#tact");
+  $("#tmsg").textContent = t; el.className = err ? "err" : ""; el.hidden = false;
+  b.hidden = !action; if (action) { b.textContent = action.label; b.onclick = () => { fadeOut(el); action.run(); }; }
+  clearTimeout(toast.t); toast.t = setTimeout(() => fadeOut(el), ms || (err ? 5000 : action ? 6000 : 2000));
+}
+export function offerUndo(label, fn, ms) { lastUndo = fn; toast(label, { action: fn && { label: "Undo", run: undo }, ms }); }
+export const setUndo = fn => (lastUndo = fn);
+function undo() { const fn = lastUndo; lastUndo = null; fadeOut($("#toast")); fn ? fn() : toast("Nothing to undo"); }
+// Hide something after its short fade (at once when motion is reduced); show() brings it back, even mid-fade.
+function fadeOut(el) {
+  if (el.hidden || el.classList.contains("out")) return;
+  el.classList.add("out");
+  const done = () => { if (el.classList.contains("out")) { el.classList.remove("out"); el.hidden = true; } };
+  const ms = parseFloat(getComputedStyle(el).animationDuration) * 1000;
+  ms ? setTimeout(done, ms) : done();
+}
+function show(el) { el.classList.remove("out"); el.hidden = false; }
+const path = use => folders.find(x => x.use == use)?.path;
+const fname = p => { const x = folders.find(y => y.path == p); return x ? NAMES[x.use] || x.name : p == "INBOX" ? "Inbox" : p; };
+export const inDrafts = () => f == path("\\Drafts");
+const key = m => `${m.f}:${m.uid}`;
+const byId = id => threads.find(t => t.id == id);
+const current = () => byId(sel);
+// Scroll a container just enough to show el (scrollIntoView would also move the page around it).
+function reveal(el, box, top = 0) {
+  if (!el) return;
+  const y = el.offsetTop - top, h = el.offsetHeight;
+  if (y < box.scrollTop) box.scrollTop = y; else if (y + h > box.scrollTop + box.clientHeight) box.scrollTop = y + h - box.clientHeight;
+}
+
+// ---- views: on a phone one of folders / list / conversation, each step a page in the browser history ----
+let view = "list", rooted = false;
+const DEPTH = { folders: 0, list: 1, thread: 2 };
+function setView(v) {
+  if (v != view) document.body.dataset.dir = DEPTH[v] > DEPTH[view] ? "fwd" : "back"; // which side the view comes in from
+  view = v; document.body.dataset.view = v; if (v != "thread") curKey = null;
+}
+function go(v, extra = {}) {
+  if (isPhone()) (history.state?.v == v ? history.replaceState : history.pushState).call(history, { v, ...extra }, "");
+  setView(v);
+}
+function back() { if (history.state?.v == "thread") history.back(); else setView("list"); }
+function toFolders() {
+  if (history.state?.v == "list" && rooted) history.back();
+  else { history.replaceState({ v: "folders" }, ""); setView("folders"); }
+}
+function openDrawer() { history.pushState({ v: "drawer" }, ""); document.body.classList.add("drawer"); show($("#scrim")); }
+function closeDrawer() { if (history.state?.v == "drawer") history.back(); else { document.body.classList.remove("drawer"); fadeOut($("#scrim")); } }
+addEventListener("popstate", e => {
+  const s = e.state || { v: "list" };
+  if (!form.hidden && s.v != "compose") closeCompose();
+  if (!$("#viewer").hidden && s.v != "viewer") $("#viewer").hidden = true;
+  closeMenus();
+  document.body.classList.toggle("drawer", s.v == "drawer"); s.v == "drawer" ? show($("#scrim")) : fadeOut($("#scrim"));
+  if (s.v == "folders" || s.v == "list") setView(s.v);
+  if (s.v == "thread") { if (s.id && byId(s.id)) { if (s.id != sel) open(s.id, { push: false }); setView("thread"); } else setView("list"); }
+});
+phoneMQ.addEventListener("change", () => { if (!isPhone() && view == "folders") setView("list"); if (isPhone() && view == "thread" && !sel) setView("list"); });
+
+// ---- folders ----
+function renderFolders() {
+  const rank = x => (ORDER.indexOf(x.use) + 1 || 99);
+  folders.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  let last;
+  $("#folders").innerHTML = folders.map(x => {
+    const gap = last && rank(last) < 99 && rank(x) == 99 ? '<div class="gap"></div>' : ""; last = x;
+    const loud = x.unseen && !["\\Sent", "\\Drafts", "\\Trash", "\\Junk", "\\Snoozed"].includes(x.use);
+    return `${gap}<button class="folder ${x.path == f ? "on" : ""} ${loud ? "new" : ""}" data-f="${esc(x.path)}"${x.path == f ? ' aria-current="true"' : ""}>${esc(fname(x.path))}${loud ? `<span class="n">${x.unseen}</span>` : ""}</button>`;
+  }).join("");
+  const here = folders.find(x => x.path == f);
+  $(".fname .nm").textContent = fname(f);
+  $("#fcount").textContent = here?.unseen && !["\\Sent", "\\Drafts", "\\Trash"].includes(here.use) ? here.unseen : "";
+  const n = folders.find(x => x.path == "INBOX")?.unseen || 0;
+  document.title = n ? `(${n}) minimail` : "minimail";
+  if ("setAppBadge" in navigator) (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
+  $("#logoutbtn").hidden = local; $("#devbtn").hidden = local;
+  $("#notifybtn").textContent = notifyOn() ? "Notifications on" : "Notifications";
+}
+export async function loadFolders() {
+  const d = await api("/api/folders");
+  identities = d.identities || []; limit = d.limit || limit; local = !!d.local; folders = d.list;
+  for (const x of folders) if (x.path == "Snoozed" && !x.use) x.use = "\\Snoozed";
+  store.set("folders", { identities, limit, local, list: folders });
+  renderFolders();
+}
+function pickFolder(p) {
+  const fromFolders = view == "folders";
+  f = p; q = $("#q").value = ""; want = 100; checked.clear();
+  $(".listpane").classList.remove("searching");
+  const cached = store.get("threads:" + f);
+  threads = cached?.list || []; more = !!cached?.more; ready = !!cached; filling = false;
+  clear(); renderFolders(); load();
+  if (document.body.classList.contains("drawer")) closeDrawer();
+  if (isPhone() && fromFolders) { history.pushState({ v: "list" }, ""); rooted = true; setView("list"); }
+  $("#list").scrollTop = 0;
+}
+
+// ---- the list of conversations ----
+export async function load({ round = 0 } = {}) {
+  const at = f + "\n" + q;
+  try {
+    // The list comes at once; previews the server hasn't fetched yet follow, the top of the list first, as it's asked again.
+    const d = await api(`/api/threads?${q$({ f, q, n: want, wait: 0 })}`);
+    if (at != f + "\n" + q) return;
+    const was = current(), shown = new Map(threads.map(t => [t.id, t]));
+    // A preview already on screen stays while the server fetches it again (after a restart, before it has them back).
+    for (const t of d.list) {
+      const o = t.preview == null && shown.get(t.id);
+      if (o && o.preview != null && key(o.msgs.at(-1)) == key(t.msgs.at(-1))) t.preview = o.preview;
+    }
+    threads = d.list; more = d.more; ready = true; filling = !!d.pending && round < 3;
+    if (filling) setTimeout(() => at == f + "\n" + q && load({ round: round + 1 }));
+    if (!q && want == 100) store.set("threads:" + f, { list: threads, more });
+    for (const id of checked) if (!byId(id)) checked.delete(id);
+    render();
+    const now = current();
+    if (was && now && now.count != was.count && !inDrafts()) showThread(now); // a new message arrived in the open conversation
+  } catch (e) {
+    if (at != f + "\n" + q) return;
+    if (filling) { filling = false; render(); } // no placeholders for previews that won't come now
+    if (e.offline || e.message == "Sign in") return; // "No connection" is shown above the list
+    if (!threads.length) $("#list").innerHTML = `<p class="quiet err">${esc(e.message)}</p>`; else toast(e.message, { err: true });
+  }
+}
+// filling: previews are on their way (preview null: not fetched yet); waiting: rows that showed a placeholder for one.
+let filling = false, waiting = new Set();
+function render() {
+  const sent = f == path("\\Sent"), drafts = inDrafts(), archive = f == path("\\Archive"), was = waiting;
+  waiting = new Set();
+  const focused = document.activeElement?.closest?.("#list");
+  $("#list").innerHTML = threads.map((t, i) => {
+    const last = t.msgs.at(-1), mineLast = [...t.msgs].reverse().find(m => m.here);
+    const label = (t.scheduled ? `Sends ${when(t.scheduled)} · ` : "") + (drafts ? "To: " + (last.to.map(who).join(", ") || "—")
+      : sent ? "To: " + (mineLast?.to.map(who).join(", ") || "—") : t.people.join(", ") || "—");
+    const on = t.id == sel || (!sel && i == 0);
+    return `<div class="item${t.unread ? " new" : ""}${t.id == sel ? " on" : ""}${checked.has(t.id) ? " checked" : ""}" data-id="${esc(t.id)}" role="option" aria-selected="${t.id == sel}" tabindex="${on ? 0 : -1}"
+      aria-label="${esc(`${t.unread ? "Unread. " : ""}${label}. ${t.subject || "(no subject)"}. ${day(t.date)}`)}"><div class="ib">
+    <div class="top"><b>${esc(label)}${t.count > 1 ? `<span class="n">${t.count}</span>` : ""}</b><span class="date">${t.until ? "until " + when(t.until) : day(t.date)}</span></div>
+    <div class="subj">${t.flagged ? I.star.replace("<svg", '<svg class="star"') : ""}${t.att ? I.clip : ""}${esc(t.subject || "(no subject)")}</div>
+    ${t.preview == null && filling ? (waiting.add(t.id), `<div class="prev"><i style="width:${45 + (i * 37) % 40}%"></i></div>`)
+      : `<div class="prev${t.preview && was.has(t.id) ? " in" : ""}">${esc(t.preview || "")}</div>`}
+    <div class="acts" aria-hidden="true">
+      ${drafts || archive ? "" : ib("archive", "Archive", 'data-act="archive" tabindex="-1"', "e")}
+      ${ib("trash", "Delete", 'data-act="trash" tabindex="-1"', "#")}
+      ${drafts ? "" : ib("mail", t.unread ? "Mark read" : "Mark unread", `data-act="${t.unread ? "seen" : "unseen"}" tabindex="-1"`, "u")
+        + ib("star", t.flagged ? "Unstar" : "Star", `data-act="${t.flagged ? "unstar" : "star"}" tabindex="-1"`, "s", t.flagged ? " on" : "")}
+    </div></div></div>`;
+  }).join("") + (more && threads.length ? '<button class="more" data-cmd="more">Show more</button>' : "")
+    || (ready ? `<p class="quiet">${q ? "Nothing found" + (/\bin:(all|anywhere|everywhere)\b/.test(q) ? "" : '<br><br><button data-cmd="searchall">Search all folders</button>') : "Empty"}</p>` : ghosts);
+  const on = $(".item.on");
+  if (view == "list" || !isPhone()) reveal(on, $("#list"));
+  if (focused) ($(".item.on") || $(".item"))?.focus({ preventScroll: true });
+  renderSel();
+}
+const ghosts = '<div class="ghosts" aria-hidden="true">' + [62, 48, 70, 55, 66, 44, 58].map(w => `<div class="ghost"><i></i><i style="width:${w}%"></i><i style="width:${w + 20}%"></i></div>`).join("") + "</div>";
+function showMore() { want += 100; $("[data-cmd=more]") && ($("[data-cmd=more]").textContent = "Loading…"); load(); }
+function refresh() { return loadFolders().then(load).catch(() => {}); }
+
+// ---- selecting several conversations (x, shift-click, ⌘-click; on touch: Select in the long-press menu) ----
+function renderSel() {
+  $(".listpane").classList.toggle("selecting", checked.size > 0);
+  if (!checked.size) return;
+  $("#selcount").textContent = `${checked.size} selected`;
+  const ts = [...checked].map(byId).filter(Boolean);
+  $("#selread").textContent = ts.some(t => t.unread) ? "Read" : "Unread";
+  $("#selbar [data-sel=archive]").hidden = inDrafts() || f == path("\\Archive");
+}
+function toggleCheck(id) { checked.has(id) ? checked.delete(id) : checked.add(id); anchor = id; render(); }
+function selectRange(id) {
+  const a = threads.findIndex(t => t.id == (anchor || sel)), b = threads.findIndex(t => t.id == id);
+  if (a < 0) return toggleCheck(id);
+  for (const t of threads.slice(Math.min(a, b), Math.max(a, b) + 1)) checked.add(t.id);
+  render();
+}
+const targets = () => checked.size ? [...checked] : sel ? [sel] : [];
+
+// ---- reading a conversation ----
+function body(m) {
+  return (bodies[key(m)] ??= api(`/api/msg?${q$({ f: m.f, uid: m.uid })}`).then(b => (got[key(m)] = b), e => { delete bodies[key(m)]; throw e; }));
+}
+function open(id, { push = true } = {}) {
+  const t = byId(id); if (!t) return;
+  sel = id; anchor = id; render();
+  if (inDrafts()) return editDraft(t.msgs.at(-1), t.scheduled);
+  for (const m of t.msgs) if (!m.seen) unfolded.add(key(m));
+  unfolded.add(key(t.msgs.at(-1)));
+  curKey = null;
+  if (isPhone() && push) go("thread", { id });
+  clearTimeout(open.t);
+  open.t = setTimeout(() => sel == id && showThread(t), isPhone() ? 0 : 80); // short delay so fast j/k doesn't fetch every message
+}
+function showThread(t) {
+  const archive = f == path("\\Archive"), star = t.flagged ? "Unstar" : "Star";
+  const other = showThread.id != t.id && !isPhone(); showThread.id = t.id; // on a phone the whole view comes in instead
+  $("#reader").innerHTML = `<article class="conv${other ? " in" : ""}">
+    <div class="bar"><button class="back" data-cmd="back">${I.back}<span>${esc(fname(f))}</span></button>
+      <button data-r="reply" title="${tip("Reply", "r")}">Reply</button><button data-r="all" title="${tip("Reply all", "a")}">Reply all</button><button data-r="fwd" title="${tip("Forward", "f")}">Forward</button><span class="grow"></span>
+      ${archive ? "" : `<button data-act="archive" title="${tip("Archive", "e")}">Archive</button>`}<button data-act="trash" title="${tip("Delete", "#")}">Delete</button><button data-act="${t.flagged ? "unstar" : "star"}" title="${tip(star, "s")}">${star}</button>${ib("more", "More", 'data-cmd="threadmenu"')}</div>
+    <h1>${esc(t.subject || "(no subject)")}</h1>
+    ${t.msgs.map(m => `<section class="m" data-k="${esc(key(m))}"></section>`).join("")}
+  </article>
+  <nav class="tbar" aria-label="Actions">${archive ? "" : '<button data-act="archive">Archive</button>'}<button data-act="trash">Delete</button><button data-r="reply">Reply</button><button data-cmd="threadmenu">More</button></nav>`;
+  t.msgs.forEach(m => paint(t, m));
+  const r = $("#reader"); r.scrollTop = 0;
+  const lastOpen = $$(".m:not(.folded)").at(-1);
+  if (t.msgs.length > 3 && lastOpen) r.scrollTop = lastOpen.offsetTop - 56;
+}
+async function paint(t, m) {
+  const el = document.querySelector(`.m[data-k="${CSS.escape(key(m))}"]`); if (!el) return;
+  const k = key(m), name = m.mine ? "me" : who(m.from), cur = k == curKey ? " cur" : "";
+  if (!unfolded.has(k)) {
+    el.className = "m folded" + cur;
+    el.innerHTML = `<button class="mrow" data-unfold aria-expanded="false"><b>${esc(name)}</b><span class="date">${day(m.date)}</span></button>`;
+    return;
+  }
+  el.className = "m" + cur + (el.classList.contains("folded") || !got[k] ? " in" : ""); // what's new under the header fades in
+  const head =`<div class="mh" data-fold><b>${esc(name)}</b><span class="addr">${esc(m.from?.address || "")}</span><span class="date">${long(m.date)}</span></div>`;
+  if (!got[k]) el.innerHTML = head;
+  let b;
+  try { b = await body(m); } catch (e) { el.innerHTML = head + `<p class="err">${esc(e.message)}</p>`; return; }
+  if (!m.seen) { // reading changes nothing on the server by itself; mark it read here
+    m.seen = true; t.unread = t.msgs.filter(x => !x.seen).length; render();
+    api("/api/act", { items: [{ f: m.f, uid: m.uid }], act: "seen" }).then(() => loadFolders(), () => {});
+  }
+  const to = [...b.to, ...b.cc].map(a => (a.me ? "me" : who(a))).join(", ");
+  const imgs = b.attachments.filter(a => a.view && a.type.startsWith("image/"));
+  const files = b.attachments.filter(a => !imgs.includes(a));
+  const url = (a, view) => `/api/att?${q$({ f: b.f, uid: b.uid, i: a.i, a: acct })}${view ? "&view" : ""}`;
+  el.innerHTML = `${head}<div class="mto"><span>to ${esc(to || "—")}</span>${b.unsubscribe ? '<button data-unsub>Unsubscribe</button>' : ""}</div>${inviteCard(b)}<div class="bd"></div>
+    <div class="thumbs">${imgs.map(a => `<a href="${url(a, 1)}" data-image title="${esc(a.name)}"><img src="${url(a, 1)}" alt="${esc(a.name)}" loading="lazy"></a>`).join("")}</div>
+    <div class="atts">${files.map(a => `<a class="chip" href="${url(a, a.view)}" ${a.view ? 'target="_blank"' : "download"}>`
+      + `<span class="nm">${esc(a.name)}</span><span class="sz">${size(a.size)}</span></a>`).join("")}</div>
+    <div class="mfoot"><button data-mr="reply">Reply</button><button data-mr="all">Reply all</button><button data-mr="fwd">Forward</button><button data-mr="raw">Show original</button></div>`;
+  renderBody(el.querySelector(".bd"), b, t.msgs.length > 1);
+}
+// Plain text: links, and the quoted history at the end folded behind "···".
+function renderBody(el, b, inThread) {
+  const k = key(b);
+  if (!b.html) {
+    const [main, quoted] = splitQuote(b.text || "");
+    el.innerHTML = `<div class="text">${linkify(main)}</div>` + (quoted
+      ? `<button class="dots" data-q aria-label="Show quoted text" title="Show quoted text">···</button><div class="text qt" ${quotes.has(k) ? "" : "hidden"}>${linkify(quoted)}</div>` : "");
+    return;
+  }
+  // Mail HTML runs in a sandbox: no scripts, no referrer, remote (tracking) images blocked until you click.
+  const remote = /(src|background)\s*=\s*["']?\s*(https?:)?\/\/|url\(\s*["']?(https?:)?\/\//i.test(b.html);
+  const allow = images.has(k) ? " https: http:" : "";
+  const hideQuotes = inThread && !quotes.has(k) && /gmail_quote|type="?cite/i.test(b.html);
+  el.innerHTML = remote && !allow ? `<div class="imgs">Images blocked<button data-img>Show</button></div>` : "";
+  const frame = document.createElement("div"), sizer = document.createElement("div"), fr = document.createElement("iframe");
+  frame.className = "frame"; frame.append(sizer); sizer.append(fr);
+  fr.sandbox = "allow-same-origin allow-popups allow-popups-to-escape-sandbox";
+  fr.referrerPolicy = "no-referrer";
+  fr.srcdoc = `<meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:${allow}; style-src 'unsafe-inline'${allow}; font-src data:${allow}">
+    <base target="_blank"><style>body{margin:0;padding:20px;font:14px/1.5 -apple-system,sans-serif;color:#262626;overflow-wrap:break-word}img{max-width:100%;height:auto}@media(max-width:520px){body{padding:12px}}
+    ${hideQuotes ? ".gmail_quote,blockquote[type=cite]{display:none}" : ""}</style>${b.html}`;
+  // Newsletters are often laid out 600 px or more wide: on a narrow screen the mail is scaled down to fit
+  // (to half size at most; past that it scrolls sideways inside its own box, never the page).
+  fr.onload = () => {
+    const d = fr.contentDocument; if (!d) return;
+    let width = 0, natural = 0, lastH = 0, grew = 0;
+    const fit = () => {
+      const w = frame.clientWidth; if (!w) return;
+      if (w != width) { width = w; fr.style.width = w + "px"; fr.style.transform = ""; natural = d.documentElement.scrollWidth; }
+      const s = natural <= w + 1 ? 1 : natural * 0.5 <= w + 60 ? w / natural : 0.5; // a little under half is fine; much less, and it scrolls
+      fr.style.width = (s < 1 ? natural : w) + "px";
+      fr.style.transform = s < 1 ? `scale(${s})` : "";
+      const h = d.documentElement.scrollHeight;
+      if (h > lastH && h - lastH == grew) return; // it grows by the same step each time: it's following us
+      grew = h > lastH ? h - lastH : 0; lastH = h;
+      fr.style.height = h + "px";
+      sizer.style.height = Math.ceil(h * s) + "px"; sizer.style.width = (s < 1 ? Math.ceil(natural * s) : w) + "px";
+    };
+    fit(); new ResizeObserver(fit).observe(d.body); new ResizeObserver(fit).observe(frame);
+  };
+  el.append(frame);
+  if (hideQuotes) el.insertAdjacentHTML("beforeend", '<button class="dots" data-q aria-label="Show quoted text" title="Show quoted text">···</button>');
+}
+function clear() {
+  sel = null; curKey = null; showThread.id = null;
+  $("#reader").innerHTML = '<p class="quiet">Quiet.</p>';
+  render();
+  if (isPhone() && view == "thread") back();
+}
+
+// ---- calendar invitations ----
+function inviteCard(b) {
+  const v = b.invite; if (!v?.start) return "";
+  const span = eventSpan(v);
+  const done = store.get("rsvp:" + v.uid);
+  const answer = v.method == "REQUEST" && v.organizer && !v.organizer.me;
+  return `<div class="invite"><b>${esc(v.summary || "Invitation")}</b><div class="when">${esc(span)}${v.location ? " · " + esc(v.location) : ""}</div>
+    ${v.organizer ? `<div class="when">from ${esc(who(v.organizer))}</div>` : ""}
+    ${v.method == "CANCEL" ? '<div class="when">This event was cancelled</div>' : answer
+      ? `<div class="iacts">${done ? `<span>${done == "accept" ? "You accepted" : "You declined"}</span>` : ""}<button data-rsvp="accept">Accept</button><button data-rsvp="decline">Decline</button></div>` : ""}</div>`;
+}
+async function rsvp(b, accept) {
+  try {
+    await api("/api/rsvp", { f: b.f, uid: b.uid, i: b.invite.i, accept });
+    store.set("rsvp:" + b.invite.uid, accept ? "accept" : "decline");
+    toast(accept ? "Accepted" : "Declined");
+    const t = current(), m = t?.msgs.find(x => key(x) == key(b)); if (m) paint(t, m);
+  } catch (e) { toast(e.message, { err: true }); }
+}
+
+// ---- unsubscribe, original source, images ----
+async function unsubscribe(b) {
+  const u = b.unsubscribe; if (!u) return;
+  if (u.oneClick) {
+    if (!confirm(`Unsubscribe from ${who(b.from)}?`)) return;
+    try { await api("/api/unsubscribe", { f: b.f, uid: b.uid }); return toast("Unsubscribed"); }
+    catch (e) { if (!u.url) return toast(e.message, { err: true }); }
+  }
+  if (u.url) return window.open(u.url, "_blank", "noopener,noreferrer");
+  const m = new URL(u.mailto);
+  write({ title: "Unsubscribe", to: decodeURIComponent(m.pathname), subject: m.searchParams.get("subject") || "unsubscribe", text: m.searchParams.get("body") || "", nosig: true });
+}
+const original = m => window.open(`/api/raw?${q$({ f: m.f, uid: m.uid, a: acct })}`, "_blank", "noopener");
+function viewImage(href) {
+  $("#viewer img").src = href; $("#vopen").href = href; $("#viewer").hidden = false;
+  if (isPhone()) history.pushState({ v: "viewer" }, "");
+}
+function closeViewer() { if (history.state?.v == "viewer") history.back(); else $("#viewer").hidden = true; }
+
+// ---- actions on conversations (one or several); moves can be undone ----
+const DONE = { archive: "Archived", trash: "Deleted", spam: "Marked as spam", notspam: "Moved to Inbox" };
+// Rows that leave the list (archived, deleted, moved) close up first, so you see where they went.
+// While they do, they take no other action: a second "e" pressed meanwhile doesn't archive them twice.
+const leaving = new Set();
+async function leave(ids) {
+  if ((isPhone() && view != "list") || !matchMedia("(prefers-reduced-motion: no-preference)").matches) return;
+  const rows = ids.map(id => $(`.item[data-id="${CSS.escape(id)}"]`)).filter(Boolean);
+  if (!rows.length || rows.length > 30) return;
+  for (const id of ids) leaving.add(id);
+  for (const r of rows) r.animate([{ height: r.offsetHeight + "px" }, { height: 0, opacity: 0 }], { duration: 180, easing: "cubic-bezier(.2, .8, .3, 1)", fill: "forwards" });
+  await new Promise(r => setTimeout(r, 180));
+  for (const id of ids) leaving.delete(id);
+}
+// Takes conversations off the list; when the open one goes, the next one opens (on a phone: back to the list).
+// Answers where each one was, so undo can put them back.
+function remove(ts) {
+  const shown = ts.find(t => t.id == sel), i = threads.indexOf(shown);
+  const removed = ts.map(t => [threads.indexOf(t), t]).filter(([j]) => j >= 0);
+  for (const t of ts) checked.delete(t.id);
+  threads = threads.filter(t => !ts.includes(t));
+  if (shown) {
+    if (isPhone()) { sel = null; back(); }
+    else { const n = threads[i] || threads[i - 1]; n ? open(n.id) : clear(); }
+  }
+  return removed;
+}
+async function act(ids, a, to, { say = false } = {}) {
+  let ts = ids.filter(id => !leaving.has(id)).map(byId).filter(Boolean); if (!ts.length) return;
+  if (a == "archive" && f == path("\\Archive")) return;
+  const move = ["archive", "trash", "spam", "notspam", "move"].includes(a);
+  if (move) { await leave(ts.map(t => t.id)); ts = ts.map(t => byId(t.id)).filter(Boolean); if (!ts.length) return; } // the list may have been loaded again meanwhile
+  const items = ts.flatMap(t => {
+    const here = t.msgs.filter(m => m.here), latest = here.at(-1) || t.msgs.at(-1);
+    return { star: [latest], unstar: t.msgs.filter(m => m.flagged), unseen: [latest], seen: t.msgs.filter(m => !m.seen) }[a] || here;
+  });
+  const removed = move ? remove(ts) : [];
+  if (!move) {
+    for (const t of ts) {
+      for (const m of t.msgs) if (items.includes(m)) { if (a == "seen" || a == "unseen") m.seen = a == "seen"; else m.flagged = a == "star"; }
+      t.unread = t.msgs.filter(m => !m.seen).length; t.flagged = t.msgs.some(m => m.flagged);
+      if (t.id == sel && (a == "star" || a == "unstar"))
+        for (const b of $$('#reader [data-act="star"], #reader [data-act="unstar"]')) { b.dataset.act = t.flagged ? "unstar" : "star"; b.textContent = t.flagged ? "Unstar" : "Star"; }
+    }
+  }
+  render();
+  try {
+    const r = await api("/api/act", { items: items.map(({ f, uid }) => ({ f, uid })), act: a, to });
+    const n = ts.length > 1 ? ` (${ts.length})` : "";
+    if (move) {
+      const label = a == "move" ? `Moved to ${fname(to)}` : a == "trash" && r.gone ? "Deleted for good" : DONE[a];
+      offerUndo(label + n, r.undo?.length ? async () => {
+        for (const [i, t] of removed.sort((x, y) => x[0] - y[0])) threads.splice(i, 0, t);
+        render();
+        try { for (const u of r.undo) await api("/api/act", { items: u.uids.map(uid => ({ f: u.f, uid })), act: "move", to: u.to }); }
+        catch (e) { toast(e.message, { err: true }); }
+        load(); loadFolders().catch(() => {});
+      } : null);
+    } else if (say) {
+      const opposite = { seen: "unseen", unseen: "seen", star: "unstar", unstar: "star" }[a];
+      offerUndo({ seen: "Marked as read", unseen: "Marked as unread", star: "Starred", unstar: "Unstarred" }[a] + n, () => act(ids, opposite));
+    }
+    loadFolders().catch(() => {});
+  } catch (e) { toast(e.message, { err: true }); load(); }
+}
+// Toggles act on the whole group: if any is unread, all become read (and likewise for stars).
+function toggle(kind, ids = targets()) {
+  const ts = ids.map(byId).filter(Boolean); if (!ts.length) return;
+  if (kind == "seen") act(ids, ts.some(t => t.unread) ? "seen" : "unseen");
+  else act(ids, ts.some(t => !t.flagged) ? "star" : "unstar");
+}
+async function readAll() {
+  for (const t of threads) { t.msgs.forEach(m => (m.seen = true)); t.unread = 0; }
+  render();
+  try { await api("/api/readall", { f }); toast(`Everything in ${fname(f)} is read`); loadFolders().catch(() => {}); }
+  catch (e) { toast(e.message, { err: true }); load(); }
+}
+const plain = b => b.text || new DOMParser().parseFromString(b.html || "", "text/html").body.textContent || "";
+async function reply(kind, m) {
+  const t = current(); if (!t) return;
+  m ||= kind == "fwd" ? t.msgs.at(-1) : [...t.msgs].reverse().find(x => !x.mine) || t.msgs.at(-1);
+  let b; try { b = await body(m); } catch (e) { return toast(e.message, { err: true }); }
+  write({ ...answer(kind, b, plain(b)), atts: kind == "fwd" ? attRefs(b) : [] });
+}
+
+// ---- menus: a popup next to the pointer, or a sheet from the bottom on touch screens ----
+function menu(items, at) {
+  items = items.filter(Boolean);
+  const m = $("#menu"), sheet = isPhone() || (matchMedia("(pointer: coarse)").matches && narrowMQ.matches);
+  m.innerHTML = items.map((x, i) => x.head ? `<div class="h">${esc(x.head)}</div>` : `<button role="menuitem" data-i="${i}">${esc(x.label)}</button>`).join("");
+  m.className = sheet ? "sheet" : ""; m.hidden = false;
+  cover(sheet);
+  if (!sheet) place(m, at, { right: true });
+  m.onclick = e => { const b = e.target.closest("[data-i]"); if (!b) return; const it = items[b.dataset.i]; closeMenus(); it.run(); };
+  menu.back = document.activeElement;
+  m.querySelector("button")?.focus({ preventScroll: true });
+}
+// The layer that catches a click outside a menu or dialog, and dims the page behind dialogs.
+function cover(dim) { $("#catch").hidden = false; $("#catch").className = dim ? "dim" : ""; }
+// Puts a floating box under an element (above it when there's no room), or at a point { x, y }.
+function place(el, at, { right = false } = {}) {
+  const r = at instanceof Element ? at.getBoundingClientRect() : { left: at.x, right: at.x, top: at.y, bottom: at.y };
+  const w = el.offsetWidth, h = el.offsetHeight;
+  el.style.left = Math.max(8, Math.min(right ? r.right - w : r.left, innerWidth - w - 8)) + "px";
+  el.style.top = (r.bottom + 4 + h < innerHeight - 8 ? r.bottom + 4 : Math.max(8, r.top - h - 4)) + "px";
+}
+export function closeMenus() {
+  const was = !$("#menu").hidden || !$("#palette").hidden || !$("#help").hidden || !$("#sigdlg").hidden;
+  for (const s of ["#menu", "#palette", "#help", "#sigdlg", "#catch"]) $(s).hidden = true;
+  if (was && menu.back?.isConnected) menu.back.focus({ preventScroll: true });
+  return was;
+}
+$("#catch").onclick = closeMenus;
+$("#scrim").onclick = closeDrawer;
+// ---- what you can do with conversations: one list for the menus, the command palette and the keys ----
+// run(ids, at): the conversations to act on, and where a menu or the time picker opens (none: the palette).
+const junk = () => f == path("\\Junk"), snoozed = () => f == path("\\Snoozed");
+const ACTIONS = {
+  star: { k: "s", label: ids => (ids.map(byId).every(t => t?.flagged) ? "Unstar" : "Star"), run: ids => toggle("star", ids) },
+  read: { k: "u", label: ids => (ids.map(byId).some(t => t?.unread) ? "Mark as read" : "Mark as unread"), run: ids => toggle("seen", ids) },
+  move: { k: "v", label: () => "Move to…", run: (ids, at) => moveTo(ids, at) },
+  spam: { k: "!", label: () => (junk() ? "Not spam" : "Spam"), run: ids => act(ids, junk() ? "notspam" : "spam") },
+  archive: { k: "e", label: () => "Archive", run: ids => act(ids, "archive"), off: () => inDrafts() || f == path("\\Archive") },
+  snooze: { k: "b", label: () => (snoozed() ? "Unsnooze" : "Snooze…"), run: (ids, at) => snooze(ids[0], at) },
+  trash: { k: "#", label: () => "Delete", run: ids => act(ids, "trash") },
+};
+// A menu or palette entry for one of them (false where it doesn't apply).
+const entry = (name, ids, at) => { const x = ACTIONS[name]; return !x.off?.() && { label: x.label(ids), k: x.k, run: () => x.run(ids, at) }; };
+const lastHere = t => t.msgs.filter(x => x.here).at(-1) || t.msgs.at(-1);
+// Move to…: a menu next to `at`, or the palette when there's no place for one (keys, the palette itself).
+function moveTo(ids, at) {
+  const list = folders.filter(x => x.path != f && x.use != "\\Drafts").map(x => ({ label: fname(x.path), run: () => act(ids, "move", x.path) }));
+  at ? menu([{ head: "Move to" }, ...list], at) : palette(list, "Move to");
+}
+function itemMenu(id, at) {
+  const ids = checked.has(id) ? [...checked] : [id];
+  if (!ids.some(byId)) return;
+  const names = inDrafts() ? ["trash"] : ["star", "read", "move", "spam", "archive", ...(ids.length == 1 ? ["snooze"] : []), "trash"];
+  menu([...names.map(n => entry(n, ids, at)), { label: checked.has(id) ? "Deselect" : "Select", run: () => toggleCheck(id) }], at);
+}
+function threadMenu(at) {
+  const t = current(); if (!t) return;
+  const ids = [t.id], ub = [...t.msgs].reverse().map(x => got[key(x)]).find(x => x?.unsubscribe);
+  menu([
+    isPhone() && { label: "Reply all", run: () => reply("all") },
+    isPhone() && { label: "Forward", run: () => reply("fwd") },
+    isPhone() && entry("star", ids),
+    { label: "Mark as unread", run: () => { act(ids, "unseen"); if (isPhone()) back(); } },
+    entry("move", ids, at), entry("snooze", ids, at), entry("spam", ids),
+    ub && { label: "Unsubscribe", run: () => unsubscribe(ub) },
+    { label: "Show original", run: () => original(lastHere(t)) },
+  ], at);
+}
+// What the list's menu and the palette both offer.
+const general = () => [
+  { label: "Mark all as read", run: readAll },
+  { label: "Refresh", run: refresh },
+  { label: "Signature…", run: editSignature },
+  { label: notifyOn() ? "Turn off notifications" : "Turn on notifications", run: toggleNotify },
+  { label: "Keyboard shortcuts", k: "?", run: showHelp },
+  !local && { label: "Devices and passkeys", run: openDevices },
+  !local && { label: "Sign out", run: logout },
+];
+function listMenu(at) {
+  const items = general().filter(x => x.run != showHelp || mouseMQ.matches); // shortcuts only where there's a keyboard
+  if (!mouseMQ.matches && threads.length) items.splice(2, 0, { label: "Select", run: () => toggleCheck(threads[0].id) });
+  menu(items, at);
+}
+function selMenu(at) {
+  const ids = [...checked];
+  menu([...["star", "move", "spam"].map(n => entry(n, ids, at)), { label: "Select all", run: () => { threads.forEach(t => checked.add(t.id)); render(); } }], at);
+}
+
+// ---- command palette (⌘K) and the list of shortcuts (?) ----
+const KEYS = [["j / k", "Next / previous conversation"], ["n / p", "Next / previous message in the conversation"], ["o", "Open or fold the message"],
+  ["e", "Archive"], ["# or ⌫", "Delete"], ["!", "Spam"], ["v", "Move to…"], ["s", "Star"], ["b", "Snooze"], ["u", "Read / unread"], ["x", "Select (shift-click selects a range)"],
+  ["z", "Undo"], ["r / a / f", "Reply / reply all / forward"], ["c", "New message"], ["/", "Search"],
+  ["g then i / s / d / a", "Go to Inbox / Sent / Drafts / Archive"], ["⌘K", "Commands"], ["⌘↵", "Send"], ["⌘B / ⌘K", "Bold / link, while writing"], ["Esc", "Close"], ["?", "This list"]];
+function showHelp() {
+  closeMenus();
+  $("#help").innerHTML = "<h2>Keyboard shortcuts</h2>" + KEYS.map(([k, d]) => `<div><kbd>${esc(k)}</kbd><span>${esc(d)}</span></div>`).join("");
+  $("#help").hidden = false; cover(true);
+}
+const GO = { i: "\\Inbox", s: "\\Sent", d: "\\Drafts", a: "\\Archive" }; // g then a letter
+function commands() {
+  const t = current(), ids = targets();
+  const replies = [["reply", "Reply", "r"], ["all", "Reply all", "a"], ["fwd", "Forward", "f"]].map(([kind, label, k]) => ({ label, k, run: () => reply(kind) }));
+  const go = use => Object.keys(GO).filter(c => GO[c] == use).map(c => "g " + c)[0];
+  return [
+    { label: "New message", k: "c", run: () => write() },
+    ...(t ? replies : []),
+    ...(ids.length ? ["archive", "trash", "star", "read", "spam", "move"].map(n => entry(n, ids)) : []),
+    t && entry("snooze", [t.id]),
+    ...folders.map(x => ({ label: `Go to ${fname(x.path)}`, k: go(x.use), run: () => pickFolder(x.path) })),
+    { label: "Search", k: "/", run: openSearch },
+    t && { label: "Show original", run: () => original(lastHere(t)) },
+    lastUndo && { label: "Undo", k: "z", run: undo },
+    ...general(),
+  ].filter(Boolean);
+}
+function palette(items = commands(), placeholder = "Type a command") {
+  closeMenus();
+  const p = $("#palette"), input = $("#pq"); let shown = [], at = 0;
+  const draw = () => {
+    const s = input.value.trim().toLowerCase();
+    shown = s ? items.map(x => [fuzzy(x.label, s), x]).filter(([n]) => n >= 0).sort((a, b) => b[0] - a[0]).map(([, x]) => x) : items;
+    at = Math.min(at, Math.max(0, shown.length - 1));
+    $("#plist").innerHTML = shown.map((x, i) => `<button role="option" data-i="${i}" class="${i == at ? "on" : ""}"><span>${esc(x.label)}</span>${x.k && mouseMQ.matches ? `<kbd>${esc(x.k)}</kbd>` : ""}</button>`).join("") || '<p class="quiet" style="margin:12px">Nothing</p>';
+    reveal($("#plist .on"), $("#plist"));
+  };
+  const run = i => { const x = shown[i]; if (!x) return; closeMenus(); x.run(); };
+  input.value = ""; input.placeholder = placeholder;
+  input.oninput = () => { at = 0; draw(); };
+  input.onkeydown = e => {
+    if (e.key == "ArrowDown" || e.key == "ArrowUp") { e.preventDefault(); at = cycle(at, e.key == "ArrowDown" ? 1 : -1, shown.length); draw(); }
+    if (e.key == "Enter") { e.preventDefault(); run(at); }
+  };
+  $("#plist").onclick = e => { const b = e.target.closest("[data-i]"); if (b) run(Number(b.dataset.i)); };
+  menu.back = document.activeElement;
+  p.hidden = false; cover(true);
+  draw(); input.focus();
+}
+
+// ---- search: always there on a wide screen; on narrower ones behind the magnifier, with Cancel ----
+function openSearch() { $(".listpane").classList.add("searching"); $("#q").focus(); $("#q").select(); }
+function runSearch() { q = $("#q").value.trim(); want = 100; checked.clear(); $("#q").blur(); clear(); threads = []; ready = false; render(); load(); }
+function cancelSearch() {
+  $(".listpane").classList.remove("searching");
+  const had = q; $("#q").value = ""; q = ""; $("#q").blur();
+  if (had) { clear(); const c = store.get("threads:" + f); threads = c?.list || []; ready = !!c; render(); load(); }
+}
+$("#q").onkeydown = e => {
+  if (e.key == "Enter") runSearch();
+  if (e.key == "Escape") { e.stopPropagation(); cancelSearch(); }
+};
+
+// ---- signature, notifications, signing out ----
+function editSignature() {
+  closeMenus();
+  const dlg = $("#sigdlg"), ta = dlg.querySelector("textarea");
+  ta.value = signature(); dlg.hidden = false; cover(true); ta.focus();
+}
+const notifyOn = () => !!store.get("notify") && "Notification" in window && Notification.permission == "granted";
+async function toggleNotify() {
+  if (!("Notification" in window)) {
+    const ios = /iPhone|iPad/.test(navigator.userAgent) && !matchMedia("(display-mode: standalone)").matches;
+    return toast(ios ? "On iPhone and iPad, add minimail to the Home Screen first, then turn notifications on there" : "This browser can't show notifications", { err: true, ms: 7000 });
+  }
+  if (notifyOn()) {
+    store.set("notify", false); renderFolders();
+    if (store.get("push")) { store.set("push", false); await pushOff().catch(() => {}); }
+    return toast("Notifications off");
+  }
+  if ((await Notification.requestPermission()) != "granted") return toast("Notifications are blocked in the browser's settings", { err: true });
+  let pushed = false;
+  if (pushable()) try { await pushOn(); pushed = true; } catch (e) { console.warn("push:", e.message); }
+  store.set("notify", true); store.set("push", pushed); renderFolders();
+  toast(pushed ? "Notifications on, even with minimail closed" : "Notifications on, while minimail is open");
+}
+async function notify(title, body) {
+  const opts = { body, icon: "/icon-192.png", badge: "/icon-192.png", tag: "minimail-new", renotify: true };
+  const reg = await navigator.serviceWorker?.getRegistration().catch(() => null);
+  if (reg) reg.showNotification(title, opts); else new Notification(title, opts);
+}
+async function logout() {
+  try {
+    const r = await api("/api/logout", {});
+    if (r.local) return toast("This server runs on your computer and needs no password");
+    store.clear(); location.reload();
+  } catch (e) { toast(e.message, { err: true }); }
+}
+
+// ---- touch: swipe a conversation (left archives, right toggles read), hold it for more, pull the list to refresh ----
+let swallowClick = false;
+(() => {
+  const list = $("#list"), ptr = $("#ptr");
+  let sx = 0, sy = 0, mode = null, it = null, dx = 0, pull = 0, timer = 0;
+  const actions = () => {
+    const trash = f == path("\\Trash"), drafts = inDrafts(), archive = f == path("\\Archive");
+    return { left: trash ? null : drafts || archive ? "trash" : "archive", right: drafts ? null : "read" };
+  };
+  const reset = (el, animate) => { const b = el?.querySelector(".ib"); if (!b) return; b.style.transition = animate ? "transform 180ms" : ""; b.style.transform = ""; el.classList.remove("armed"); setTimeout(() => el.querySelector(".swipe")?.remove(), animate ? 180 : 0); };
+  list.addEventListener("touchstart", e => {
+    clearTimeout(timer); mode = null; dx = 0; pull = 0;
+    if (e.touches.length != 1) return (mode = "none");
+    sx = e.touches[0].clientX; sy = e.touches[0].clientY;
+    it = e.target.closest(".item");
+    if (it) timer = setTimeout(() => { if (mode) return; mode = "press"; swallowClick = true; navigator.vibrate?.(10); itemMenu(it.dataset.id, { x: sx, y: sy }); }, 500);
+  }, { passive: true });
+  list.addEventListener("touchmove", e => {
+    if (mode == "none" || mode == "press" || mode == "scroll") return;
+    const x = e.touches[0].clientX - sx, y = e.touches[0].clientY - sy;
+    if (!mode) {
+      if (Math.hypot(x, y) < 8) return;
+      clearTimeout(timer);
+      const a = actions();
+      mode = it && !checked.size && sx > 24 && Math.abs(x) > Math.abs(y) * 1.3 && (x < 0 ? a.left : a.right) ? "swipe"
+        : y > 0 && list.scrollTop <= 0 ? "pull" : "scroll";
+      if (mode == "swipe") {
+        const t = byId(it.dataset.id), left = a.left == "trash" ? "Delete" : "Archive";
+        it.insertAdjacentHTML("afterbegin", `<div class="swipe"><span class="l">${t?.unread ? "Read" : "Unread"}</span><span class="r">${left}</span></div>`);
+      }
+    }
+    if (mode == "swipe") {
+      e.preventDefault();
+      const a = actions(); dx = x < 0 ? (a.left ? x : 0) : (a.right ? x : 0);
+      it.querySelector(".ib").style.transform = `translateX(${dx}px)`;
+      const sw = it.querySelector(".swipe"); sw.className = "swipe " + (dx < 0 ? "r" : "l");
+      it.classList.toggle("armed", Math.abs(dx) > Math.min(120, it.offsetWidth * 0.3));
+    } else if (mode == "pull") {
+      if (list.scrollTop > 0) return;
+      e.preventDefault();
+      pull = Math.min(y * 0.5, 90); ptr.classList.remove("back"); ptr.style.height = pull + "px";
+      ptr.textContent = pull > 56 ? "Release to refresh" : "Pull to refresh";
+    }
+  }, { passive: false });
+  const end = cancelled => {
+    clearTimeout(timer);
+    if (mode == "swipe" && it) {
+      const id = it.dataset.id, armed = it.classList.contains("armed") && !cancelled, el = it, a = actions();
+      if (armed && dx < 0) {
+        const b = el.querySelector(".ib"); b.style.transition = "transform 180ms"; b.style.transform = "translateX(-110%)";
+        setTimeout(() => act([id], a.left), 170);
+      } else {
+        reset(el, true);
+        if (armed) { const t = byId(id); act([id], t?.unread ? "seen" : "unseen", null, { say: true }); }
+      }
+    }
+    if (mode == "pull") {
+      ptr.classList.add("back");
+      if (pull > 56 && !cancelled) { ptr.style.height = "40px"; ptr.textContent = "Refreshing…"; refresh().finally(() => (ptr.style.height = "0px")); }
+      else ptr.style.height = "0px";
+    }
+    if (mode == "press") setTimeout(() => (swallowClick = false), 400);
+    mode = null;
+  };
+  list.addEventListener("touchend", e => { if (mode == "press") e.preventDefault(); end(false); }, { passive: false });
+  list.addEventListener("touchcancel", () => end(true));
+  list.addEventListener("contextmenu", e => {
+    const el = e.target.closest(".item"); if (!el) return;
+    e.preventDefault();
+    if (mode == "press") return; // the long press already opened it
+    clearTimeout(timer); if (e.pointerType == "touch" || mode !== null) { mode = "press"; swallowClick = true; }
+    itemMenu(el.dataset.id, { x: e.clientX, y: e.clientY });
+  });
+})();
+
+// ---- clicks ----
+const CMD = {
+  new: () => write(), folders: () => (isPhone() ? toFolders() : openDrawer()), search: openSearch, cancelsearch: cancelSearch,
+  listmenu: el => listMenu(el), threadmenu: el => threadMenu(el), selmenu: el => selMenu(el), more: showMore, back,
+  selclear: () => { checked.clear(); render(); }, signature: editSignature, notify: toggleNotify, logout,
+  sigcancel: closeMenus, sigsave: () => { store.set("signature", $("#sigdlg textarea").value.replace(/\s+$/, "")); closeMenus(); toast("Signature saved"); },
+  viewclose: closeViewer, devices: openDevices,
+  searchall: () => { q = $("#q").value = `${q} in:all`.trim(); $(".listpane").classList.add("searching"); load(); },
+};
+document.addEventListener("click", e => { const b = e.target.closest("[data-cmd]"); if (b && CMD[b.dataset.cmd]) { e.preventDefault(); CMD[b.dataset.cmd](b, e); } });
+$("#folders").onclick = e => { const b = e.target.closest("[data-f]"); if (b) pickFolder(b.dataset.f); };
+$("#selbar").onclick = e => { const b = e.target.closest("[data-sel]"); if (!b) return; const ids = [...checked]; b.dataset.sel == "seen" ? toggle("seen", ids) : act(ids, b.dataset.sel); };
+$("#list").onclick = e => {
+  if (swallowClick) { swallowClick = false; return; }
+  const it = e.target.closest(".item"), a = e.target.closest("[data-act]"); if (!it) return;
+  const id = it.dataset.id;
+  if (a) { const ids = checked.has(id) ? [...checked] : [id]; return a.dataset.act == "seen" || a.dataset.act == "unseen" ? toggle("seen", ids) : a.dataset.act.includes("star") ? toggle("star", ids) : act(ids, a.dataset.act); }
+  if (e.shiftKey) return selectRange(id);
+  if (e.metaKey || e.ctrlKey || (checked.size && !mouseMQ.matches)) return toggleCheck(id);
+  open(id);
+};
+$("#reader").onclick = e => {
+  const t = current(); if (!t) return;
+  const sec = e.target.closest(".m"), m = sec && t.msgs.find(x => key(x) == sec.dataset.k), b = m && got[key(m)];
+  const img = e.target.closest("[data-image]"); if (img) { e.preventDefault(); return viewImage(img.getAttribute("href")); }
+  if (e.target.closest("[data-unfold]")) { unfolded.add(key(m)); return paint(t, m); }
+  if (e.target.closest("[data-fold]") && t.msgs.length > 1) { unfolded.delete(key(m)); return paint(t, m); }
+  if (e.target.closest("[data-img]")) { images.add(key(m)); return paint(t, m); }
+  if (e.target.closest("[data-q]")) { quotes.has(key(m)) ? quotes.delete(key(m)) : quotes.add(key(m)); return paint(t, m); }
+  if (e.target.closest("[data-unsub]") && b) return unsubscribe(b);
+  const rs = e.target.closest("[data-rsvp]"); if (rs && b) return rsvp(b, rs.dataset.rsvp == "accept");
+  const mr = e.target.closest("[data-mr]"); if (mr) return mr.dataset.mr == "raw" ? original(m) : reply(mr.dataset.mr, m);
+  const r = e.target.closest("[data-r]"), a = e.target.closest("[data-act]");
+  if (r) reply(r.dataset.r);
+  if (a) a.dataset.act.includes("star") ? toggle("star", [t.id]) : act([t.id], a.dataset.act);
+};
+$("#viewer").onclick = e => { if (e.target.closest(".vimg")) closeViewer(); };
+
+// ---- keys ----
+let gWait = false;
+function step(d) { // n / p: the next or previous message in the open conversation
+  const t = current(); if (!t) return;
+  const secs = $$(".conv .m"); if (!secs.length) return;
+  let i = secs.findIndex(s => s.dataset.k == curKey);
+  if (i < 0) i = secs.findLastIndex(s => !s.classList.contains("folded")); // start from the newest open message
+  i = Math.max(0, Math.min(secs.length - 1, i + d));
+  for (const s of secs) s.classList.toggle("cur", s === secs[i]);
+  curKey = secs[i].dataset.k; reveal(secs[i], $("#reader"), 56);
+}
+function fold() { // o: open or fold the current message
+  const t = current(); if (!t) return;
+  const k = curKey || key(t.msgs.at(-1)), m = t.msgs.find(x => key(x) == k); if (!m) return;
+  unfolded.has(k) && t.msgs.length > 1 ? unfolded.delete(k) : unfolded.add(k); curKey = k; paint(t, m);
+}
+document.onkeydown = e => {
+  const cmdK = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() == "k";
+  if (!form.hidden) {
+    if (e.key == "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); form.requestSubmit(); }
+    else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() == "b" && e.target == form.text) { e.preventDefault(); format("bold"); }
+    else if (cmdK && e.target == form.text) { e.preventDefault(); format("link"); }
+    else if (e.key == "Escape") { if (!closeMenus()) closeCompose(); }
+    return;
+  }
+  if (!$("#viewer").hidden && e.key == "Escape") return closeViewer();
+  if (!$("#settings").hidden && e.key == "Escape") return ($("#settings").hidden = true);
+  if (!$("#menu").hidden) {
+    const items = $$("#menu button"), i = items.indexOf(document.activeElement);
+    if (e.key == "ArrowDown" || e.key == "ArrowUp") { e.preventDefault(); items[cycle(i, e.key == "ArrowDown" ? 1 : -1, items.length)]?.focus(); }
+    if (e.key == "Escape") closeMenus();
+    return;
+  }
+  if (!$("#palette").hidden || !$("#help").hidden || !$("#sigdlg").hidden) { if (e.key == "Escape") closeMenus(); return; }
+  if (cmdK) { e.preventDefault(); return palette(); }
+  if (e.target.matches("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (gWait) {
+    gWait = false;
+    const use = GO[e.key];
+    if (use && path(use)) { e.preventDefault(); pickFolder(path(use)); }
+    return;
+  }
+  if (e.key == "Enter" && e.target.closest?.(".item")) { e.preventDefault(); return open(e.target.closest(".item").dataset.id); }
+  const i = threads.findIndex(t => t.id == sel), move = d => { const t = threads[i < 0 ? 0 : Math.max(0, Math.min(threads.length - 1, i + d))]; if (t) open(t.id); };
+  const ids = targets(), on = name => () => ids.length && ACTIONS[name].run(ids);
+  const keys = {
+    j: () => move(1), ArrowDown: () => move(1), k: () => move(-1), ArrowUp: () => move(-1),
+    n: () => step(1), p: () => step(-1), o: fold,
+    e: on("archive"), "#": on("trash"), Backspace: on("trash"), Delete: on("trash"), "!": on("spam"), v: on("move"), s: on("star"), u: on("read"),
+    b: () => sel && snooze(sel), x: () => sel && toggleCheck(sel), z: undo,
+    r: () => reply("reply"), a: () => reply("all"), f: () => reply("fwd"), c: () => write(),
+    "/": openSearch, "?": showHelp, g: () => { gWait = true; setTimeout(() => (gWait = false), 1500); },
+    Escape: () => checked.size ? (checked.clear(), render()) : $(".listpane").classList.contains("searching") || q ? cancelSearch() : isPhone() && view == "thread" ? back() : clear(),
+  };
+  if (keys[e.key]) { e.preventDefault(); keys[e.key](); }
+};
+
+// ---- picking a time (snooze, send later) ----
+// A small menu of times next to a button (or a point): resolves to a timestamp, or null if closed.
+export function pickTime(at, title) {
+  closeMenus();
+  return new Promise(done => {
+    const el = $("#when");
+    el.innerHTML = `<div class="wt">${esc(title)}</div>${quickTimes().map(([l, t]) => `<button type="button" data-t="${t}"><span>${l}</span><span class="date">${when(t)}</span></button>`).join("")}
+      <label><input type="datetime-local" id="wdt" value="${localInput(morning(1))}" aria-label="Date and time"><button type="button" data-pick>Set</button></label>`;
+    el.hidden = false;
+    place(el, at instanceof Element || (at && "x" in at) ? at : { x: innerWidth - 300, y: 60 });
+    const finish = v => { el.hidden = true; document.removeEventListener("pointerdown", out, true); document.removeEventListener("keydown", key, true); done(v); };
+    const out = e => { if (!el.contains(e.target)) finish(null); };
+    const key = e => { if (e.key == "Escape") { e.preventDefault(); e.stopPropagation(); finish(null); } };
+    el.onclick = e => {
+      const b = e.target.closest("[data-t]");
+      if (b) return finish(Number(b.dataset.t));
+      if (e.target.closest("[data-pick]") && $("#wdt").value) finish(+new Date($("#wdt").value));
+    };
+    setTimeout(() => { document.addEventListener("pointerdown", out, true); document.addEventListener("keydown", key, true); });
+    el.querySelector("button")?.focus();
+  });
+}
+
+// ---- snooze: the conversation leaves the list and comes back to the Inbox, unread, at the chosen time ----
+async function snooze(id, at) {
+  const t = byId(id); if (!t) return;
+  if (f == path("\\Snoozed")) return unsnooze(id);
+  const until = await pickTime(at || $("#reader [data-cmd=threadmenu]"), "Snooze until");
+  if (!until) return;
+  const items = t.msgs.filter(m => m.here).map(({ f, uid }) => ({ f, uid }));
+  remove([t]); render();
+  try { await api("/api/snooze", { items, until }); toast(`Snoozed until ${when(until)}`); loadFolders().catch(() => {}); }
+  catch (e) { toast(e.message, { err: true }); load(); }
+}
+async function unsnooze(id) {
+  const t = byId(id); if (!t) return;
+  const items = t.msgs.filter(m => m.here).map(({ f, uid }) => ({ f, uid }));
+  remove([t]); render();
+  try { await api("/api/unsnooze", { items }); toast("Back in Inbox"); loadFolders().catch(() => {}); }
+  catch (e) { toast(e.message, { err: true }); load(); }
+}
+
+// ---- accounts: shown above the folders when there's more than one ----
+async function loadAccounts() {
+  try { accounts = (await api("/api/accounts")).list; } catch { return; }
+  const el = $("#accounts");
+  el.hidden = accounts.length < 2;
+  el.innerHTML = accounts.length < 2 ? "" : accounts.map(x => `<button class="folder ${x.a == acct ? "on" : ""} ${x.unseen && x.a != acct ? "new" : ""}" data-acct="${x.a}" title="${esc(x.email)}">${esc(x.name)}${x.unseen && x.a != acct ? `<span class="n">${x.unseen}</span>` : ""}</button>`).join("");
+}
+$("#accounts").onclick = e => {
+  const b = e.target.closest("[data-acct]"); if (!b || Number(b.dataset.acct) == acct) return;
+  setAcct(Number(b.dataset.acct));
+  for (const k in bodies) delete bodies[k];
+  for (const k in got) delete got[k];
+  unfolded.clear(); folders = []; renderFolders();
+  loadAccounts(); loadFolders().catch(() => {}); pickFolder("INBOX");
+};
+
+// ---- live: the server watches the Inbox (IMAP IDLE) and tells this page when something changes ----
+let sock = null, sockTries = 0, sockIdle;
+function live() {
+  if (sock || document.hidden || !$("#login").hidden || !window.WebSocket) return;
+  const ws = sock = new WebSocket(`${location.protocol == "https:" ? "wss" : "ws"}://${location.host}/api/live`);
+  ws.onopen = () => (sockTries = 0);
+  ws.onmessage = e => {
+    let m; try { m = JSON.parse(e.data); } catch { return; }
+    if (m.type != "changed") return;
+    if (m.a == acct) poll();
+    if (accounts.length > 1) loadAccounts();
+  };
+  ws.onclose = () => {
+    if (sock === ws) sock = null;
+    if (!document.hidden && $("#login").hidden) setTimeout(live, Math.min(60_000, 1000 * 2 ** sockTries++));
+  };
+}
+document.addEventListener("visibilitychange", () => {
+  clearTimeout(sockIdle);
+  if (document.hidden) { sockIdle = setTimeout(() => sock?.close(), 2 * 60_000); return; } // let the server rest
+  if (!sock && $("#login").hidden) { live(); poll(); }
+});
+
+// ---- devices and passkeys ----
+function openDevices() {
+  closeMenus();
+  const el = $("#settings");
+  if (!el.hidden) return (el.hidden = true);
+  el.hidden = false;
+  el.innerHTML = `<header>Devices and passkeys${ib("x", "Close", 'data-sclose type="button"')}</header><p class="note">Loading…</p>`;
+  renderDevices().catch(e => toast(e.message, { err: true }));
+}
+async function renderDevices() {
+  const [keys, devs] = await Promise.all([api("/api/passkeys").catch(() => null), api("/api/sessions").catch(() => null)]);
+  const row = (name, date, btn = "") => `<div class="row"><span>${name}</span><span class="date">${date}</span>${btn}</div>`;
+  let h = `<header>Devices and passkeys${ib("x", "Close", 'data-sclose type="button"')}</header>`;
+  if (local) h += `<p class="note">This server only listens on this computer, so it needs no password.</p>`;
+  else {
+    h += `<h2>Passkeys</h2>` + (keys?.list.length ? keys.list.map(k => row(esc(k.name), `added ${day(k.created)}`, `<button type="button" data-pk-rm="${esc(k.id)}">Remove</button>`)).join("")
+      : `<p class="note">Sign in with Face ID, Touch ID or your phone instead of the password.</p>`);
+    if (window.PublicKeyCredential) h += `<div class="acts2"><button type="button" data-pk="add">Add a passkey</button></div>`;
+    h += `<h2>Signed in</h2>` + (devs?.list || []).map(s => row(esc(s.agent) + (s.current ? " · this device" : ""), day(s.seen),
+      s.current ? "" : `<button type="button" data-end="${esc(s.id)}">Sign out</button>`)).join("");
+    if ((devs?.list.length || 0) > 1) h += `<div class="acts2"><button type="button" data-end="others">Sign out other devices</button></div>`;
+  }
+  $("#settings").innerHTML = h;
+}
+$("#settings").onclick = async e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.matches("[data-sclose]")) return ($("#settings").hidden = true);
+  try {
+    if (b.dataset.pk == "add") { await addPasskey(); toast("Passkey added"); }
+    if (b.dataset.pkRm) await api("/api/passkey/remove", { id: b.dataset.pkRm });
+    if (b.dataset.end) await api("/api/sessions/end", b.dataset.end == "others" ? { others: true } : { id: b.dataset.end });
+    await renderDevices();
+  } catch (err) { if (err.name != "NotAllowedError" && err.name != "AbortError") toast(err.message, { err: true }); }
+};
+$("#pk").onclick = async () => {
+  try { await passkeyLogin(); location.reload(); }
+  catch (err) { if (err.name != "NotAllowedError" && err.name != "AbortError") $("#lerr").textContent = err.message; }
+};
+
+// ---- sign in ----
+function showLogin() {
+  store.clear("threads:"); store.del("folders"); $("#app").hidden = true; form.hidden = true; $("#settings").hidden = true; $("#login").hidden = false; $("#pw").focus();
+  sock?.close();
+  fetch("/api/auth").then(r => r.json()).then(a => { $("#pk").hidden = !(a.passkeys && window.PublicKeyCredential); }).catch(() => {});
+}
+$("#login form").onsubmit = async e => {
+  e.preventDefault(); $("#lerr").textContent = "";
+  try { await api("/api/login", { password: $("#pw").value }); location.reload(); }
+  catch (err) {
+    $("#lerr").textContent = err.message; $("#pw").select();
+    const fm = e.target; fm.classList.remove("shake"); void fm.offsetWidth; fm.classList.add("shake"); // again on every wrong try
+  }
+};
+
+// ---- start: icons and labels, the last list from this browser at once, then fresh data ----
+for (const el of $$("[data-icon]")) {
+  el.innerHTML = I[el.dataset.icon];
+  if (el.dataset.label) { el.setAttribute("aria-label", el.dataset.label); el.title = tip(el.dataset.label, el.dataset.key); }
+}
+if (isPhone()) { history.replaceState({ v: "folders" }, ""); history.pushState({ v: "list" }, ""); rooted = true; }
+else history.replaceState({ v: "list" }, "");
+setView("list");
+const cachedF = store.get("folders"), cachedT = store.get("threads:" + f);
+if (cachedF) { ({ identities, limit, local } = cachedF); folders = cachedF.list; renderFolders(); }
+clear();
+if (cachedT) { threads = cachedT.list; more = cachedT.more; ready = true; render(); }
+loadAccounts().then(() => { if (acct >= Math.max(1, accounts.length)) setAcct(0); });
+loadFolders().then(load).then(() => { live(); offerBackups(); }).catch(e => {
+  if (e.message == "Sign in") return;
+  if (!threads.length) $("#list").innerHTML = `<p class="quiet err">${e.offline ? "No connection" : `Can't reach the mailbox<br>${esc(e.message)}`}</p>`;
+  offerBackups();
+});
+// A fresh look at folders and the list: when the server says something changed (live), and every minute without it
+// (also in the background when notifications are on and this browser has no Web Push).
+const pageNotify = () => notifyOn() && !store.get("push");
+async function poll() {
+  if ((document.hidden && !pageNotify()) || q || !$("#login").hidden) return;
+  const before = folders.find(x => x.path == "INBOX")?.unseen ?? 0;
+  try { await loadFolders(); } catch { return; }
+  await load();
+  const after = folders.find(x => x.path == "INBOX")?.unseen ?? 0;
+  if (pageNotify() && after > before && (document.hidden || !document.hasFocus())) {
+    const t = f == "INBOX" && threads.find(x => x.unread);
+    after - before == 1 && t ? notify(t.people[0] || "New message", t.subject || "") : notify(`${after - before} new messages`, "minimail");
+  }
+}
+let ticks = 0;
+setInterval(() => { if (sock?.readyState == 1 && ++ticks % 5) return; poll(); }, 60_000); // live updates cover the Inbox; look around every 5 minutes anyway
+addEventListener("online", refresh);
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});

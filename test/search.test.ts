@@ -12,14 +12,14 @@ test("plain words search subject, sender, recipients and body as one phrase", ()
 test("filters combine with words", () => {
   const q = parseQuery('from:anna subject:"faktura VAT" is:unread is:starred larger:5M newer:7d', now);
   expect(q.criteria).toMatchObject({ from: "anna", subject: "faktura VAT", seen: false, flagged: true, larger: 5 * 1024 ** 2 });
-  expect(+q.criteria!.since).toBe(+now - 7 * 864e5);
+  expect(+q.criteria!.since!).toBe(+now - 7 * 864e5);
   expect(q.criteria!.or).toBeUndefined();
 });
 
 test("dates", () => {
   const q = parseQuery("after:2026-01-01 before:2026-06", now);
-  expect(q.criteria!.since.getFullYear()).toBe(2026);
-  expect(q.criteria!.before.getMonth()).toBe(5);
+  expect(q.criteria!.since).toEqual(new Date("2026-01-01T00:00:00"));
+  expect(q.criteria!.before).toEqual(new Date("2026-06-01T00:00:00"));
 });
 
 test("has:attachment alone looks through the newest messages", () => {

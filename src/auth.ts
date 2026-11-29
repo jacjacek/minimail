@@ -3,15 +3,14 @@
 import {
   generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse,
 } from "@simplewebauthn/server";
+import { json } from "./http";
 import type { Store } from "./store";
 
 const enc = new TextEncoder();
 export const b64url = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 export const unb64url = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
-const sha256 = async (s: string) => new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(s)));
-const hex = (b: Uint8Array) => [...b].map(x => x.toString(16).padStart(2, "0")).join("");
-export const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
-  Response.json(data, { status, headers: { "Cache-Control": "no-store", ...headers } });
+export const sha256 = async (s: string) => new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(s)));
+export const hex = (b: Uint8Array) => [...b].map(x => x.toString(16).padStart(2, "0")).join("");
 
 // Same-length digests compared byte by byte, so the time taken says nothing about the password.
 async function same(a: string, b: string) {

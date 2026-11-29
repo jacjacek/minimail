@@ -57,11 +57,12 @@ export function readInvite(ics: string) {
 }
 
 // Lines longer than 75 bytes are folded (RFC 5545 §3.1).
+const utf8 = new TextEncoder();
 function fold(line: string) {
   const out: string[] = [];
   let cur = "", bytes = 0;
   for (const ch of line) {
-    const n = new TextEncoder().encode(ch).length;
+    const n = utf8.encode(ch).length;
     if (bytes + n > (out.length ? 74 : 75)) { out.push(cur); cur = ""; bytes = 0; }
     cur += ch; bytes += n;
   }

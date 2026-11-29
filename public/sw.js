@@ -1,15 +1,17 @@
-// Service worker: makes minimail installable, keeps the page for starts without a connection, and shows notifications.
-// Mail itself is never cached here (the page keeps the last list in localStorage). A push carries nothing
-// (see src/push.ts), so the worker asks minimail what's new and shows that.
-const PAGE = "minimail-page";
+// Service worker: makes minimail installable, keeps the page and its scripts for starts without a connection, and
+// shows notifications. Mail itself is never cached here (the page keeps the last list in localStorage). A push carries
+// nothing (see src/push.ts), so the worker asks minimail what's new and shows that.
+const PAGE = "minimail-page", FILES = ["/", "/app.js", "/compose.js", "/lib.js", "/net.js"];
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
+// The network first, so they're always fresh; the copy from last time only without a connection.
 self.addEventListener("fetch", e => {
-  if (e.request.mode != "navigate") return;
+  const url = new URL(e.request.url), at = e.request.mode == "navigate" ? "/" : url.pathname;
+  if (e.request.method != "GET" || url.origin != location.origin || !FILES.includes(at)) return;
   e.respondWith(fetch(e.request).then(res => {
-    if (res.ok) { const copy = res.clone(); caches.open(PAGE).then(c => c.put("/", copy)); }
+    if (res.ok) { const copy = res.clone(); caches.open(PAGE).then(c => c.put(at, copy)); }
     return res;
-  }).catch(() => caches.match("/").then(r => r || Response.error())));
+  }).catch(() => caches.match(at).then(r => r || Response.error())));
 });
 
 self.addEventListener("push", e => e.waitUntil((async () => {
