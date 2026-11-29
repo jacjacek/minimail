@@ -64,7 +64,7 @@ svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width:
 .fname { display: flex; align-items: center; gap: 4px; min-width: 0; height: var(--tap); padding: 0 6px 0 2px; color: var(--text); font-size: 17px; font-weight: 600; letter-spacing: -.3px; }
 .fname .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fname .n { font-size: 15px; }
-.fname svg { width: 18px; height: 18px; color: var(--dim); }
+.fname svg { display: block; width: 18px; height: 18px; color: var(--dim); } /* block, or it sits on the text's baseline, above its middle */
 .fname .ico-back { display: none; }
 .search { height: var(--bar); flex-shrink: 0; display: flex; align-items: center; gap: 6px; }
 #q { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border-radius: var(--r); background: var(--surface); }
