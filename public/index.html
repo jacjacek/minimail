@@ -76,7 +76,12 @@ svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width:
 #ptr { height: 0; overflow: hidden; flex-shrink: 0; display: grid; place-items: center; color: var(--dim); font-size: 13px; }
 #ptr.back { transition: height 220ms; }
 #list, #reader, #folders { overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; position: relative; }
-#list { flex: 1; padding-bottom: calc(24px + var(--sab)); }
+#list { flex: 1; padding-bottom: calc(80px + var(--sab)); }
+/* new message: the one primary action, floating at the foot of the list */
+.listpane { position: relative; }
+#fab { position: absolute; z-index: 4; right: 16px; bottom: calc(16px + var(--sab)); height: 44px; padding: 0 20px 0 16px; display: flex; align-items: center; gap: 8px; font-size: 15px; box-shadow: var(--shadow); }
+#fab svg { width: 18px; height: 18px; stroke-width: 1.8; }
+.listpane.selecting #fab { display: none; }
 .item { position: relative; border-radius: var(--r); color: var(--muted); cursor: default; overflow: hidden; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .ib { position: relative; padding: 7px 9px; border-radius: var(--r); background: var(--bg); }
 .item.on .ib { background: linear-gradient(var(--surface), var(--surface)) var(--bg); }
@@ -312,6 +317,10 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; borde
   .tbar button { flex: 1; height: var(--bar); display: flex; align-items: center; justify-content: center; gap: 6px; }
   .tbar svg { width: 16px; height: 16px; }
   body[data-view=thread] #toast { bottom: calc(var(--bar) + 12px + var(--sab)); }
+  body[data-view=list] #toast { bottom: calc(84px + var(--sab)); }
+  #fab { height: 54px; padding: 0 24px 0 20px; font-size: 16px; right: 16px; bottom: calc(20px + var(--sab)); }
+  #fab svg { width: 20px; height: 20px; }
+  #list { padding-bottom: calc(96px + var(--sab)); }
   #compose { inset: auto 0 auto 0; top: var(--vvt, 0px); width: 100%; height: var(--vvh, 100dvh); border-radius: 0; box-shadow: none; background: var(--bg);
     padding: var(--sat) var(--sar) 0 var(--sal); }
   #compose header { height: var(--bar); padding: 0 6px; }
@@ -373,7 +382,7 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; borde
 
 <div class="app" id="app">
   <aside class="side" aria-label="Folders">
-    <div class="brand">minimail <button class="icon" data-cmd="new" data-icon="pen" data-label="New message" data-key="c"></button></div>
+    <div class="brand">minimail</div>
     <nav id="accounts" hidden></nav>
     <nav id="folders"></nav>
     <div class="sidefoot"><button data-cmd="signature">Signature</button><button data-cmd="notify" id="notifybtn">Notifications</button><button data-cmd="devices" id="devbtn">Devices</button><button data-cmd="logout" id="logoutbtn">Sign out</button></div>
@@ -384,7 +393,6 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; borde
       <span class="grow"></span>
       <button class="icon" data-cmd="search" data-icon="search" data-label="Search" data-key="/"></button>
       <button class="icon" data-cmd="listmenu" data-icon="more" data-label="More"></button>
-      <button class="icon" data-cmd="new" data-icon="pen" data-label="New message" data-key="c"></button>
     </header>
     <div class="search">
       <input id="q" type="search" placeholder="Search" autocomplete="off" spellcheck="false" enterkeyhint="search" aria-label="Search">
@@ -400,6 +408,7 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; borde
     <div id="offline" role="status" hidden>No connection. Showing what was here before.</div>
     <div id="ptr" aria-hidden="true"></div>
     <div id="list" role="listbox" aria-label="Conversations"></div>
+    <button id="fab" class="send" data-cmd="new"><span data-icon="pen"></span>New message</button>
   </section>
   <main id="reader"></main>
 </div>
