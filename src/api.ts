@@ -1,6 +1,6 @@
 // The mail part of the JSON API. Uses only web-standard APIs, so it runs on Bun and on Workers.
 // Sign-in is checked before this (src/auth.ts), and src/app.ts picks the account and turns errors into answers.
-import { VIEWABLE, type Draft, type Mailbox, type Upload } from "./core";
+import { VIEWABLE, type Draft, type Item, type Mailbox, type Upload } from "./core";
 import { json, jsonBody } from "./http";
 
 // `local`: the request passed without a password (loopback), so there is nothing to sign out of.
@@ -45,6 +45,7 @@ export async function route(req: Request, mb: Mailbox, { local = false } = {}): 
       return json(await mb.saveDraft(JSON.parse(String(form.get("json") || "{}")) as Draft, uploads));
     }
     const b = await jsonBody(req);
+    if (path == "/api/msgs") return json({ list: await mb.messages(((b.items || []) as Item[]).map(i => ({ f: String(i.f), uid: Number(i.uid) }))) });
     if (path == "/api/act") return json(await mb.act(b.items || [], b.act, b.to));
     if (path == "/api/readall") return json(await mb.readAll(String(b.f)));
     if (path == "/api/send") return json(await mb.send(b));

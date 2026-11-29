@@ -34,12 +34,12 @@ type Folder = { path: string; name: string; use: string | null; unseen: number }
 type TextPart = { part: string; type: string; enc: string; charset: string };
 export type Summary = Item & {
   mid: string; irt: string; refs: string[]; from?: Addr; to: Addr[]; cc: Addr[]; tp?: TextPart;
-  subject: string; date: string; seen: boolean; flagged: boolean; draft: boolean; att: boolean;
+  subject: string; date: string; seen: boolean; flagged: boolean; draft: boolean; att: boolean; size: number;
 };
 // Somewhere to keep previews between restarts (the Durable Object's storage); without it they live in memory only.
 export type PreviewStore = { get(keys: string[]): Promise<Map<string, string>>; put(entries: [string, string][]): Promise<void> };
 
-const QUERY: FetchQueryObject = { envelope: true, flags: true, bodyStructure: true, internalDate: true, headers: ["references"] };
+const QUERY: FetchQueryObject = { envelope: true, flags: true, bodyStructure: true, internalDate: true, size: true, headers: ["references"] };
 const PREFIX = /^\s*((re|fwd?|aw|wg|sv|vs|odp|tr|r)(\[\d+\])?\s*:\s*)+/i;
 // Images and PDFs may open in the browser; anything else is always a download.
 export const VIEWABLE = ["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf"];
@@ -275,6 +275,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
       from: e.from?.[0], to: e.to || [], cc: e.cc || [], subject: e.subject || "", tp: textPart(m.bodyStructure),
       date: new Date(m.internalDate || e.date || 0).toISOString(),
       seen: flags.has("\\Seen"), flagged: flags.has("\\Flagged"), draft: flags.has("\\Draft"), att: hasAttachment(m.bodyStructure),
+      size: m.size || 0, // so the page can tell which messages are small enough to fetch before they're opened
     };
   }
   // The newest n messages in a folder, or the newest n that match a search (src/search.ts); `more` says whether older ones exist.
@@ -419,17 +420,24 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
   const parsedCache = new Map<string, { mail: ParsedMail; bytes: number }>();
   let cachedBytes = 0;
   const uncache = (k: string) => { const hit = parsedCache.get(k); if (hit) { cachedBytes -= hit.bytes; parsedCache.delete(k); } };
-  async function parsed(f: string, uid: number) {
-    const k = `${f}:${uid}`, hit = parsedCache.get(k);
-    if (hit) { parsedCache.delete(k); parsedCache.set(k, hit); return hit.mail; } // most recently used goes last
-    const source = await raw(f, uid);
+  function cached(k: string) {
+    const hit = parsedCache.get(k);
+    if (hit) { parsedCache.delete(k); parsedCache.set(k, hit); } // most recently used goes last
+    return hit?.mail;
+  }
+  async function parse(k: string, source: Buffer) {
     const mail = await simpleParser(source), bytes = source.length * 2; // source + decoded parts, roughly
     if (bytes <= cacheBytes / 2) {
+      uncache(k);
       parsedCache.set(k, { mail, bytes });
       cachedBytes += bytes;
       while (cachedBytes > cacheBytes) uncache(parsedCache.keys().next().value!);
     }
     return mail;
+  }
+  async function parsed(f: string, uid: number) {
+    const k = `${f}:${uid}`;
+    return cached(k) || parse(k, await raw(f, uid));
   }
   async function raw(f: string, uid: number) {
     const m = await box(f, c => c.fetchOne(String(uid), { source: true }, { uid: true }));
@@ -449,7 +457,29 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
   const addrs = (x?: AddressObject | AddressObject[]): Addr[] => (x ? [x].flat().flatMap(v => v.value) : []);
   // Reading doesn't change anything; the page marks a message read with act("seen").
   async function message(f: string, uid: number) {
-    const mail = await parsed(f, uid);
+    return shape(f, uid, await parsed(f, uid));
+  }
+  // Several messages at once, for the page to have them before they're opened. Every IMAP command to iCloud costs a
+  // round trip (~250 ms) whatever its size, so a folder's messages come in one FETCH. Ones that are gone are left out.
+  async function messages(items: Item[]) {
+    const out: ReturnType<typeof shape>[] = [];
+    for (const [f, uids] of byFolder(items.slice(0, 50))) {
+      const todo: number[] = [];
+      for (const uid of uids) {
+        const mail = cached(`${f}:${uid}`);
+        if (mail) out.push(shape(f, uid, mail)); else todo.push(uid);
+      }
+      if (!todo.length) continue;
+      const sources = await box(f, async c => {
+        const got: [number, Buffer][] = [];
+        for await (const m of c.fetch(todo.join(","), { source: true }, { uid: true })) if (m.source) got.push([m.uid, m.source]);
+        return got;
+      });
+      for (const [uid, source] of sources) out.push(shape(f, uid, await parse(`${f}:${uid}`, source)));
+    }
+    return out;
+  }
+  function shape(f: string, uid: number, mail: ParsedMail) {
     let html = mail.html || "";
     for (const a of mail.attachments) if (a.cid) html = html.replaceAll(`cid:${a.cid}`, `data:${a.contentType};base64,${a.content.toString("base64")}`);
     const tag = (a: Addr) => ({ ...a, me: mine(a) });
@@ -764,7 +794,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
 
   return {
     identities, limit, name: cfg.NAME || cfg.EMAIL, email: cfg.EMAIL,
-    folders, threads, message, attachment, raw, act, readAll, unsubscribe, contacts, person, saveDraft, discard, send, rsvp,
+    folders, threads, message, messages, attachment, raw, act, readAll, unsubscribe, contacts, person, saveDraft, discard, send, rsvp,
     draftByMid, snooze, unsnooze, unread, watch,
   };
 }

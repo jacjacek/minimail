@@ -4,7 +4,7 @@ import { closeCompose, editDraft, form, format, offerBackups, signature, write }
 import {
   $, $$, answer, attRefs, cycle, day, esc, eventSpan, full, fuzzy, linkify, LOCALE, localInput, long, morning, others, q$, quickTimes, size, splitQuote, when, who,
 } from "./lib.js";
-import { acct, addPasskey, api, hooks, passkeyLogin, pushable, pushOff, pushOn, setAcct, store } from "./net.js";
+import { acct, addPasskey, api, hooks, kept, passkeyLogin, pushable, pushOff, pushOn, setAcct, store } from "./net.js";
 
 const svg = (d, w) => `<svg viewBox="0 0 20 20"${w ? ` style="stroke-width:${w}"` : ""}><path d="${d}"/></svg>`;
 const I = {
@@ -184,7 +184,7 @@ export async function load({ round = 0 } = {}) {
     if (filling) setTimeout(() => at == f + "\n" + q && load({ round: round + 1 }));
     keep();
     for (const id of checked) if (!byId(id)) checked.delete(id);
-    render(); moveRows(fresh, true);
+    render(); moveRows(fresh, true); warmList();
     const now = current();
     if (was && now && now.count != was.count && !inDrafts()) showThread(now); // a new message arrived in the open conversation
     return sent;
@@ -288,9 +288,70 @@ function selectRange(id) {
 const targets = () => checked.size ? [...checked] : sel ? [sel] : [];
 
 // ---- reading a conversation ----
-function body(m) {
-  return (bodies[key(m)] ??= api(`/api/msg?${q$({ f: m.f, uid: m.uid })}`).then(b => (got[key(m)] = b), e => { delete bodies[key(m)]; throw e; }));
+// A message's content: from this page's memory, else from what this browser kept, else from the server. Every request
+// to iCloud costs a round trip of ~250 ms however small it is, so most messages are here before they're opened (warm).
+// still: asked for by the reader, which waits a moment before going to the server (fast j/k shouldn't fetch every
+// message on the way) and then only if the conversation is still open.
+const same = (m, b) => !m.mid || !b.mid || m.mid == b.mid; // a UID can come back for another message (a folder made anew)
+function body(m, still) {
+  const k = key(m);
+  return (bodies[k] ??= (async () => {
+    const b = (await kept.get([k])).get(k);
+    if (b && same(m, b)) return (got[k] = b);
+    if (still && !isPhone()) { await new Promise(r => setTimeout(r, 80)); if (!still()) throw Object.assign(new Error(""), { gone: true }); }
+    const nb = await api(`/api/msg?${q$({ f: m.f, uid: m.uid })}`);
+    kept.put([[k, nb]]);
+    return (got[k] = nb);
+  })().catch(e => { delete bodies[k]; throw e; }));
 }
+// Fetching ahead: the messages a conversation shows unfolded when it's opened (its unread ones and the last), for the
+// top of the list, or every message of one conversation (soon: it's open, or the pointer is on it). The server sends a
+// folder's messages in one IMAP command, so a batch costs about what one message does. Large ones wait to be opened.
+const AHEAD = 40, BATCH = 10, SMALL = 400_000;
+let warmQ = [], warming = false;
+const wanted = new Set(); // keys asked for and not here yet
+async function warm(ms, { soon = false } = {}) {
+  if (inDrafts() || navigator.connection?.saveData) return;
+  const todo = ms.filter(m => !got[key(m)] && !bodies[key(m)] && !wanted.has(key(m)) && !m.draft);
+  if (!todo.length) return;
+  const a = acct;
+  for (const m of todo) wanted.add(key(m));
+  const hits = await kept.get(todo.map(key));
+  if (a != acct) return; // another account was opened meanwhile
+  const left = [];
+  for (const m of todo) {
+    const k = key(m), b = hits.get(k);
+    if (b && same(m, b)) { got[k] = b; bodies[k] ??= Promise.resolve(b); wanted.delete(k); }
+    else if (started && !(m.size > SMALL)) left.push(m); else wanted.delete(k); // before the start has checked the sign-in: only what's kept
+  }
+  warmQ = soon ? [...left, ...warmQ] : [...warmQ, ...left];
+  if (warming) return;
+  warming = true;
+  try {
+    while (warmQ.length) {
+      const batch = warmQ.splice(0, BATCH).filter(m => !got[key(m)] && !bodies[key(m)]);
+      if (!batch.length) continue;
+      // The reader may ask for one of these while they come: it waits for the batch instead of asking again.
+      const req = api("/api/msgs", { items: batch.map(({ f, uid }) => ({ f, uid })) }, { acct: a })
+        .then(d => { if (a != acct) throw Object.assign(new Error(""), { gone: true }); return new Map(d.list.map(b => [key(b), b])); });
+      for (const m of batch) {
+        const k = key(m);
+        bodies[k] = req.then(byKey => { const b = byKey.get(k); if (!b) throw new Error("Message not found"); return (got[k] = b); })
+          .catch(e => { if (a == acct) delete bodies[k]; throw e; });
+        bodies[k].catch(() => {}).finally(() => wanted.delete(k));
+      }
+      let byKey;
+      try { byKey = await req; } catch { for (const m of warmQ) wanted.delete(key(m)); warmQ = []; break; } // offline or another account: messages still come when they're opened
+      kept.put(batch.map(m => [key(m), byKey.get(key(m))]).filter(([, b]) => b));
+    }
+  } finally {
+    warming = false;
+    for (const m of warmQ) wanted.delete(key(m));
+    if (a != acct) { warmQ = []; wanted.clear(); }
+  }
+}
+const opensWith = t => t.msgs.filter((m, i) => !m.seen || i == t.msgs.length - 1);
+const warmList = () => { if (!q) warm(threads.slice(0, AHEAD).flatMap(opensWith)); };
 function open(id, { push = true } = {}) {
   const t = byId(id); if (!t) return;
   sel = id; anchor = id; render();
@@ -299,9 +360,11 @@ function open(id, { push = true } = {}) {
   unfolded.add(key(t.msgs.at(-1)));
   curKey = null;
   if (isPhone() && push) go("thread", { id });
-  clearTimeout(open.t);
-  open.t = setTimeout(() => sel == id && showThread(t), isPhone() ? 0 : 80); // short delay so fast j/k doesn't fetch every message
+  showThread(t); // at once: what's here shows now, the rest under a placeholder while it comes
+  warm(t.msgs, { soon: true }); // the folded ones too, so unfolding is instant
 }
+// Where a message's text will be, while it comes: shown only if that takes a moment (index.html).
+const skel = '<div class="skel" aria-hidden="true">' + [92, 86, 95, 60, 0, 88, 74].map(w => `<i style="width:${w}%"></i>`).join("") + "</div>";
 function showThread(t) {
   const archive = f == path("\\Archive"), star = t.flagged ? "Unstar" : "Star";
   const other = showThread.id != t.id && !isPhone(); showThread.id = t.id; // on a phone the whole view comes in instead
@@ -332,13 +395,16 @@ async function paint(t, m) {
   }
   el.className = "m" + cur + (el.classList.contains("folded") || !got[k] ? " in" : ""); // what's new under the header fades in
   const head =`<div class="mh" data-fold><button class="who" data-who="from"><b>${esc(name)}</b></button><span class="addr">${esc(m.from?.address || "")}</span><span class="date">${long(m.date)}</span></div>`;
-  if (!got[k]) el.innerHTML = head;
+  if (!got[k]) el.innerHTML = head + skel;
   let b;
-  try { b = await body(m); } catch (e) { el.innerHTML = head + `<p class="err">${esc(e.message)}</p>`; return; }
-  if (!m.seen) { // reading changes nothing on the server by itself; mark it read here
+  const here = () => showThread.id == t.id && el.isConnected;
+  try { b = got[k] || await body(m, here); } catch (e) { if (!e.gone && here()) el.innerHTML = head + `<p class="err">${esc(e.message)}</p>`; return; }
+  if (!here()) return;
+  if (!m.seen) setTimeout(() => { // reading changes nothing on the server by itself; mark it read here, once it's been on screen a moment (not on the way past with j/k)
+    if (m.seen || !here()) return;
     m.seen = true; t.unread = t.msgs.filter(x => !x.seen).length; render();
     api("/api/act", { items: [{ f: m.f, uid: m.uid }], act: "seen" }).then(() => loadFolders(), () => {});
-  }
+  }, 300);
   const to = [...b.to, ...b.cc].map((a, i) => `<button class="who" data-who="${i}">${esc(a.me ? "me" : who(a))}</button>`).join(", ");
   const imgs = b.attachments.filter(a => a.view && a.type.startsWith("image/"));
   const files = b.attachments.filter(a => !imgs.includes(a));
@@ -848,7 +914,7 @@ async function logout() {
   try {
     const r = await api("/api/logout", {});
     if (r.local) return toast("This server runs on your computer and needs no password");
-    store.clear(); location.reload();
+    store.clear(); await kept.clear(); location.reload();
   } catch (e) { toast(e.message, { err: true }); }
 }
 
@@ -939,6 +1005,12 @@ const CMD = {
 document.addEventListener("click", e => { const b = e.target.closest("[data-cmd]"); if (b && CMD[b.dataset.cmd]) { e.preventDefault(); CMD[b.dataset.cmd](b, e); } });
 $("#folders").onclick = e => { const b = e.target.closest("[data-f]"); if (b) pickFolder(b.dataset.f); };
 $("#selbar").onclick = e => { const b = e.target.closest("[data-sel]"); if (!b) return; const ids = [...checked]; b.dataset.sel == "seen" ? toggle("seen", ids) : act(ids, b.dataset.sel); };
+// The pointer resting on a conversation: fetch the rest of it, so it opens at once.
+$("#list").addEventListener("pointerover", e => {
+  const row = e.pointerType == "mouse" && e.target.closest(".item"); if (!row || row == warm.row) return;
+  warm.row = row; clearTimeout(warm.t);
+  warm.t = setTimeout(() => { const t = byId(row.dataset.id); if (t && warm.row == row) warm(t.msgs, { soon: true }); }, 60);
+});
 $("#list").onclick = e => {
   if (swallowClick) { swallowClick = false; return; }
   const it = e.target.closest(".item"), a = e.target.closest("[data-act]"); if (!it) return;
@@ -1152,7 +1224,7 @@ $("#pk").onclick = async () => {
 // ---- sign in ----
 // auth: what /api/auth said, if it was just asked.
 function showLogin(auth) {
-  store.clear("threads:"); store.del("folders"); $("#app").hidden = true; form.hidden = true; $("#settings").hidden = true; $("#login").hidden = false; $("#pw").focus();
+  store.clear("threads:"); store.del("folders"); kept.clear(); $("#app").hidden = true; form.hidden = true; $("#settings").hidden = true; $("#login").hidden = false; $("#pw").focus();
   sock?.close();
   (auth ? Promise.resolve(auth) : signedIn()).then(a => { $("#pk").hidden = !(a.passkeys && window.PublicKeyCredential); }).catch(() => {});
 }
@@ -1177,7 +1249,7 @@ setView("list");
 const cachedF = store.get("folders"), cachedT = store.get("threads:" + f);
 if (cachedF) { ({ identities, limit, local } = cachedF); folders = cachedF.list; renderFolders(); }
 clear();
-if (cachedT) { threads = cachedT.list; more = cachedT.more; ready = true; render(); }
+if (cachedT) { threads = cachedT.list; more = cachedT.more; ready = true; render(); warmList(); }
 // Nothing kept from last time (signing out clears it): ask first, so a signed-out start shows the sign-in screen
 // without requests that fail. Signed in, the cached folders are there and nothing waits for this.
 (cachedF ? Promise.resolve({}) : signedIn().catch(() => ({}))).then(auth => {

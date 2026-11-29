@@ -17,6 +17,41 @@ export const store = {
   clear(only = "") { for (const k of Object.keys(localStorage)) if (k.startsWith("mm:" + only)) localStorage.removeItem(k); },
 };
 
+// ---- messages already read or fetched ahead, kept in this browser (IndexedDB) so they open at once, after a reload too ----
+// A message's content never changes on the server (only its flags do), so a copy is good for as long as it's kept.
+const KEEP = 600; // messages; the ones fetched longest ago go first
+let db;
+const idb = () => (db ??= new Promise((ok, no) => {
+  const r = indexedDB.open("minimail", 1);
+  r.onupgradeneeded = () => r.result.createObjectStore("msgs", { keyPath: "k" }).createIndex("at", "at");
+  r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+}).catch(() => null)); // private browsing and the like: nothing is kept, messages come from the server
+const done = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+const kk = k => `a${acct}:${k}`;
+export const kept = {
+  /** keys → Map of key → message, for those kept */
+  async get(keys) {
+    const out = new Map(), d = await idb(); if (!d || !keys.length) return out;
+    try {
+      const os = d.transaction("msgs").objectStore("msgs");
+      await Promise.all(keys.map(async k => { const v = await done(os.get(kk(k))); if (v) out.set(k, v.b); }));
+    } catch {}
+    return out;
+  },
+  /** [key, message][] */
+  async put(entries) {
+    const d = await idb(); if (!d || !entries.length) return;
+    try {
+      const os = d.transaction("msgs", "readwrite").objectStore("msgs"), at = Date.now();
+      for (const [k, b] of entries) if ((b.html?.length || 0) + (b.text?.length || 0) < 4e6) os.put({ k: kk(k), at, b });
+      let extra = (await done(os.count())) - KEEP; if (extra <= 0) return;
+      const cur = os.index("at").openKeyCursor();
+      cur.onsuccess = () => { const c = cur.result; if (c && extra-- > 0) { os.delete(c.primaryKey); c.continue(); } };
+    } catch {}
+  },
+  async clear() { const d = await idb(); try { d && await done(d.transaction("msgs", "readwrite").objectStore("msgs").clear()); } catch {} },
+};
+
 // GET without a body; POST with JSON, or FormData as it is. Errors carry the server's message.
 export async function api(path, body, { acct: a = acct } = {}) {
   const init = body instanceof FormData ? { method: "POST", body }

@@ -5,7 +5,7 @@ const me = "me@example.com", isMe = (a: string) => a == me;
 let n = 0;
 const msg = (o: Partial<Summary>): Summary => ({
   f: "INBOX", uid: ++n, mid: `<m${n}@x>`, irt: "", refs: [], to: [{ address: me }], cc: [], subject: "", date: "2026-01-01T00:00:00Z",
-  seen: true, flagged: false, draft: false, att: false, ...o,
+  seen: true, flagged: false, draft: false, att: false, size: 0, ...o,
 });
 const ids = (groups: Summary[][]) => groups.map(g => g.map(m => m.uid).sort((a, b) => a - b)).sort((a, b) => a[0] - b[0]);
 

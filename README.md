@@ -22,6 +22,7 @@ The page has three calm columns (folders, conversations, reader) with no lines, 
 - **A signature**, kept in the browser.
 - **Unsubscribe** in one click where the sender supports it (RFC 8058), otherwise it opens their page or writes the email. **Show original** gives you the raw source.
 - **Calendar invitations** show the event with *Accept* and *Decline*; the organizer gets a proper reply.
+- **Instant reading.** The messages at the top of the list are fetched ahead in batches (one IMAP command per folder), and everything fetched is kept in the browser (IndexedDB, the last 600 messages), so opening and switching conversations takes no round trip, after a reload too. A message still on its way shows placeholder lines.
 - **Works offline-ish.** The last list shows at once from the browser, and fresh data follows; without a connection you see what was there before, and a draft the server couldn't take is kept in the browser.
 - **Send later.** Pick a time in the composer; the draft waits in Drafts and minimail sends it then, even with every tab closed.
 - **Snooze.** A conversation leaves the list and comes back to the Inbox, unread, when you want it (`b`).
