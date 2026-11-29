@@ -93,7 +93,8 @@ svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width:
 .prev.in { animation: fade-in .3s; }
 .item.new, .item.new .subj { color: var(--text); }
 .item.new b, .item.new .subj { font-weight: 600; }
-.acts { position: absolute; top: 3px; right: 4px; display: flex; opacity: 0; transition: opacity 140ms; }
+/* the row's own background, fading in from the left, so a long sender name slides under the buttons instead of through them */
+.acts { position: absolute; top: 3px; right: 4px; display: flex; padding-left: 48px; background: inherit; -webkit-mask-image: linear-gradient(to right, transparent, #000 34px); mask-image: linear-gradient(to right, transparent, #000 34px); opacity: 0; transition: opacity 140ms; }
 .acts .on svg, .subj .star { fill: currentColor; }
 @media (hover: hover) {
   .item:hover { color: var(--text); }
