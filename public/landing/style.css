@@ -14,8 +14,7 @@
     --button: #ececec; --button-ink: #111; --warn: #e8857a; --shadow: 0 30px 80px -20px #000c, 0 8px 24px -8px #0008; }
 }
 * { box-sizing: border-box; }
-html { scroll-behavior: smooth; scroll-padding-top: 80px; }
-@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+html { scroll-padding-top: 80px; } /* no smooth scrolling here: links to sections glide in site.js, and nothing else should */
 body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 var(--font); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; overflow-x: hidden; }
 h1, h2, h3, p, ul, ol, dl, dd { margin: 0; padding: 0; }
 ul, ol { list-style: none; }

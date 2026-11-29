@@ -32,6 +32,21 @@ replace(navigator, "serviceWorker", {
 class SampleNotification { static permission = "default"; static requestPermission() { return Promise.resolve((this.permission = "granted")); } }
 replace(window, "Notification", SampleNotification);
 
+// In the home page's frame, nothing here may scroll the home page. The page moves the focus as you work (rows, fields,
+// menus), and a browser brings what gets the focus into view, frame and all: the home page would jump back up to the
+// sample, even from far below it. Focus never scrolls, and if the home page moved anyway, it goes straight back.
+if (window.parent != window) {
+  const top = window.parent;
+  const still = fn => function (...args) {
+    const x = top.scrollX, y = top.scrollY, out = fn.apply(this, args);
+    if (top.scrollX != x || top.scrollY != y) top.scrollTo({ left: x, top: y, behavior: "instant" });
+    return out;
+  };
+  const focus = HTMLElement.prototype.focus;
+  HTMLElement.prototype.focus = still(function (o) { return focus.call(this, { ...o, preventScroll: true }); });
+  for (const p of [HTMLInputElement.prototype, HTMLTextAreaElement.prototype]) p.select = still(p.select);
+}
+
 // History: the page pushes a step for each view on a phone. Inside the frame those would become steps of the home
 // page, so they are kept here instead, and Back (the page's own button) goes through them.
 {

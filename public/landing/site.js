@@ -8,6 +8,16 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 document.documentElement.classList.add("js");
 const motion = matchMedia("(prefers-reduced-motion: no-preference)");
 
+// ---- links to sections glide there (only these: smooth scrolling for the whole page would also animate any scroll
+// the sample's frame caused) ----
+document.addEventListener("click", e => {
+  const a = e.target.closest?.('a[href^="#"]:not(.skip)'), to = a && document.getElementById(a.hash.slice(1));
+  if (!to) return;
+  e.preventDefault();
+  to.scrollIntoView({ behavior: motion.matches ? "smooth" : "auto" });
+  history.replaceState(null, "", a.hash);
+});
+
 // ---- paintings: each painted once, when it's about to come into view, at the size it's shown ----
 const painter = new IntersectionObserver(entries => {
   for (const e of entries) {
