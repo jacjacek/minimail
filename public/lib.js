@@ -72,6 +72,12 @@ export function splitQuote(text) {
 }
 export const linkify = s => esc(s).replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)'"]/g, u => `<a href="${u}" target="_blank" rel="noreferrer">${u}</a>`);
 const re = (s, p) => (new RegExp(`^${p}:`, "i").test(s) ? s : `${p}: ${s}`);
+// Who reply all adds to a plain reply to message m: the other people it went to, never you. isMe says which
+// addresses are yours (a message's own body marks them; a conversation's list entry doesn't).
+export function others(m, isMe = a => a?.me) {
+  const target = m.replyTo || m.from;
+  return [...(isMe(m.from) ? [] : m.to || []), ...(m.cc || [])].filter(a => !isMe(a) && a.address != target?.address);
+}
 // What a reply, reply all ("all") or forward ("fwd") to message b starts with; text is b as plain text.
 export function answer(kind, b, text) {
   if (kind == "fwd") {
@@ -79,7 +85,7 @@ export function answer(kind, b, text) {
     return { title: "Forward", from: b.as, subject: re(b.subject, "Fwd"), text: `\n\n\n— Forwarded message —\n${head}\n\n${text}` };
   }
   const mine = b.from?.me, target = b.replyTo || b.from;
-  const cc = kind == "all" ? [...(mine ? [] : b.to), ...b.cc].filter(a => !a.me && a.address != target?.address) : [];
+  const cc = kind == "all" ? others(b) : [];
   return {
     title: kind == "all" ? "Reply all" : "Reply", from: b.as, to: mine ? b.to.map(full).join(", ") : full(target),
     cc: cc.map(full).join(", "), subject: re(b.subject, "Re"),
