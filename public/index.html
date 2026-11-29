@@ -23,9 +23,9 @@
 @media (prefers-color-scheme: light) { :root { color-scheme: light; --bg:#fff; --text:#262626; --muted:#6b6b6b;
   --dim:#737373; --warn:#b3382c; --popup:#fff; --shadow:0 8px 28px #00000012,0 1px 3px #00000008; } }
 @media (pointer: coarse) { :root { --tap:44px; } }
-/* iOS draws a blur over the top of a Home Screen web app that reaches about 48px below the status bar, past the safe area, and no CSS
-   or meta tag turns it off: keep the headers below it (-webkit-touch-callout: Safari on iOS only). */
-@supports (-webkit-touch-callout: none) { @media (display-mode: standalone) { :root { --sat:calc(env(safe-area-inset-top,0px) + 48px); } } }
+/* iOS blurs the top of a Home Screen web app a little past the safe area, and no CSS or meta tag turns it off: a bit more room keeps
+   the headers' text clear of it (-webkit-touch-callout: Safari on iOS only). */
+@supports (-webkit-touch-callout: none) { @media (display-mode: standalone) { :root { --sat:calc(env(safe-area-inset-top,0px) + 16px); } } }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; overscroll-behavior: none; }
 body { color: var(--text); font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; }
