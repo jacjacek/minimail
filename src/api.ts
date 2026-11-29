@@ -12,7 +12,7 @@ export async function route(req: Request, mb: Mailbox, { local = false } = {}): 
   try {
     if (req.method == "GET") {
       if (path == "/api/folders") return json({ identities: mb.identities, limit: mb.limit, local, list: await mb.folders() });
-      if (path == "/api/threads") return json(await mb.threads(p.get("f") || "INBOX", p.get("q") || "", Number(p.get("n")) || 100));
+      if (path == "/api/threads") return json(await mb.threads(p.get("f") || "INBOX", p.get("q") || "", Number(p.get("n")) || 100, { wait: p.get("wait") != "0" }));
       if (path == "/api/msg") return json(await mb.message(item().f, item().uid));
       if (path == "/api/contacts") return json(await mb.contacts(), 200, { "Cache-Control": "private, max-age=600" });
       if (path == "/api/raw") // the message source as text; never rendered, never sniffed

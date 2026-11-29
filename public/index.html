@@ -102,6 +102,13 @@ svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width:
 .item.armed .swipe { background: var(--surface2); color: var(--text); }
 .more { display: block; margin: 10px auto; padding: 0 14px; min-height: var(--tap); }
 .quiet { margin-top: 20vh; text-align: center; color: var(--dim); }
+/* while a folder's first list loads: quiet placeholder rows, shown only if it takes a moment */
+.ghost { padding: 9px 9px 11px; opacity: 0; animation: ghost-in .3s .4s forwards, ghost 1.6s .7s ease-in-out infinite alternate; }
+.ghost i { display: block; height: 10px; margin: 5px 0; border-radius: 5px; background: var(--surface); }
+.ghost i:first-child { width: 38%; height: 12px; }
+@keyframes ghost-in { to { opacity: 1; } }
+@keyframes ghost { from { opacity: 1; } to { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .ghost { animation: ghost-in .3s .4s forwards; } }
 
 /* reader: one conversation, older messages folded to a line */
 #reader { min-width: 0; }
@@ -519,13 +526,15 @@ function pickFolder(p) {
 }
 
 // ---- the list of conversations ----
-async function load() {
+async function load({ round = 0 } = {}) {
   const at = f + "\n" + q;
   try {
-    const d = await api(`/api/threads?${q$({ f, q, n: want })}`);
+    // The list comes at once; previews the server hasn't fetched yet follow, the top of the list first, as it's asked again.
+    const d = await api(`/api/threads?${q$({ f, q, n: want, wait: 0 })}`);
     if (at != f + "\n" + q) return;
     const was = current();
     threads = d.list; more = d.more; ready = true;
+    if (d.pending && round < 3) setTimeout(() => at == f + "\n" + q && load({ round: round + 1 }));
     if (!q && want == 100) store.set("threads:" + f, { list: threads, more });
     for (const id of checked) if (!byId(id)) checked.delete(id);
     render();
@@ -556,12 +565,13 @@ function render() {
         + ib("star", t.flagged ? "Unstar" : "Star", `data-act="${t.flagged ? "unstar" : "star"}" tabindex="-1"`, "s", t.flagged ? " on" : "")}
     </div></div></div>`;
   }).join("") + (more && threads.length ? '<button class="more" data-cmd="more">Show more</button>' : "")
-    || (ready ? `<p class="quiet">${q ? "Nothing found" + (/\bin:(all|anywhere|everywhere)\b/.test(q) ? "" : '<br><br><button data-cmd="searchall">Search all folders</button>') : "Empty"}</p>` : "");
+    || (ready ? `<p class="quiet">${q ? "Nothing found" + (/\bin:(all|anywhere|everywhere)\b/.test(q) ? "" : '<br><br><button data-cmd="searchall">Search all folders</button>') : "Empty"}</p>` : ghosts);
   const on = $(".item.on");
   if (view == "list" || !isPhone()) reveal(on, $("#list"));
   if (focused) ($(".item.on") || $(".item"))?.focus({ preventScroll: true });
   renderSel();
 }
+const ghosts = '<div class="ghosts" aria-hidden="true">' + [62, 48, 70, 55, 66, 44, 58].map(w => `<div class="ghost"><i></i><i style="width:${w}%"></i><i style="width:${w + 20}%"></i></div>`).join("") + "</div>";
 function showMore() { want += 100; $("[data-cmd=more]") && ($("[data-cmd=more]").textContent = "Loading…"); load(); }
 function refresh() { return loadFolders().then(load).catch(() => {}); }
 

@@ -92,8 +92,8 @@ export function createApp(env: Env, host: Host, opts: { idleMs?: number; cacheBy
   function noted(mb: Mailbox, a: number): Mailbox {
     return {
       ...mb,
-      async threads(f: string, q = "", n = 100) {
-        const res: any = await mb.threads(f, q, n), list: any[] = res.list;
+      async threads(f: string, q = "", n = 100, opts?: { wait?: boolean }) {
+        const res: any = await mb.threads(f, q, n, opts), list: any[] = res.list;
         const scheduled = new Map<string, number>(), until = new Map<string, number>();
         for (const j of await jobs()) {
           if (j.a != a) continue;

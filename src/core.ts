@@ -226,10 +226,12 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
     return { list, more: q.criteria ? found.length > wide : exists > n };
   });
 
-  async function threads(f: string, q = "", n = 100) {
+  // wait = false: answer at once, with the previews fetched so far, and fetch the rest in the background (pending: true).
+  // Previews take most of a cold list's time (a fetch per text part, ~50 ms a message on iCloud).
+  async function threads(f: string, q = "", n = 100, { wait = true } = {}) {
     n = Math.min(Math.max(Number(n) || 100, 20), 2000);
     const query = parseQuery(q);
-    if (query.folder == "all") return everywhere(query, n);
+    if (query.folder == "all") return everywhere(query, n, wait);
     if (query.folder) f = await folderNamed(query.folder);
     const [inbox, sent, drafts, trash, junk] = await Promise.all(["\\Inbox", "\\Sent", "\\Drafts", "\\Trash", "\\Junk"].map(u => special(u)));
     const { list: own, more } = await recent(f, Math.ceil(n * 1.5), query);
@@ -245,19 +247,17 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
       out = groups.map(g => toThread(g, m => m.f == f)).sort(byDateDesc);
       out = out.slice(0, n);
     }
-    await previews(out.map(t => t.last));
-    return { list: out.map(({ last, ...t }) => ({ ...t, preview: previewCache.get(`${last.f}:${last.uid}`) || "" })), more: more || out.length >= n };
+    return { ...(await withPreviews(out, wait)), more: more || out.length >= n };
   }
   // "in:all": the same search in every folder except Drafts, Trash and Spam, newest conversations first.
-  async function everywhere(query: Filter, n: number) {
+  async function everywhere(query: Filter, n: number, wait: boolean) {
     if (!query.criteria) throw fail(400, "Add something to search for");
     const skip = ["\\Drafts", "\\Trash", "\\Junk"];
     const list = (folderCache.length ? folderCache : await folders()).filter(x => !skip.includes(x.use || ""));
     const found: Summary[] = [];
     for (const x of list) found.push(...(await recent(x.path, 60, query).then(r => r.list, () => [] as Summary[])));
     const out = group(found, isMe).map(g => toThread(g, () => true)).sort(byDateDesc).slice(0, n);
-    await previews(out.map(t => t.last));
-    return { list: out.map(({ last, ...t }) => ({ ...t, preview: previewCache.get(`${last.f}:${last.uid}`) || "" })), more: false };
+    return { ...(await withPreviews(out, wait)), more: false };
   }
   // The other side of conversations changes rarely; keep it for 90 s (any change through minimail clears it).
   const contextCache = new Map<string, { at: number; data: Promise<Summary[]> }>();
@@ -270,11 +270,31 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
   }
   // Previews never change, so each one is fetched once (the first few KB of the text part) and kept.
   const previewCache = new Map<string, string>();
-  async function previews(msgs: Summary[]) {
+  const missing = (m: Summary) => !!m.tp && !previewCache.has(`${m.f}:${m.uid}`);
+  // One run at a time, so a list asked for while previews download doesn't fetch them twice.
+  let previewing: Promise<unknown> = Promise.resolve();
+  function previews(msgs: Summary[]) {
+    const run = previewing.then(() => fetchPreviews(msgs.filter(missing)));
+    previewing = run.catch(e => console.error("previews:", e.message));
+    return run;
+  }
+  // wait: everything. Otherwise: what's there, while the rest downloads; the top of the list (what's on screen) first, so
+  // asking again once that's in (the page does, with ?wait=0 again) shows it while the rest still downloads.
+  async function withPreviews(out: ReturnType<typeof toThread>[], wait: boolean) {
+    const lasts = out.map(t => t.last);
+    if (wait) await previews(lasts);
+    else if (lasts.some(missing)) {
+      await previewing; // a run started by the previous request
+      const top = lasts.slice(0, 25).some(missing) ? lasts.slice(0, 25) : lasts;
+      if (lasts.some(missing)) previews(top).catch(() => {});
+    }
+    const list = out.map(({ last, ...t }) => ({ ...t, preview: previewCache.get(`${last.f}:${last.uid}`) || "" }));
+    return lasts.some(missing) ? { list, pending: true } : { list };
+  }
+  async function fetchPreviews(msgs: Summary[]) {
     const todo = new Map<string, Summary[]>(); // folder + part + type → messages
-    for (const m of msgs) {
-      if (!m.tp || previewCache.has(`${m.f}:${m.uid}`)) continue;
-      const k = JSON.stringify([m.f, m.tp.part, m.tp.type]);
+    for (const m of [...msgs].sort((a, b) => a.f.localeCompare(b.f))) { // folder by folder: each switch costs a SELECT
+      const k = JSON.stringify([m.f, m.tp!.part, m.tp!.type]);
       todo.set(k, [...(todo.get(k) || []), m]);
     }
     for (const [k, list] of todo) {
