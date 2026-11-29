@@ -537,7 +537,12 @@ async function load({ round = 0 } = {}) {
     // The list comes at once; previews the server hasn't fetched yet follow, the top of the list first, as it's asked again.
     const d = await api(`/api/threads?${q$({ f, q, n: want, wait: 0 })}`);
     if (at != f + "\n" + q) return;
-    const was = current();
+    const was = current(), shown = new Map(threads.map(t => [t.id, t]));
+    // A preview already on screen stays while the server fetches it again (after a restart, before it has them back).
+    for (const t of d.list) {
+      const o = t.preview == null && shown.get(t.id);
+      if (o && o.preview != null && key(o.msgs.at(-1)) == key(t.msgs.at(-1))) t.preview = o.preview;
+    }
     threads = d.list; more = d.more; ready = true; filling = !!d.pending && round < 3;
     if (filling) setTimeout(() => at == f + "\n" + q && load({ round: round + 1 }));
     if (!q && want == 100) store.set("threads:" + f, { list: threads, more });
