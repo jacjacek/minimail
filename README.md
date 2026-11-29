@@ -2,7 +2,14 @@
 
 A quiet, keyboard-first mail client that runs in your browser. Your inbox updates as mail arrives, replies stay together, and drafts live in your mailbox so you can finish them in another app.
 
-Run it locally with Bun or host it on Cloudflare Workers. It connects over IMAP and SMTP, with iCloud Mail as the default.
+It opens the mailbox you already have over IMAP and SMTP, with iCloud Mail as the default. There's no new address and nothing to move: your mail, drafts and folders stay where they are, and if you stop using minimail, nothing changes. Run it locally with Bun or host it on Cloudflare Workers.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
+  <img src="docs/screenshot-light.png" alt="minimail with folders on the left, the conversation list in the middle and an open conversation on the right">
+</picture>
+
+**[Try it on a sample mailbox](https://mail.walasek.xyz)**. It's the real interface, and it runs entirely in your browser.
 
 ## Run it locally
 
@@ -77,6 +84,7 @@ Press `/` to search, `c` to compose or `?` to see all shortcuts. On a phone, cho
 - Drop or paste attachments into a draft. Forwarding keeps them. Images and PDFs open in the browser, and other files download. The total attachment limit is 20 MB per message.
 - Compose with address suggestions, aliases, bold text, links, lists and a signature. **Send later** schedules a draft even if you close every tab. For an immediate send, you have five seconds to undo.
 - Archive, move, delete or mark conversations as spam individually or in batches. Press `z` to undo. Snooze a conversation to bring it back to the inbox unread at a time you choose.
+- Click a sender's name to see who really sent the message: the server it came through and the SPF, DKIM and DMARC results. The card warns when the name shows a different address or the checks fail.
 - Accept or decline calendar invitations from the reader. Unsubscribe there too when the sender provides an unsubscribe option.
 
 </details>
@@ -122,6 +130,8 @@ Turn on notifications in **Settings** to see new mail and the unread badge even 
 ## Development
 
 <a name="checks"></a>
+
+The interface has no framework and no build step. The browser loads the files in [public/](public/) as they are.
 
 Run `bun run check` for TypeScript checks, tests and a dry-run Worker build.
 
