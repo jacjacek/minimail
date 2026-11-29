@@ -2,7 +2,7 @@
 // the server and this browser's storage in net.js, and everything that only computes in lib.js.
 import { closeCompose, editDraft, form, format, offerBackups, signature, write } from "./compose.js";
 import {
-  $, $$, answer, attRefs, cycle, day, esc, eventSpan, full, fuzzy, linkify, LOCALE, localInput, long, morning, others, q$, quickTimes, size, splitQuote, when, who,
+  $, $$, answer, attRefs, cycle, day, esc, eventSpan, fileName, full, fuzzy, linkify, LOCALE, localInput, long, morning, others, q$, quickTimes, size, splitQuote, when, who,
 } from "./lib.js";
 import { acct, addPasskey, api, hooks, kept, passkeyLogin, pushable, pushOff, pushOn, setAcct, store } from "./net.js";
 
@@ -410,11 +410,21 @@ async function paint(t, m) {
   const files = b.attachments.filter(a => !imgs.includes(a));
   const url = (a, view) => `/api/att?${q$({ f: b.f, uid: b.uid, i: a.i, a: acct })}${view ? "&view" : ""}`;
   el.innerHTML = `${head}<div class="mto"><span>to ${to || "—"}</span>${b.unsubscribe ? '<button data-unsub>Unsubscribe</button>' : ""}</div>${inviteCard(b)}
-    <div class="atts">${imgs.map(a => `<a class="chip" href="${url(a, 1)}" data-image><img src="${url(a, 1)}" alt="" loading="lazy">`
-      + `<span class="nm">${esc(a.name)}</span><span class="sz">${size(a.size)}</span></a>`).join("")}${files.map(a => `<a class="chip" href="${url(a, a.view)}" ${a.view ? 'target="_blank"' : "download"}>`
-      + `${I.clip}<span class="nm">${esc(a.name)}</span><span class="sz">${size(a.size)}</span></a>`).join("")}</div><div class="bd"></div>
+    <div class="atts">${imgs.map(a => `<a class="chip" href="${url(a, 1)}" data-image title="${esc(a.name)}"><img src="${url(a, 1)}" alt="" loading="lazy">`
+      + `${fileName(a.name)}<span class="sz">${size(a.size)}</span></a>`).join("")}${files.map(a => `<a class="chip" href="${url(a, a.view)}" title="${esc(a.name)}" ${a.view ? 'target="_blank"' : "download"}>`
+      + `${I.clip}${fileName(a.name)}<span class="sz">${size(a.size)}</span></a>`).join("")}</div><div class="bd"></div>
     <div class="mfoot"><button data-mr="reply">${lb("reply", "Reply")}</button>${others(b).length ? `<button data-mr="all">${lb("all", "Reply all")}</button>` : ""}<button data-mr="fwd">${lb("fwd", "Forward")}</button></div>`;
+  fitNames(el);
   renderBody(el.querySelector(".bd"), b, t.msgs.length > 1);
+}
+// A cut name's start ends in "…" right against the end of the name (CSS's own ellipsis leaves a gap of up to a letter before it).
+export function fitNames(root) {
+  for (const s of root.querySelectorAll(".chip .nm > :first-child")) {
+    if (s.scrollWidth <= s.clientWidth) continue;
+    const full = s.textContent; let lo = 0, hi = full.length;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; s.textContent = full.slice(0, m) + "…"; if (s.scrollWidth <= s.clientWidth) lo = m; else hi = m - 1; }
+    s.textContent = full.slice(0, lo).trimEnd() + "…";
+  }
 }
 // Plain text: links, and the quoted history at the end folded behind "···".
 function renderBody(el, b, inThread) {

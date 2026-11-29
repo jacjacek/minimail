@@ -1,7 +1,7 @@
 // Writing: every change is saved as a draft on the server, attachments upload as soon as you add them,
 // and sending waits a few seconds so it can be undone. Drafts the server couldn't take wait in this browser.
-import { inDrafts, identities, isPhone, limit, load, loadFolders, offerUndo, pickTime, setUndo, toast } from "./app.js";
-import { $, $$, attRefs, cycle, esc, full, q$, size, token, when } from "./lib.js";
+import { fitNames, inDrafts, identities, isPhone, limit, load, loadFolders, offerUndo, pickTime, setUndo, toast } from "./app.js";
+import { $, $$, attRefs, cycle, esc, fileName, full, q$, size, token, when } from "./lib.js";
 import { acct, api, store } from "./net.js";
 
 export const form = $("#compose");
@@ -49,8 +49,9 @@ function save(d = D, files = [], snap = fields()) {
 }
 function renderAtts() {
   const total = attSize(D);
-  $("#catts").innerHTML = D.atts.map((a, i) => `<span class="chip"><span class="nm">${esc(a.name)}</span><span class="sz">${size(a.size || 0)}</span><button type="button" data-rm="${i}" aria-label="Remove ${esc(a.name)}" title="Remove">×</button></span>`).join("")
+  $("#catts").innerHTML = D.atts.map((a, i) => `<span class="chip" title="${esc(a.name)}">${fileName(a.name)}<span class="sz">${size(a.size || 0)}</span><button type="button" data-rm="${i}" aria-label="Remove ${esc(a.name)}" title="Remove">×</button></span>`).join("")
     + (total > limit ? `<span class="chip err">Over ${size(limit)}, too large to send</span>` : "");
+  fitNames($("#catts"));
 }
 function addFiles(list) {
   const files = [...list]; if (!files.length || !D) return;

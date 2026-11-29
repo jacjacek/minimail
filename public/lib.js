@@ -8,6 +8,11 @@ export const q$ = o => new URLSearchParams(o).toString();
 export const who = a => (a ? a.name || a.address : "");
 export const full = a => (a ? (a.name ? `${a.name} <${a.address}>` : a.address) : "");
 export const size = n => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.ceil(n / 1024)} KB` : `${(n / 1048576).toFixed(1).replace(/\.0$/, "")} MB`;
+// A file's name cut in the middle when it doesn't fit: the start ends in "…", the end with its extension stays.
+export const fileName = n => {
+  const d = n.lastIndexOf("."), k = Math.max(0, (d > 0 && n.length - d <= 8 ? d : n.length) - 5);
+  return `<span class="nm"><span>${esc(n.slice(0, k))}</span><span>${esc(n.slice(k))}</span></span>`;
+};
 // The next or previous of n things (the arrow keys), going round at the ends.
 export const cycle = (i, d, n) => (i + d + n) % Math.max(1, n);
 // A message's attachments, as the composer keeps them (forwarding, drafts).

@@ -179,7 +179,11 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; borde
 .atts:empty { display: none; }
 .chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: calc(var(--tap) - 4px); padding: 5px 12px; border-radius: var(--r); background: var(--surface); text-decoration: none; font-size: 13px; }
 @media (hover: hover) { .chip:hover { background: var(--surface2); } }
-.chip .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* every attachment the same width; a long name gives way in the middle (the whole of it on hover) */
+.atts .chip:not(.err) { width: min(240px, 100%); }
+.chip .nm { display: flex; flex: 1; min-width: 0; white-space: nowrap; }
+.chip .nm > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chip .nm > :last-child { flex-shrink: 0; }
 .chip .sz { color: var(--dim); white-space: nowrap; }
 .chip button { color: var(--dim); width: var(--tap); height: var(--tap); margin: -8px -12px -8px -6px; flex-shrink: 0; }
 /* a message's own files sit above its text, larger than the composer's; a picture shows a tiny preview where a file has the clip */
