@@ -17,7 +17,7 @@ cp .env.example .env
 
 Set `EMAIL` and `PASSWORD` in `.env`. For iCloud, use an app-specific password. Replace the example `FROM` address with your own, or remove it to send from `EMAIL`.
 
-Run `bun start` and open [localhost:8025](http://localhost:8025). By default, only your computer can reach it.
+Run `bun start` and open [localhost:8025/app](http://localhost:8025/app) for your mailbox. The root URL serves a public introduction with an interactive sample inbox. By default, only your computer can reach the local server.
 
 <details>
 <summary><a name="icloud-setup"></a>iCloud, aliases and other mailbox settings</summary>
