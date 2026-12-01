@@ -2,7 +2,7 @@
 // shows notifications. A push carries nothing (see src/push.ts), so the worker asks minimail what's new and shows that.
 // Then it gets the Inbox ready for when the notification is opened: the list (kept under MAIL, and sent to an open
 // page) and the new messages themselves (in the page's own store of messages, IndexedDB), so they're there at once.
-const PAGE = "minimail-page", MAIL = "minimail-mail", FILES = ["/app", "/app.js", "/compose.js", "/lib.js", "/net.js"];
+const PAGE = "minimail-page", MAIL = "minimail-mail", HOME = "/home-screen", FILES = ["/app", "/app.js", "/compose.js", "/lib.js", "/net.js"];
 self.addEventListener("install", e => e.waitUntil((async () => {
   const cache = await caches.open(PAGE);
   await cache.addAll(FILES);
@@ -12,10 +12,13 @@ self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
 // The network first, so they're always fresh; the copy from last time only without a connection.
 self.addEventListener("fetch", e => {
   const url = new URL(e.request.url), at = url.pathname;
-  // Older Home Screen installations launch at /. The landing redirects those launches
-  // online. Offline, send the navigation straight to the cached mailbox.
+  // Older Home Screen installations launch at /. In an iPhone or iPad Home Screen app (its storage is its own, not
+  // Safari's) the mailbox leaves a mark (app.js), and those launches go straight to it: the home page is never
+  // loaded, so it can't show for a moment. Elsewhere the home page sends such launches on (landing/site.js);
+  // offline, they go straight to the cached mailbox.
   if (url.origin == location.origin && at == "/" && e.request.mode == "navigate") {
-    e.respondWith(fetch(e.request).catch(() => Response.redirect(new URL("/app", url))));
+    const app = () => Response.redirect(new URL("/app", url));
+    e.respondWith(caches.match(HOME, { cacheName: PAGE }).then(home => (home ? app() : fetch(e.request).catch(app))));
     return;
   }
   if (e.request.method != "GET" || url.origin != location.origin || !FILES.includes(at)) return;

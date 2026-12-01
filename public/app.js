@@ -1335,6 +1335,8 @@ setInterval(() => { if (sock?.readyState == 1 && ++ticks % 5) return; poll(); },
 addEventListener("online", refresh);
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js").catch(() => {});
+  // A Home Screen app on iPhone or iPad (navigator.standalone is Apple's): its launches at / go straight here (sw.js).
+  if (navigator.standalone && location.pathname == "/app") caches.open("minimail-page").then(c => c.put("/home-screen", new Response(""))).catch(() => {});
   navigator.serviceWorker.addEventListener?.("message", e => { // from sw.js: a notification came (inbox) or was opened (refresh)
     if (e.data?.type == "inbox") fromPush(e.data, e.data.a);
     if (e.data?.type == "refresh") poll();
