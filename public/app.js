@@ -1189,12 +1189,16 @@ $("#accounts").onclick = e => {
 };
 
 // ---- live: the server watches the Inbox (IMAP IDLE) and tells this page when something changes ----
-let sock = null, sockTries = 0, sockIdle;
+let sock = null, sockTries = 0, sockIdle, sockOnce = false, hiddenAt = 0;
 let started = false; // the start (at the end of this file) found you signed in; until then nothing asks the server
 function live() {
   if (sock || !started || document.hidden || !$("#login").hidden || !window.WebSocket) return;
   const ws = sock = new WebSocket(`${location.protocol == "https:" ? "wss" : "ws"}://${location.host}/api/live`);
-  ws.onopen = () => (sockTries = 0);
+  ws.onopen = () => {
+    sockTries = 0;
+    if (sockOnce) poll(); // connected again: what changed while there was no connection isn't coming as a message
+    sockOnce = true;
+  };
   ws.onmessage = e => {
     let m; try { m = JSON.parse(e.data); } catch { return; }
     if (m.type != "changed") return;
@@ -1206,11 +1210,17 @@ function live() {
     if (!document.hidden && $("#login").hidden) setTimeout(live, Math.min(60_000, 1000 * 2 ** sockTries++));
   };
 }
+// Back on screen: always look again. A phone (iOS above all) stops the page in the background, so the timer that closes
+// the connection may not have run, and the connection itself may be gone without the page knowing yet; changes meanwhile
+// came as messages nobody heard. Opening a notification lands here too (sw.js focuses this page).
 document.addEventListener("visibilitychange", () => {
   clearTimeout(sockIdle);
-  if (document.hidden) { sockIdle = setTimeout(() => sock?.close(), 2 * 60_000); return; } // let the server rest
-  if (!sock && $("#login").hidden) { live(); poll(); }
+  if (document.hidden) { hiddenAt = Date.now(); sockIdle = setTimeout(() => sock?.close(), 2 * 60_000); return; } // let the server rest
+  if (!$("#login").hidden) return;
+  if (sock && Date.now() - hiddenAt > 30_000) { const old = sock; sock = null; old.close(); } // likely dead after a while away: start anew
+  live(); poll();
 });
+addEventListener("pageshow", e => e.persisted && poll()); // back from the page cache
 
 // ---- devices and passkeys ----
 function openDevices() {
@@ -1309,4 +1319,7 @@ async function poll() {
 let ticks = 0;
 setInterval(() => { if (sock?.readyState == 1 && ++ticks % 5) return; poll(); }, 60_000); // live updates cover the Inbox; look around every 5 minutes anyway
 addEventListener("online", refresh);
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+  navigator.serviceWorker.addEventListener?.("message", e => e.data?.type == "refresh" && poll()); // a notification was opened (sw.js)
+}

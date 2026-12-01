@@ -43,7 +43,10 @@ self.addEventListener("push", e => e.waitUntil((async () => {
 self.addEventListener("notificationclick", e => {
   e.notification.close();
   e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(list => {
+    // An open mailbox shows the new mail at once: it looks again when it comes back on screen, and when told here.
     const mailbox = list.find(client => new URL(client.url).pathname == "/app");
-    return mailbox ? mailbox.focus() : self.clients.openWindow("/app");
+    if (!mailbox) return self.clients.openWindow("/app");
+    mailbox.postMessage({ type: "refresh" });
+    return mailbox.focus().catch(() => {});
   }));
 });
