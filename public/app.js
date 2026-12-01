@@ -951,6 +951,13 @@ async function notify(title, body) {
   const reg = await navigator.serviceWorker?.getRegistration().catch(() => null);
   if (reg) reg.showNotification(title, opts); else new Notification(title, opts);
 }
+// You're looking at the mailbox: the notifications it showed (sw.js, notify above) have done their job, so they go, as
+// they would had you opened them. Not while signed out, and not while the page is only on screen behind another window.
+async function seenNotices() {
+  if (document.hidden || !document.hasFocus() || !$("#login").hidden) return;
+  const reg = await navigator.serviceWorker?.getRegistration().catch(() => null);
+  for (const n of (await reg?.getNotifications?.().catch(() => [])) || []) n.close();
+}
 async function logout() {
   try {
     const r = await api("/api/logout", {});
@@ -1221,8 +1228,9 @@ function live() {
 // changed meanwhile came to no one, so look again at once, first at what a notification brought.
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) { sock?.close(); sock = null; }
-  else if ($("#login").hidden) { fromPush(); live(); poll(); }
+  else if ($("#login").hidden) { fromPush(); live(); poll(); seenNotices(); }
 });
+addEventListener("focus", () => seenNotices());
 
 // ---- devices and passkeys ----
 function openDevices() {
@@ -1299,6 +1307,7 @@ fromPush();
   if (auth.signedIn === false) return showLogin(auth);
   started = true;
   loadAccounts().then(() => { if (acct >= Math.max(1, accounts.length)) setAcct(0); });
+  seenNotices();
   loadFolders().then(load).then(() => { live(); offerBackups(); }).catch(e => {
     if (e.message == "Sign in") return;
     if (!threads.length) $("#list").innerHTML = `<p class="quiet err">${e.offline ? "No connection" : `Can't reach the mailbox<br>${esc(e.message)}`}</p>`;
@@ -1313,6 +1322,7 @@ async function poll() {
   const before = folders.find(x => x.path == "INBOX")?.unseen ?? 0;
   try { await loadFolders(); } catch { return; }
   await load();
+  seenNotices();
   const after = folders.find(x => x.path == "INBOX")?.unseen ?? 0;
   if (pageNotify() && after > before && (document.hidden || !document.hasFocus())) {
     const t = f == "INBOX" && threads.find(x => x.unread);
