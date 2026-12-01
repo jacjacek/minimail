@@ -4,7 +4,7 @@ import { closeCompose, editDraft, form, format, offerBackups, signature, write }
 import {
   $, $$, answer, attRefs, cycle, day, esc, eventSpan, fileName, full, fuzzy, linkify, LOCALE, localInput, long, morning, others, q$, quickTimes, size, splitQuote, when, who,
 } from "./lib.js";
-import { acct, addPasskey, api, hooks, kept, passkeyLogin, pushable, pushOff, pushOn, setAcct, store } from "./net.js";
+import { acct, addPasskey, api, hooks, kept, passkeyLogin, pushable, pushed, pushOff, pushOn, setAcct, store } from "./net.js";
 
 const svg = (d, w) => `<svg viewBox="0 0 20 20"${w ? ` style="stroke-width:${w}"` : ""}><path d="${d}"/></svg>`;
 const I = {
@@ -200,14 +200,11 @@ function showList(d, at, asked) {
   const now = current();
   if (was && now && now.count != was.count && !inDrafts()) showThread(now); // a new message arrived in the open conversation
 }
-// The Inbox the service worker fetched when a notification came (sw.js), newer than what's on screen: shown at once,
-// before the page has asked the server itself. Its new messages are already kept in this browser too.
-const MAIL = "minimail-mail";
-function fromPush(d, a = acct) {
-  if (!d?.list || a != acct || f != "INBOX" || q || want != 100 || !(d.at > (store.get("threads:INBOX")?.at || 0))) return;
-  showList(d, f + "\n" + q, 0);
+// The Inbox a notification brought (net.js: pushed), if it's newer than the list here: shown before the server answers.
+async function fromPush() {
+  const a = acct, d = await pushed();
+  if (d && a == acct && f == "INBOX" && !q && want == 100 && d.at > (store.get("threads:INBOX")?.at || 0)) showList(d, f + "\n", 0);
 }
-const pushed = () => window.caches?.open(MAIL).then(c => c.match(`/inbox?a=${acct}`)).then(r => r?.json()).then(d => fromPush(d)).catch(() => {});
 const keep = () => { if (!q && want == 100) store.set("threads:" + f, { list: threads, more, at: Date.now() }); };
 // Moves this page made that a list from the server may not show yet: one asked for before the server had done the move
 // (a reload from live updates, previews coming in) would put an archived conversation back, or take an undone one away.
@@ -958,7 +955,7 @@ async function logout() {
   try {
     const r = await api("/api/logout", {});
     if (r.local) return toast("This server runs on your computer and needs no password");
-    store.clear(); await kept.clear(); await window.caches?.delete(MAIL); location.reload();
+    store.clear(); await kept.clear(); location.reload();
   } catch (e) { toast(e.message, { err: true }); }
 }
 
@@ -1202,16 +1199,12 @@ $("#accounts").onclick = e => {
 };
 
 // ---- live: the server watches the Inbox (IMAP IDLE) and tells this page when something changes ----
-let sock = null, sockTries = 0, sockIdle, sockOnce = false, hiddenAt = 0;
+let sock = null, sockTries = 0;
 let started = false; // the start (at the end of this file) found you signed in; until then nothing asks the server
 function live() {
   if (sock || !started || document.hidden || !$("#login").hidden || !window.WebSocket) return;
   const ws = sock = new WebSocket(`${location.protocol == "https:" ? "wss" : "ws"}://${location.host}/api/live`);
-  ws.onopen = () => {
-    sockTries = 0;
-    if (sockOnce) poll(); // connected again: what changed while there was no connection isn't coming as a message
-    sockOnce = true;
-  };
+  ws.onopen = () => { if (sockTries) poll(); sockTries = 0; }; // back after losing it: what changed meanwhile came to no one
   ws.onmessage = e => {
     let m; try { m = JSON.parse(e.data); } catch { return; }
     if (m.type != "changed") return;
@@ -1219,21 +1212,17 @@ function live() {
     if (accounts.length > 1) loadAccounts();
   };
   ws.onclose = () => {
-    if (sock === ws) sock = null;
+    if (sock !== ws) return; // closed here on purpose
+    sock = null;
     if (!document.hidden && $("#login").hidden) setTimeout(live, Math.min(60_000, 1000 * 2 ** sockTries++));
   };
 }
-// Back on screen: always look again. A phone (iOS above all) stops the page in the background, so the timer that closes
-// the connection may not have run, and the connection itself may be gone without the page knowing yet; changes meanwhile
-// came as messages nobody heard. Opening a notification lands here too (sw.js focuses this page).
+// Away: let the server rest (a phone stops the page anyway, and the connection can die without it knowing). Back: what
+// changed meanwhile came to no one, so look again at once, first at what a notification brought.
 document.addEventListener("visibilitychange", () => {
-  clearTimeout(sockIdle);
-  if (document.hidden) { hiddenAt = Date.now(); sockIdle = setTimeout(() => sock?.close(), 2 * 60_000); return; } // let the server rest
-  if (!$("#login").hidden) return;
-  if (sock && Date.now() - hiddenAt > 30_000) { const old = sock; sock = null; old.close(); } // likely dead after a while away: start anew
-  pushed(); live(); poll();
+  if (document.hidden) { sock?.close(); sock = null; }
+  else if ($("#login").hidden) { fromPush(); live(); poll(); }
 });
-addEventListener("pageshow", e => e.persisted && poll()); // back from the page cache
 
 // ---- devices and passkeys ----
 function openDevices() {
@@ -1277,7 +1266,7 @@ $("#pk").onclick = async () => {
 // ---- sign in ----
 // auth: what /api/auth said, if it was just asked.
 function showLogin(auth) {
-  store.clear("threads:"); store.del("folders"); kept.clear(); window.caches?.delete(MAIL); $("#app").hidden = true; form.hidden = true; $("#settings").hidden = true; $("#login").hidden = false; $("#pw").focus();
+  store.clear("threads:"); store.del("folders"); kept.clear(); $("#app").hidden = true; form.hidden = true; $("#settings").hidden = true; $("#login").hidden = false; $("#pw").focus();
   sock?.close();
   (auth ? Promise.resolve(auth) : signedIn()).then(a => { $("#pk").hidden = !(a.passkeys && window.PublicKeyCredential); }).catch(() => {});
 }
@@ -1303,7 +1292,7 @@ const cachedF = store.get("folders"), cachedT = store.get("threads:" + f);
 if (cachedF) { ({ identities, limit, local } = cachedF); folders = cachedF.list; renderFolders(); }
 clear();
 if (cachedT) { threads = cachedT.list; more = cachedT.more; ready = true; render(); warmList(); }
-pushed(); // opened from a notification: what came with it
+fromPush();
 // Nothing kept from last time (signing out clears it): ask first, so a signed-out start shows the sign-in screen
 // without requests that fail. Signed in, the cached folders are there and nothing waits for this.
 (cachedF ? Promise.resolve({}) : signedIn().catch(() => ({}))).then(auth => {
@@ -1333,12 +1322,6 @@ async function poll() {
 let ticks = 0;
 setInterval(() => { if (sock?.readyState == 1 && ++ticks % 5) return; poll(); }, 60_000); // live updates cover the Inbox; look around every 5 minutes anyway
 addEventListener("online", refresh);
-if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("/sw.js").catch(() => {});
-  // A Home Screen app on iPhone or iPad (navigator.standalone is Apple's): its launches at / go straight here (sw.js).
-  if (navigator.standalone && location.pathname == "/app") caches.open("minimail-page").then(c => c.put("/home-screen", new Response(""))).catch(() => {});
-  navigator.serviceWorker.addEventListener?.("message", e => { // from sw.js: a notification came (inbox) or was opened (refresh)
-    if (e.data?.type == "inbox") fromPush(e.data, e.data.a);
-    if (e.data?.type == "refresh") poll();
-  });
-}
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+// A Home Screen app on iPhone or iPad (navigator.standalone is Apple's): its launches at / come straight here (sw.js).
+if (navigator.standalone && location.pathname == "/app") caches.open("minimail-page").then(c => c.put("/home-screen", new Response(""))).catch(() => {});
