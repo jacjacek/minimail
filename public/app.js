@@ -4,7 +4,7 @@ import { closeCompose, editDraft, form, format, offerBackups, signature, write }
 import {
   $, $$, answer, attRefs, cycle, day, esc, eventSpan, fileName, full, fuzzy, linkify, LOCALE, localInput, long, morning, others, q$, quickTimes, size, splitQuote, when, who,
 } from "./lib.js";
-import { acct, addPasskey, api, hooks, kept, passkeyLogin, pushable, pushOff, pushOn, setAcct, store } from "./net.js";
+import { acct, addPasskey, api, hooks, kept, passkeyLogin, pushable, pushed, pushOff, pushOn, setAcct, store } from "./net.js";
 
 const svg = (d, w) => `<svg viewBox="0 0 20 20"${w ? ` style="stroke-width:${w}"` : ""}><path d="${d}"/></svg>`;
 const I = {
@@ -171,22 +171,9 @@ export async function load({ round = 0 } = {}) {
     const d = await api(`/api/threads?${q$({ f, q, n: want, wait: 0 })}`);
     if (at != f + "\n" + q) return;
     const sent = new Map(d.list.map(t => [t.id, t])); // as the server has them, before moves on their way change the list
-    overlay(d.list, at, asked);
-    const was = current(), shown = new Map(threads.map(t => [t.id, t]));
-    // A preview already on screen stays while the server fetches it again (after a restart, before it has them back).
-    for (const t of d.list) {
-      const o = t.preview == null && shown.get(t.id);
-      if (o && o.preview != null && key(o.msgs.at(-1)) == key(t.msgs.at(-1))) t.preview = o.preview;
-    }
-    // New mail: conversations above the first one that was already here open up at the top of the list.
-    const top = shown.size ? d.list.findIndex(t => shown.has(t.id)) : -1, fresh = top > 0 ? d.list.slice(0, top).map(t => t.id) : [];
-    threads = d.list; more = d.more; ready = true; filling = !!d.pending && round < 3;
+    filling = !!d.pending && round < 3;
     if (filling) setTimeout(() => at == f + "\n" + q && load({ round: round + 1 }));
-    keep();
-    for (const id of checked) if (!byId(id)) checked.delete(id);
-    render(); moveRows(fresh, true); warmList();
-    const now = current();
-    if (was && now && now.count != was.count && !inDrafts()) showThread(now); // a new message arrived in the open conversation
+    showList(d, at, asked);
     return sent;
   } catch (e) {
     if (at != f + "\n" + q) return;
@@ -195,7 +182,30 @@ export async function load({ round = 0 } = {}) {
     if (!threads.length) $("#list").innerHTML = `<p class="quiet err">${esc(e.message)}</p>`; else toast(e.message, { err: true });
   }
 }
-const keep = () => { if (!q && want == 100) store.set("threads:" + f, { list: threads, more }); };
+// A list from the server on screen. asked: the ticket when it was asked for (0: earlier than anything done here).
+function showList(d, at, asked) {
+  overlay(d.list, at, asked);
+  const was = current(), shown = new Map(threads.map(t => [t.id, t]));
+  // A preview already on screen stays while the server fetches it again (after a restart, before it has them back).
+  for (const t of d.list) {
+    const o = t.preview == null && shown.get(t.id);
+    if (o && o.preview != null && key(o.msgs.at(-1)) == key(t.msgs.at(-1))) t.preview = o.preview;
+  }
+  // New mail: conversations above the first one that was already here open up at the top of the list.
+  const top = shown.size ? d.list.findIndex(t => shown.has(t.id)) : -1, fresh = top > 0 ? d.list.slice(0, top).map(t => t.id) : [];
+  threads = d.list; more = d.more; ready = true;
+  keep();
+  for (const id of checked) if (!byId(id)) checked.delete(id);
+  render(); moveRows(fresh, true); warmList();
+  const now = current();
+  if (was && now && now.count != was.count && !inDrafts()) showThread(now); // a new message arrived in the open conversation
+}
+// The Inbox a notification brought (net.js: pushed), if it's newer than the list here: shown before the server answers.
+async function fromPush() {
+  const a = acct, d = await pushed();
+  if (d && a == acct && f == "INBOX" && !q && want == 100 && d.at > (store.get("threads:INBOX")?.at || 0)) showList(d, f + "\n", 0);
+}
+const keep = () => { if (!q && want == 100) store.set("threads:" + f, { list: threads, more, at: Date.now() }); };
 // Moves this page made that a list from the server may not show yet: one asked for before the server had done the move
 // (a reload from live updates, previews coming in) would put an archived conversation back, or take an undone one away.
 // id → { at: the list it was in, gone, or back at i as t; done: the ticket when the server had it }. A list asked for
@@ -1189,12 +1199,12 @@ $("#accounts").onclick = e => {
 };
 
 // ---- live: the server watches the Inbox (IMAP IDLE) and tells this page when something changes ----
-let sock = null, sockTries = 0, sockIdle;
+let sock = null, sockTries = 0;
 let started = false; // the start (at the end of this file) found you signed in; until then nothing asks the server
 function live() {
   if (sock || !started || document.hidden || !$("#login").hidden || !window.WebSocket) return;
   const ws = sock = new WebSocket(`${location.protocol == "https:" ? "wss" : "ws"}://${location.host}/api/live`);
-  ws.onopen = () => (sockTries = 0);
+  ws.onopen = () => { if (sockTries) poll(); sockTries = 0; }; // back after losing it: what changed meanwhile came to no one
   ws.onmessage = e => {
     let m; try { m = JSON.parse(e.data); } catch { return; }
     if (m.type != "changed") return;
@@ -1202,14 +1212,16 @@ function live() {
     if (accounts.length > 1) loadAccounts();
   };
   ws.onclose = () => {
-    if (sock === ws) sock = null;
+    if (sock !== ws) return; // closed here on purpose
+    sock = null;
     if (!document.hidden && $("#login").hidden) setTimeout(live, Math.min(60_000, 1000 * 2 ** sockTries++));
   };
 }
+// Away: let the server rest (a phone stops the page anyway, and the connection can die without it knowing). Back: what
+// changed meanwhile came to no one, so look again at once, first at what a notification brought.
 document.addEventListener("visibilitychange", () => {
-  clearTimeout(sockIdle);
-  if (document.hidden) { sockIdle = setTimeout(() => sock?.close(), 2 * 60_000); return; } // let the server rest
-  if (!sock && $("#login").hidden) { live(); poll(); }
+  if (document.hidden) { sock?.close(); sock = null; }
+  else if ($("#login").hidden) { fromPush(); live(); poll(); }
 });
 
 // ---- devices and passkeys ----
@@ -1280,6 +1292,7 @@ const cachedF = store.get("folders"), cachedT = store.get("threads:" + f);
 if (cachedF) { ({ identities, limit, local } = cachedF); folders = cachedF.list; renderFolders(); }
 clear();
 if (cachedT) { threads = cachedT.list; more = cachedT.more; ready = true; render(); warmList(); }
+fromPush();
 // Nothing kept from last time (signing out clears it): ask first, so a signed-out start shows the sign-in screen
 // without requests that fail. Signed in, the cached folders are there and nothing waits for this.
 (cachedF ? Promise.resolve({}) : signedIn().catch(() => ({}))).then(auth => {
@@ -1310,3 +1323,5 @@ let ticks = 0;
 setInterval(() => { if (sock?.readyState == 1 && ++ticks % 5) return; poll(); }, 60_000); // live updates cover the Inbox; look around every 5 minutes anyway
 addEventListener("online", refresh);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+// A Home Screen app on iPhone or iPad (navigator.standalone is Apple's): its launches at / come straight here (sw.js).
+if (navigator.standalone && location.pathname == "/app") caches.open("minimail-page").then(c => c.put("/home-screen", new Response(""))).catch(() => {});

@@ -53,8 +53,14 @@ export const kept = {
       cur.onsuccess = () => { const c = cur.result; if (c && extra-- > 0) { os.delete(c.primaryKey); c.continue(); } };
     } catch {}
   },
-  async clear() { const d = await idb(); try { d && await done(d.transaction("msgs", "readwrite").objectStore("msgs").clear()); } catch {} },
+  async clear() {
+    await globalThis.caches?.delete(MAIL).catch(() => {});
+    const d = await idb(); try { d && await done(d.transaction("msgs", "readwrite").objectStore("msgs").clear()); } catch {}
+  },
 };
+// The Inbox as the service worker fetched it when a notification came (sw.js), with when it did (at).
+const MAIL = "minimail-mail";
+export const pushed = () => globalThis.caches?.match(`/inbox?a=${acct}`, { cacheName: MAIL }).then(r => r?.json()).catch(() => null);
 
 // GET without a body; POST with JSON, or FormData as it is. Errors carry the server's message.
 export async function api(path, body, { acct: a = acct } = {}) {
