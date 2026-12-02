@@ -157,10 +157,12 @@ function pickFolder(p) {
   $(".listpane").classList.remove("searching");
   const cached = store.get("threads:" + f);
   threads = cached?.list || []; more = !!cached?.more; ready = !!cached; filling = false;
-  clear(); renderFolders(); load();
+  clear(); renderFolders();
+  const loading = load();
   if (document.body.classList.contains("drawer")) closeDrawer();
   if (isPhone() && fromFolders) { history.pushState({ v: "list" }, ""); rooted = true; setView("list"); }
   $("#list").scrollTop = 0;
+  return loading;
 }
 
 // ---- the list of conversations ----
@@ -199,6 +201,7 @@ function showList(d, at, asked) {
   render(); moveRows(fresh, true); warmList();
   const now = current();
   if (was && now && now.count != was.count && !inDrafts()) showThread(now); // a new message arrived in the open conversation
+  toNotice();
 }
 // The Inbox a notification brought (net.js: pushed), if it's newer than the list here: shown before the server answers.
 async function fromPush() {
@@ -998,10 +1001,13 @@ async function toggleNotify() {
   store.set("notify", true); store.set("push", pushed); renderFolders();
   toast(pushed ? "Notifications on, even with minimail closed" : "Notifications on, while minimail is open");
 }
-async function notify(title, body) {
-  const opts = { body, icon: "/icon-192.png", badge: "/icon-192.png", tag: "minimail-new", renotify: true };
+// data: which mail opening it shows ({ a, uid }, as from sw.js), or none for the Inbox.
+async function notify(title, body, data = {}) {
+  const opts = { body, data, icon: "/icon-192.png", badge: "/icon-192.png", tag: "minimail-new", renotify: true };
   const reg = await navigator.serviceWorker?.getRegistration().catch(() => null);
-  if (reg) reg.showNotification(title, opts); else new Notification(title, opts);
+  if (reg) return reg.showNotification(title, opts); // opened: sw.js
+  const n = new Notification(title, opts);
+  n.onclick = () => { n.close(); focus(); openNotice(data); };
 }
 // You're looking at the mailbox: the notifications it showed (sw.js, notify above) have done their job, so they go, as
 // they would had you opened them. Not while signed out, and not while the page is only on screen behind another window.
@@ -1251,12 +1257,42 @@ async function loadAccounts() {
 }
 $("#accounts").onclick = e => {
   const b = e.target.closest("[data-acct]"); if (!b || Number(b.dataset.acct) == acct) return;
-  setAcct(Number(b.dataset.acct));
+  switchAcct(Number(b.dataset.acct));
+};
+function switchAcct(a) {
+  setAcct(a);
   for (const k in bodies) delete bodies[k];
   for (const k in got) delete got[k];
   unfolded.clear(); folders = []; renderFolders();
-  loadAccounts(); loadFolders().catch(() => {}); pickFolder("INBOX");
-};
+  loadAccounts(); loadFolders().catch(() => {});
+  return pickFolder("INBOX");
+}
+
+// ---- opening a notification: the conversation it's about, open ----
+// Which mail (sw.js, notify): its account and its uid in the Inbox. Kept until the Inbox here shows it (showList), and
+// given up on once a fresh Inbox doesn't (archived or deleted meanwhile): then the Inbox is what you see.
+let notice = null;
+function toNotice() {
+  if (!notice || notice.a != acct || f != "INBOX" || q) return false;
+  const { uid } = notice, t = threads.find(t => t.msgs.some(m => m.f == "INBOX" && m.uid == uid));
+  if (!t) return false;
+  notice = null;
+  if (sel != t.id || view != "thread") open(t.id);
+  return true;
+}
+async function openNotice({ a = acct, uid } = {}) {
+  if (!started) return;
+  closeMenus();
+  if (!$("#viewer").hidden) closeViewer();
+  notice = uid ? { a, uid } : null;
+  const loading = a != acct ? switchAcct(a) : f != "INBOX" || q ? pickFolder("INBOX") : null;
+  if (toNotice()) return;
+  if (!notice && isPhone() && view == "thread") back(); // a notification about several: the Inbox
+  await (loading || load());
+  notice = null;
+}
+navigator.serviceWorker?.addEventListener?.("message", e => { if (e.data?.type == "open") openNotice(e.data); });
+navigator.serviceWorker?.startMessages?.();
 
 // ---- live: the server watches the Inbox (IMAP IDLE) and tells this page when something changes ----
 let sock = null, sockTries = 0;
@@ -1346,13 +1382,20 @@ for (const el of $$("[data-icon]")) {
   el.innerHTML = I[el.dataset.icon];
   if (el.dataset.label) { el.setAttribute("aria-label", el.dataset.label); el.title = tip(el.dataset.label, el.dataset.key); }
 }
+// Opened from a notification with no mailbox open (sw.js): /app?a=…&uid=… names the mail to show.
+const asked = new URLSearchParams(location.search);
+if (asked.has("uid")) {
+  notice = { a: Number(asked.get("a")) || 0, uid: Number(asked.get("uid")) };
+  if (notice.a != acct) setAcct(notice.a);
+  history.replaceState(null, "", location.pathname);
+}
 if (isPhone()) { history.replaceState({ v: "folders" }, ""); history.pushState({ v: "list" }, ""); rooted = true; }
 else history.replaceState({ v: "list" }, "");
 setView("list");
 const cachedF = store.get("folders"), cachedT = store.get("threads:" + f);
 if (cachedF) { ({ identities, limit, local } = cachedF); folders = cachedF.list; renderFolders(); }
 clear();
-if (cachedT) { threads = cachedT.list; more = cachedT.more; ready = true; render(); warmList(); }
+if (cachedT) { threads = cachedT.list; more = cachedT.more; ready = true; render(); warmList(); toNotice(); }
 fromPush();
 // Nothing kept from last time (signing out clears it): ask first, so a signed-out start shows the sign-in screen
 // without requests that fail. Signed in, the cached folders are there and nothing waits for this.
@@ -1361,7 +1404,7 @@ fromPush();
   started = true;
   loadAccounts().then(() => { if (acct >= Math.max(1, accounts.length)) setAcct(0); });
   seenNotices();
-  loadFolders().then(load).then(() => { live(); offerBackups(); }).catch(e => {
+  loadFolders().then(load).then(() => { notice = null; live(); offerBackups(); }).catch(e => {
     if (e.message == "Sign in") return;
     if (!threads.length) $("#list").innerHTML = `<p class="quiet err">${e.offline ? "No connection" : `Can't reach the mailbox<br>${esc(e.message)}`}</p>`;
     offerBackups();
@@ -1378,8 +1421,9 @@ async function poll() {
   seenNotices();
   const after = folders.find(x => x.path == "INBOX")?.unseen ?? 0;
   if (pageNotify() && after > before && (document.hidden || !document.hasFocus())) {
-    const t = f == "INBOX" && threads.find(x => x.unread);
-    after - before == 1 && t ? notify(t.people[0] || "New message", t.subject || "") : notify(`${after - before} new messages`, "minimail");
+    const t = f == "INBOX" && !q && threads.find(x => x.unread), m = t && t.msgs.findLast(m => !m.seen && m.f == "INBOX");
+    after - before == 1 && t ? notify(t.people[0] || "New message", t.subject || "", m ? { a: acct, uid: m.uid } : {})
+      : notify(`${after - before} new messages`, "minimail");
   }
 }
 let ticks = 0;
