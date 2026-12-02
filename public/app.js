@@ -506,24 +506,30 @@ function renderBody(el, b, inThread) {
     ${hideQuotes ? ".gmail_quote,blockquote[type=cite]{display:none}" : ""}</style>${dark ? b.html : lightOnly(b.html)}`;
   // Newsletters are often laid out 600 px or more wide: on a narrow screen the mail is scaled down to fit
   // (to half size at most; past that it scrolls sideways inside its own box, never the page).
-  fr.onload = () => {
-    fr.style.visibility = ""; // fitted below before the next paint
-    const d = fr.contentDocument; if (!d) return;
-    let width = 0, natural = 0, lastH = 0, grew = 0;
-    const fit = () => {
-      const w = frame.clientWidth; if (!w) return;
-      if (w != width) { width = w; fr.style.width = w + "px"; fr.style.transform = ""; natural = d.documentElement.scrollWidth; }
-      const s = natural <= w + 1 ? 1 : natural * 0.5 <= w + 60 ? w / natural : 0.5; // a little under half is fine; much less, and it scrolls
-      fr.style.width = (s < 1 ? natural : w) + "px";
-      fr.style.transform = s < 1 ? `scale(${s})` : "";
-      const h = d.documentElement.scrollHeight;
-      if (h > lastH && h - lastH == grew) return; // it grows by the same step each time: it's following us
-      grew = h > lastH ? h - lastH : 0; lastH = h;
-      fr.style.height = h + "px";
-      sizer.style.height = Math.ceil(h * s) + "px"; sizer.style.width = (s < 1 ? Math.ceil(natural * s) : w) + "px";
-    };
-    fit(); new ResizeObserver(fit).observe(d.body); new ResizeObserver(fit).observe(frame);
+  // Fitted as soon as the mail's text is in, not at "load", which waits for every picture and font it asks for
+  // (seconds, for some): until then it showed as one cut line. Pictures that come later only make it taller.
+  let d, width = 0, natural = 0, lastH = 0, grew = 0;
+  const fit = () => {
+    const w = frame.clientWidth; if (!w) return;
+    if (w != width) { width = w; fr.style.width = w + "px"; fr.style.transform = ""; natural = d.documentElement.scrollWidth; }
+    const s = natural <= w + 1 ? 1 : natural * 0.5 <= w + 60 ? w / natural : 0.5; // a little under half is fine; much less, and it scrolls
+    fr.style.width = (s < 1 ? natural : w) + "px";
+    fr.style.transform = s < 1 ? `scale(${s})` : "";
+    const h = d.documentElement.scrollHeight;
+    if (h > lastH && h - lastH == grew) return; // it grows by the same step each time: it's following us
+    grew = h > lastH ? h - lastH : 0; lastH = h;
+    fr.style.height = h + "px";
+    sizer.style.height = Math.ceil(h * s) + "px"; sizer.style.width = (s < 1 ? Math.ceil(natural * s) : w) + "px";
   };
+  const start = () => {
+    if (d || !frame.isConnected) return;
+    const doc = fr.contentDocument; // the empty page the frame starts with doesn't count
+    if (!doc || doc.URL != "about:srcdoc" || doc.readyState == "loading" || !doc.body) return void requestAnimationFrame(start);
+    d = doc; fit(); fr.style.visibility = ""; // fitted before the next paint
+    new ResizeObserver(fit).observe(d.body); new ResizeObserver(fit).observe(frame);
+  };
+  fr.onload = () => { start(); if (d) { width = 0; fit(); } }; // pictures in: the mail may be wider now
+  requestAnimationFrame(start);
   el.append(frame);
   if (hideQuotes) el.insertAdjacentHTML("beforeend", '<button class="dots" data-q aria-label="Show quoted text" title="Show quoted text">···</button>');
 }
