@@ -22,6 +22,13 @@ const NAMES = { "\\Inbox": "Inbox", "\\Snoozed": "Snoozed", "\\Drafts": "Drafts"
 const ORDER = Object.keys(NAMES);
 const phoneMQ = matchMedia("(max-width: 700px)"), narrowMQ = matchMedia("(max-width: 1100px)"), mouseMQ = matchMedia("(hover: hover) and (pointer: fine)");
 export const isPhone = () => phoneMQ.matches;
+// On the Home Screen, minimail is an app, and an app doesn't zoom: a stray pinch left it all enlarged. Safari ignores the
+// viewport's user-scalable=no (since iOS 10, on the Home Screen too), so there its pinch is refused (gesture events are
+// Safari's); other browsers take the viewport's word. In a browser tab, zoom stays.
+const standalone = matchMedia("(display-mode: standalone)").matches;
+const noZoom = doc => standalone && doc.addEventListener("gesturestart", e => e.preventDefault());
+if (standalone) $("meta[name=viewport]").content += ", maximum-scale=1, user-scalable=no";
+noZoom(document);
 // Shortcut hints only where there's a mouse (and so probably a keyboard); the shortcuts themselves always work.
 const tip = (label, k) => label + (mouseMQ.matches && k ? ` (${k})` : "");
 // A button's insides with a word beside the icon (the reader's bars).
@@ -279,7 +286,7 @@ const ghosts = '<div class="ghosts" aria-hidden="true">' + [62, 48, 70, 55, 66, 
 function showMore() { want += 100; $("[data-cmd=more]") && ($("[data-cmd=more]").textContent = "Loading…"); load(); }
 function refresh() { return loadFolders().then(load).catch(() => {}); }
 
-// ---- selecting several conversations (x, shift-click, ⌘-click; on touch: Select in the long-press menu) ----
+// ---- selecting several conversations (x, shift-click, ⌘-click; on touch: hold one, then tap more) ----
 function renderSel() {
   $(".listpane").classList.toggle("selecting", checked.size > 0);
   if (!checked.size) return;
@@ -525,7 +532,7 @@ function renderBody(el, b, inThread) {
     if (d || !frame.isConnected) return;
     const doc = fr.contentDocument; // the empty page the frame starts with doesn't count
     if (!doc || doc.URL != "about:srcdoc" || doc.readyState == "loading" || !doc.body) return void requestAnimationFrame(start);
-    d = doc; fit(); fr.style.visibility = ""; // fitted before the next paint
+    d = doc; fit(); fr.style.visibility = ""; noZoom(d); // fitted before the next paint
     new ResizeObserver(fit).observe(d.body); new ResizeObserver(fit).observe(frame);
   };
   fr.onload = () => { start(); if (d) { width = 0; fit(); } }; // pictures in: the mail may be wider now
@@ -770,11 +777,11 @@ function undoMove(job) {
   for (const [, t] of back) settling.set(t.id, done);
   done.finally(() => { for (const [, t] of back) if (settling.get(t.id) == done) settling.delete(t.id); });
 }
-// Toggles act on the whole group: if any is unread, all become read (and likewise for stars).
-function toggle(kind, ids = targets()) {
+// Toggles act on the whole group: if any is unread, all become read (and likewise for stars). say: with Undo.
+function toggle(kind, ids = targets(), say = false) {
   const ts = ids.map(byId).filter(Boolean); if (!ts.length) return;
-  if (kind == "seen") act(ids, ts.some(t => t.unread) ? "seen" : "unseen");
-  else act(ids, ts.some(t => !t.flagged) ? "star" : "unstar");
+  if (kind == "seen") act(ids, ts.some(t => t.unread) ? "seen" : "unseen", null, { say });
+  else act(ids, ts.some(t => !t.flagged) ? "star" : "unstar", null, { say });
 }
 async function readAll() {
   for (const t of threads) { t.msgs.forEach(m => (m.seen = true)); t.unread = 0; }
@@ -799,7 +806,7 @@ async function reply(kind, m) {
 function menu(items, at) {
   items = items.filter(Boolean);
   const m = $("#menu"), sheet = isPhone() || (matchMedia("(pointer: coarse)").matches && narrowMQ.matches);
-  m.innerHTML = items.map((x, i) => x.head ? `<div class="h">${esc(x.head)}</div>` : `<button role="menuitem" data-i="${i}">${esc(x.label)}</button>`).join("");
+  m.innerHTML = items.map((x, i) => x.head ? `<div class="h">${esc(x.head)}</div>` : `<button role="menuitem${x.on != null ? "radio" : ""}" data-i="${i}"${x.on ? ' aria-checked="true"' : ""}>${esc(x.label)}</button>`).join("");
   m.className = sheet ? "sheet" : ""; m.hidden = false;
   cover(sheet);
   if (!sheet) place(m, at, { right: true });
@@ -826,11 +833,12 @@ export function closeMenus() {
 $("#catch").onclick = closeMenus;
 $("#scrim").onclick = closeDrawer;
 // ---- what you can do with conversations: one list for the menus, the command palette and the keys ----
-// run(ids, at): the conversations to act on, and where a menu or the time picker opens (none: the palette).
+// run(ids, at, say): the conversations to act on, where a menu or the time picker opens (none: the palette), and
+// whether a toggle offers Undo (a swipe does: nothing else shows it happened).
 const junk = () => f == path("\\Junk"), snoozed = () => f == path("\\Snoozed");
 const ACTIONS = {
-  star: { k: "s", label: ids => (ids.map(byId).every(t => t?.flagged) ? "Unstar" : "Star"), run: ids => toggle("star", ids), off: () => !starsOn() },
-  read: { k: "u", label: ids => (ids.map(byId).some(t => t?.unread) ? "Mark as read" : "Mark as unread"), run: ids => toggle("seen", ids) },
+  star: { k: "s", label: ids => (ids.map(byId).every(t => t?.flagged) ? "Unstar" : "Star"), run: (ids, at, say) => toggle("star", ids, say), off: () => !starsOn() },
+  read: { k: "u", label: ids => (ids.map(byId).some(t => t?.unread) ? "Mark as read" : "Mark as unread"), run: (ids, at, say) => toggle("seen", ids, say) },
   move: { k: "v", label: () => "Move to…", run: (ids, at) => moveTo(ids, at) },
   spam: { k: "!", label: () => (junk() ? "Not spam" : "Spam"), run: ids => act(ids, junk() ? "notspam" : "spam") },
   archive: { k: "e", label: () => "Archive", run: ids => act(ids, "archive"), off: () => inDrafts() || f == path("\\Archive") },
@@ -845,6 +853,7 @@ function moveTo(ids, at) {
   const list = folders.filter(x => x.path != f && x.use != "\\Drafts").map(x => ({ label: fname(x.path), run: () => act(ids, "move", x.path) }));
   at ? menu([{ head: "Move to" }, ...list], at) : palette(list, "Move to");
 }
+// Right-click on a conversation (a long press on touch selects it instead).
 function itemMenu(id, at) {
   const ids = checked.has(id) ? [...checked] : [id];
   if (!ids.some(byId)) return;
@@ -865,24 +874,23 @@ function threadMenu(at) {
   ], at);
 }
 // What the list's menu and the palette both offer.
-const general = () => [
+const general = at => [
   { label: "Mark all as read", run: readAll },
   { label: "Refresh", run: refresh },
   { label: "Signature…", run: editSignature },
   { label: notifyOn() ? "Turn off notifications" : "Turn on notifications", run: toggleNotify },
   { label: starsOn() ? "Turn off stars" : "Turn on stars", run: toggleStars },
+  !mouseMQ.matches && { label: "Swipe actions…", run: () => swipeMenu(at) },
   { label: "Keyboard shortcuts", k: "?", run: showHelp },
   !local && { label: "Devices and passkeys", run: openDevices },
   !local && { label: "Sign out", run: logout },
 ];
 function listMenu(at) {
-  const items = general().filter(x => x.run != showHelp || mouseMQ.matches); // shortcuts only where there's a keyboard
-  if (!mouseMQ.matches && threads.length) items.splice(2, 0, { label: "Select", run: () => toggleCheck(threads[0].id) });
-  menu(items, at);
+  menu(general(at).filter(x => x.run != showHelp || mouseMQ.matches), at); // shortcuts only where there's a keyboard
 }
 function selMenu(at) {
   const ids = [...checked];
-  menu([...["star", "move", "spam"].map(n => entry(n, ids, at)), { label: "Select all", run: () => { threads.forEach(t => checked.add(t.id)); render(); } }], at);
+  menu([...["star", "move", "spam", ...(ids.length == 1 ? ["snooze"] : [])].map(n => entry(n, ids, at)), { label: "Select all", run: () => { threads.forEach(t => checked.add(t.id)); render(); } }], at);
 }
 
 // ---- command palette (⌘K) and the list of shortcuts (?) ----
@@ -964,7 +972,7 @@ function toggleStars() {
 const notifyOn = () => !!store.get("notify") && "Notification" in window && Notification.permission == "granted";
 async function toggleNotify() {
   if (!("Notification" in window)) {
-    const ios = /iPhone|iPad/.test(navigator.userAgent) && !matchMedia("(display-mode: standalone)").matches;
+    const ios = /iPhone|iPad/.test(navigator.userAgent) && !standalone;
     return toast(ios ? "On iPhone and iPad, add minimail to the Home Screen first, then turn notifications on there" : "This browser can't show notifications", { err: true, ms: 7000 });
   }
   if (notifyOn()) {
@@ -998,22 +1006,36 @@ async function logout() {
   } catch (e) { toast(e.message, { err: true }); }
 }
 
-// ---- touch: swipe a conversation (left archives, right toggles read), hold it for more, pull the list to refresh ----
+// ---- touch: swipe a conversation (each way does what you chose), hold it to select, pull the list to refresh ----
+// What a swipe can do, and what each way does unless you choose otherwise ("left": the finger moves left).
+const SWIPES = { archive: "Archive", trash: "Delete", read: "Read / unread", star: "Star", spam: "Spam", none: "Nothing" };
+const swipes = () => ({ left: "archive", right: "read", ...store.get("swipe") });
+// Here, in this folder: where there's no archiving (Archive, Drafts) archiving deletes; nothing is deleted for good
+// by a swipe (in Trash); a draft can only be deleted.
+function swipeAct(side) {
+  let n = swipes()[side];
+  if (n == "archive" && ACTIONS.archive.off()) n = "trash";
+  if ((n == "trash" && f == path("\\Trash")) || (inDrafts() && n != "trash")) return null;
+  return ACTIONS[n] && !ACTIONS[n].off?.() ? n : null;
+}
+function swipeMenu(at) {
+  const now = swipes();
+  menu(["left", "right"].flatMap(side => [{ head: `Swipe ${side}` }, ...Object.entries(SWIPES).filter(([n]) => n != "star" || starsOn())
+    .map(([n, label]) => ({ label, on: now[side] == n, run: () => { store.set("swipe", { ...now, [side]: n }); toast(`Swipe ${side}: ${label}`); } }))]),
+  at || $("[data-cmd=listmenu]"));
+}
 let swallowClick = false;
 (() => {
   const list = $("#list"), ptr = $("#ptr");
-  let sx = 0, sy = 0, mode = null, it = null, dx = 0, pull = 0, timer = 0;
-  const actions = () => {
-    const trash = f == path("\\Trash"), drafts = inDrafts(), archive = f == path("\\Archive");
-    return { left: trash ? null : drafts || archive ? "trash" : "archive", right: drafts ? null : "read" };
-  };
+  let sx = 0, sy = 0, mode = null, it = null, dx = 0, pull = 0, timer = 0, a = {};
   const reset = (el, animate) => { const b = el?.querySelector(".ib"); if (!b) return; b.style.transition = animate ? "transform 180ms" : ""; b.style.transform = ""; el.classList.remove("armed"); setTimeout(() => el.querySelector(".swipe")?.remove(), animate ? 180 : 0); };
+  const press = id => { clearTimeout(timer); mode = "press"; swallowClick = true; navigator.vibrate?.(10); toggleCheck(id); };
   list.addEventListener("touchstart", e => {
     clearTimeout(timer); mode = null; dx = 0; pull = 0;
     if (e.touches.length != 1) return (mode = "none");
     sx = e.touches[0].clientX; sy = e.touches[0].clientY;
     it = e.target.closest(".item");
-    if (it) timer = setTimeout(() => { if (mode) return; mode = "press"; swallowClick = true; navigator.vibrate?.(10); itemMenu(it.dataset.id, { x: sx, y: sy }); }, 500);
+    if (it) timer = setTimeout(() => mode || press(it.dataset.id), 500);
   }, { passive: true });
   list.addEventListener("touchmove", e => {
     if (mode == "none" || mode == "press" || mode == "scroll") return;
@@ -1021,17 +1043,17 @@ let swallowClick = false;
     if (!mode) {
       if (Math.hypot(x, y) < 8) return;
       clearTimeout(timer);
-      const a = actions();
+      a = { left: swipeAct("left"), right: swipeAct("right") };
       mode = it && !checked.size && sx > 24 && Math.abs(x) > Math.abs(y) * 1.3 && (x < 0 ? a.left : a.right) ? "swipe"
         : y > 0 && list.scrollTop <= 0 ? "pull" : "scroll";
       if (mode == "swipe") {
-        const t = byId(it.dataset.id), left = a.left == "trash" ? "Delete" : "Archive";
-        it.insertAdjacentHTML("afterbegin", `<div class="swipe"><span class="l">${t?.unread ? "Read" : "Unread"}</span><span class="r">${left}</span></div>`);
+        const label = n => n ? esc(ACTIONS[n].label([it.dataset.id])) : "";
+        it.insertAdjacentHTML("afterbegin", `<div class="swipe"><span class="l">${label(a.right)}</span><span class="r">${label(a.left)}</span></div>`);
       }
     }
     if (mode == "swipe") {
       e.preventDefault();
-      const a = actions(); dx = x < 0 ? (a.left ? x : 0) : (a.right ? x : 0);
+      dx = x < 0 ? (a.left ? x : 0) : (a.right ? x : 0);
       it.querySelector(".ib").style.transform = `translateX(${dx}px)`;
       const sw = it.querySelector(".swipe"); sw.className = "swipe " + (dx < 0 ? "r" : "l");
       it.classList.toggle("armed", Math.abs(dx) > Math.min(120, it.offsetWidth * 0.3));
@@ -1045,13 +1067,13 @@ let swallowClick = false;
   const end = cancelled => {
     clearTimeout(timer);
     if (mode == "swipe" && it) {
-      const id = it.dataset.id, armed = it.classList.contains("armed") && !cancelled, el = it, a = actions();
-      if (armed && dx < 0) {
-        const b = el.querySelector(".ib"); b.style.transition = "transform 180ms"; b.style.transform = "translateX(-110%)";
-        setTimeout(() => act([id], a.left), 170);
+      const id = it.dataset.id, armed = it.classList.contains("armed") && !cancelled, el = it, n = dx < 0 ? a.left : a.right;
+      if (armed && ["archive", "trash", "spam"].includes(n)) { // it leaves the list: it goes on out the way it was swiped
+        const b = el.querySelector(".ib"); b.style.transition = "transform 180ms"; b.style.transform = `translateX(${dx < 0 ? -110 : 110}%)`;
+        setTimeout(() => ACTIONS[n].run([id]), 170);
       } else {
         reset(el, true);
-        if (armed) { const t = byId(id); act([id], t?.unread ? "seen" : "unseen", null, { say: true }); }
+        if (armed) ACTIONS[n].run([id], null, true);
       }
     }
     if (mode == "pull") {
@@ -1067,8 +1089,8 @@ let swallowClick = false;
   list.addEventListener("contextmenu", e => {
     const el = e.target.closest(".item"); if (!el) return;
     e.preventDefault();
-    if (mode == "press") return; // the long press already opened it
-    clearTimeout(timer); if (e.pointerType == "touch" || mode !== null) { mode = "press"; swallowClick = true; }
+    if (mode == "press") return; // the long press already selected it
+    if (e.pointerType == "touch" || mode !== null) return press(el.dataset.id); // Android says a long press this way
     itemMenu(el.dataset.id, { x: e.clientX, y: e.clientY });
   });
 })();

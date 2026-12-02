@@ -121,7 +121,7 @@ Search looks in the subject, sender, recipients and body. Try `in:all from:anna 
 <details>
 <summary><a name="on-a-phone-or-tablet"></a>Phone gestures and notifications</summary>
 
-In the inbox, swipe left to archive or right to toggle read status. Hold a conversation for more actions. Pull down to refresh. The back gesture or Android back button takes you from the reader to the list, then to folders.
+In the inbox, swipe left to archive or right to toggle read status, or choose what each way does under **Swipe actions…** in the list's menu. Hold a conversation to select it, then tap others to act on them together. Pull down to refresh. On the Home Screen, minimail doesn't zoom. The back gesture or Android back button takes you from the reader to the list, then to folders.
 
 Turn on notifications in **Settings** to see new mail and the unread badge even when minimail is closed. On iPhone and iPad, add minimail to the Home Screen first (iOS or iPadOS 16.4 or newer).
 
