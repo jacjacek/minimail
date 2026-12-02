@@ -459,6 +459,9 @@ export function fitNames(root) {
     s.textContent = full.slice(0, lo).trimEnd() + "…";
   }
 }
+// Mail is always shown on white paper, so its own dark-mode styles (light text for a dark background) must never apply:
+// the frame would otherwise follow the system's dark setting and paint pale text on white. An unknown value never matches.
+const lightOnly = html => html.replace(/prefers-color-scheme\s*:\s*dark/gi, "prefers-color-scheme: never");
 // Plain text: links, and the quoted history at the end folded behind "···".
 function renderBody(el, b, inThread) {
   const k = key(b);
@@ -477,8 +480,8 @@ function renderBody(el, b, inThread) {
   fr.sandbox = "allow-same-origin allow-popups allow-popups-to-escape-sandbox";
   fr.referrerPolicy = "no-referrer";
   fr.srcdoc = `<meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:${allow}; style-src 'unsafe-inline'${allow}; font-src data:${allow}">
-    <base target="_blank"><style>body{margin:0;padding:20px;font:14px/1.5 -apple-system,sans-serif;color:#262626;overflow-wrap:break-word}img{max-width:100%;height:auto}@media(max-width:520px){body{padding:12px}}
-    ${hideQuotes ? ".gmail_quote,blockquote[type=cite]{display:none}" : ""}</style>${b.html}`;
+    <base target="_blank"><style>:root{color-scheme:light only!important}body{margin:0;padding:20px;font:14px/1.5 -apple-system,sans-serif;color:#262626;overflow-wrap:break-word}img{max-width:100%;height:auto}@media(max-width:520px){body{padding:12px}}
+    ${hideQuotes ? ".gmail_quote,blockquote[type=cite]{display:none}" : ""}</style>${lightOnly(b.html)}`;
   // Newsletters are often laid out 600 px or more wide: on a narrow screen the mail is scaled down to fit
   // (to half size at most; past that it scrolls sideways inside its own box, never the page).
   fr.onload = () => {
