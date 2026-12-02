@@ -498,6 +498,7 @@ function renderBody(el, b, inThread) {
   frame.className = "frame" + (dark ? " dark" : ""); frame.append(sizer); sizer.append(fr);
   fr.sandbox = "allow-same-origin allow-popups allow-popups-to-escape-sandbox";
   fr.referrerPolicy = "no-referrer";
+  fr.style.visibility = "hidden"; // until the mail is in: Safari paints the empty frame white first, a flash on the dark page
   fr.srcdoc = `<meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:${allow}; style-src 'unsafe-inline'${allow}; font-src data:${allow}">
     <base target="_blank"><style>${dark ? ":root{color-scheme:dark;background:#111}body{padding:4px 0;color:#e0e0e0}a{color:#e0e0e0}"
       : ":root{color-scheme:light only!important}body{padding:20px;color:#262626}@media(max-width:520px){body{padding:12px}}"}
@@ -506,6 +507,7 @@ function renderBody(el, b, inThread) {
   // Newsletters are often laid out 600 px or more wide: on a narrow screen the mail is scaled down to fit
   // (to half size at most; past that it scrolls sideways inside its own box, never the page).
   fr.onload = () => {
+    fr.style.visibility = ""; // fitted below before the next paint
     const d = fr.contentDocument; if (!d) return;
     let width = 0, natural = 0, lastH = 0, grew = 0;
     const fit = () => {
