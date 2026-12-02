@@ -442,7 +442,7 @@ async function paint(t, m) {
   const imgs = b.attachments.filter(a => a.view && a.type.startsWith("image/"));
   const files = b.attachments.filter(a => !imgs.includes(a));
   const url = (a, view) => `/api/att?${q$({ f: b.f, uid: b.uid, i: a.i, a: acct })}${view ? "&view" : ""}`;
-  el.innerHTML = `${head}<div class="mto"><span>to ${to || "—"}</span>${b.unsubscribe ? '<button data-unsub>Unsubscribe</button>' : ""}</div>${inviteCard(b)}
+  el.innerHTML = `${head}<div class="mto"><span>to ${to || "—"}</span>${b.html && darkMQ.matches ? `<button data-paper>${onDark(b) ? "Show on white" : "Show on dark"}</button>` : ""}${b.unsubscribe ? '<button data-unsub>Unsubscribe</button>' : ""}</div>${inviteCard(b)}
     <div class="atts">${imgs.map(a => `<a class="chip" href="${url(a, 1)}" data-image title="${esc(a.name)}"><img src="${url(a, 1)}" alt="" loading="lazy">`
       + `${fileName(a.name)}<span class="sz">${size(a.size)}</span></a>`).join("")}${files.map(a => `<a class="chip" href="${url(a, a.view)}" title="${esc(a.name)}" ${a.view ? 'target="_blank"' : "download"}>`
       + `${I.clip}${fileName(a.name)}<span class="sz">${size(a.size)}</span></a>`).join("")}</div><div class="bd"></div>
@@ -459,8 +459,27 @@ export function fitNames(root) {
     s.textContent = full.slice(0, lo).trimEnd() + "…";
   }
 }
-// Mail is always shown on white paper, so its own dark-mode styles (light text for a dark background) must never apply:
-// the frame would otherwise follow the system's dark setting and paint pale text on white. An unknown value never matches.
+// ---- a mail on the dark page or on white paper ----
+// In dark mode a mail goes on the dark page when it's made for that: it has dark styles of its own, or it sets no colours
+// at all (its text is then ours). One that paints its own colours was made for white and gets white paper, where its dark
+// styles must not apply (pale text on white): an unknown value never matches. Either can be swapped on the mail itself,
+// and the choice is kept for whoever sent it.
+const darkMQ = matchMedia("(prefers-color-scheme: dark)");
+const knowsDark = html => /prefers-color-scheme\s*:\s*dark|color-scheme\s*:[^;}"'>]*\bdark|<meta[^>]*color-scheme[^>]*\bdark/i.test(html);
+const paints = html => /(?:^|[\s;"'{])(?:background(?:-color|-image)?|color)\s*:|\b(?:bg)?color\s*=|\bbackground\s*=/i.test(html);
+const sender = b => (b.from?.address || "").toLowerCase();
+const onDark = b => {
+  if (!b.html || !darkMQ.matches) return false;
+  const kept = (store.get("paper") || {})[sender(b)];
+  return kept ? kept == "dark" : knowsDark(b.html) || !paints(b.html);
+};
+function swapPaper(t, b) {
+  const papers = store.get("paper") || {}, to = onDark(b) ? "light" : "dark", auto = knowsDark(b.html) || !paints(b.html) ? "dark" : "light";
+  if (to == auto) delete papers[sender(b)]; else papers[sender(b)] = to; // the usual choice again: nothing to keep
+  store.set("paper", papers);
+  for (const m of t.msgs) if (got[key(m)] && sender(got[key(m)]) == sender(b)) paint(t, m);
+}
+darkMQ.addEventListener("change", () => { const t = current(); if (t) t.msgs.forEach(m => paint(t, m)); });
 const lightOnly = html => html.replace(/prefers-color-scheme\s*:\s*dark/gi, "prefers-color-scheme: never");
 // Plain text: links, and the quoted history at the end folded behind "···".
 function renderBody(el, b, inThread) {
@@ -473,15 +492,17 @@ function renderBody(el, b, inThread) {
   }
   // Mail HTML runs in a sandbox: no scripts, no referrer. Its images, styles and fonts come from wherever it says.
   const allow = " https: http:";
-  const hideQuotes = inThread && !quotes.has(k) && /gmail_quote|type="?cite/i.test(b.html);
+  const hideQuotes = inThread && !quotes.has(k) && /gmail_quote|type="?cite/i.test(b.html), dark = onDark(b);
   el.innerHTML = "";
   const frame = document.createElement("div"), sizer = document.createElement("div"), fr = document.createElement("iframe");
-  frame.className = "frame"; frame.append(sizer); sizer.append(fr);
+  frame.className = "frame" + (dark ? " dark" : ""); frame.append(sizer); sizer.append(fr);
   fr.sandbox = "allow-same-origin allow-popups allow-popups-to-escape-sandbox";
   fr.referrerPolicy = "no-referrer";
   fr.srcdoc = `<meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:${allow}; style-src 'unsafe-inline'${allow}; font-src data:${allow}">
-    <base target="_blank"><style>:root{color-scheme:light only!important}body{margin:0;padding:20px;font:14px/1.5 -apple-system,sans-serif;color:#262626;overflow-wrap:break-word}img{max-width:100%;height:auto}@media(max-width:520px){body{padding:12px}}
-    ${hideQuotes ? ".gmail_quote,blockquote[type=cite]{display:none}" : ""}</style>${lightOnly(b.html)}`;
+    <base target="_blank"><style>${dark ? ":root{color-scheme:dark;background:#111}body{padding:4px 0;color:#e0e0e0}a{color:#e0e0e0}"
+      : ":root{color-scheme:light only!important}body{padding:20px;color:#262626}@media(max-width:520px){body{padding:12px}}"}
+    body{margin:0;font:14px/1.5 -apple-system,sans-serif;overflow-wrap:break-word}img{max-width:100%;height:auto}
+    ${hideQuotes ? ".gmail_quote,blockquote[type=cite]{display:none}" : ""}</style>${dark ? b.html : lightOnly(b.html)}`;
   // Newsletters are often laid out 600 px or more wide: on a narrow screen the mail is scaled down to fit
   // (to half size at most; past that it scrolls sideways inside its own box, never the page).
   fr.onload = () => {
@@ -1084,6 +1105,7 @@ $("#reader").onclick = e => {
     return paint(t, m);
   }
   if (e.target.closest("[data-unsub]") && b) return unsubscribe(b);
+  if (e.target.closest("[data-paper]") && b) return swapPaper(t, b);
   const rs = e.target.closest("[data-rsvp]"); if (rs && b) return rsvp(b, rs.dataset.rsvp == "accept");
   const mr = e.target.closest("[data-mr]"); if (mr) return reply(mr.dataset.mr, m);
   const r = e.target.closest("[data-r]"), a = e.target.closest("[data-act]");
