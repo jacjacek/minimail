@@ -135,3 +135,42 @@ export function credJSON(c) {
   }
   return out;
 }
+
+// ---- a mail's colours, made for white, turned for the dark page (app.js) ----
+// Colours are [r, g, b, a] (0–255, alpha 0–1). Only lightness changes: a red stays red, a blue link a lighter blue.
+export const rgba = s => { const m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/.exec(s || "");
+  return m ? [+m[1], +m[2], +m[3], m[4] == null ? 1 : m[4].endsWith("%") ? parseFloat(m[4]) / 100 : +m[4]] : null; };
+export const css = ([r, g, b, a]) => a < 1 ? `rgba(${r}, ${g}, ${b}, ${+a.toFixed(3)})` : `rgb(${r}, ${g}, ${b})`;
+const lin = v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+export const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+export const contrast = (x, y) => { const a = lum(x), b = lum(y); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); };
+function hsl([r, g, b]) {
+  r /= 255; g /= 255; b /= 255;
+  const hi = Math.max(r, g, b), lo = Math.min(r, g, b), l = (hi + lo) / 2, d = hi - lo;
+  if (!d) return [0, 0, l];
+  const s = d / (1 - Math.abs(2 * l - 1)), h = hi == r ? ((g - b) / d + 6) % 6 : hi == g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [h * 60, s, l];
+}
+function rgb([h, s, l]) {
+  const c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs((h / 60) % 2 - 1)), m = l - c / 2, i = Math.floor(h / 60) % 6;
+  const [r, g, b] = [[c, x, 0], [x, c, 0], [0, c, x], [0, x, c], [x, 0, c], [c, 0, x]][i];
+  return [r, g, b].map(v => Math.round((v + m) * 255));
+}
+// Blended over what's under it (for a see-through background).
+export const over = (top, under) => top[3] >= 1 ? top : [0, 1, 2].map(i => Math.round(top[i] * top[3] + under[i] * (1 - top[3]))).concat(1);
+// A light background (or border) goes dark, the lighter the darker: white is the page's own black. A strong colour of middle
+// lightness (a yellow button) and anything already dark stay as they are.
+export function darkBg(c) {
+  const [h, s, l] = hsl(c);
+  if (lum(c) < 0.3 || (s >= 0.5 && l <= 0.65)) return c;
+  return [...rgb([h, s * Math.min(1, (1 - l) * 4), 0.065 + (1 - l) * 0.45]), c[3]]; // a near-white tint stays a hint of its colour, not brown
+}
+// Text that doesn't read on a dark background turns light, as dark as it was (black text is the page's own light grey),
+// then lighter still if it needs to; text that reads already, or sits on a light background, stays as it is.
+export function readableOn(c, bg) {
+  if (contrast(c, bg) >= 4.5 || lum(bg) > 0.2) return c;
+  let [h, s, l] = hsl(c), out;
+  l = Math.max(l, 0.88 - l * 0.4); out = [...rgb([h, s, l]), c[3]];
+  while (l < 0.94 && contrast(out, bg) < 4.5) out = [...rgb([h, s, l = Math.min(0.94, l + 0.04)]), c[3]];
+  return out;
+}

@@ -1,6 +1,6 @@
 // The page's own logic (public/lib.js): quoting, replies, dates, matching. Dates are built in local time.
 import { describe, expect, test } from "bun:test";
-import { answer, b64, cycle, day, esc, eventSpan, eventTime, fuzzy, linkify, others, quickTimes, size, splitQuote, token, when } from "../public/lib.js";
+import { answer, b64, contrast, cycle, darkBg, day, esc, eventSpan, eventTime, fuzzy, linkify, others, quickTimes, readableOn, rgba, size, splitQuote, token, when } from "../public/lib.js";
 
 describe("reading", () => {
   test("quoted history at the end folds away, with its 'On …, someone wrote:'", () => {
@@ -87,4 +87,29 @@ test("small things: matching commands, the address being typed, sizes, arrows, b
   expect([size(900), size(2048), size(1.5 * 1048576)]).toEqual(["900 B", "2 KB", "1.5 MB"]);
   expect([cycle(0, -1, 3), cycle(2, 1, 3), cycle(0, 1, 0)]).toEqual([2, 0, 0]);
   expect(b64.enc(b64.dec("AQID_-8"))).toBe("AQID_-8");
+});
+
+describe("mail on the dark page", () => {
+  const page = [17, 17, 17, 1];
+  test("light backgrounds go dark, white as dark as the page; strong colours and dark ones stay", () => {
+    expect(darkBg([255, 255, 255, 1])).toEqual(page);
+    expect(darkBg([244, 244, 244, 1])[0]).toBeLessThan(30);
+    expect(darkBg([255, 204, 0, 1])).toEqual([255, 204, 0, 1]); // a yellow button
+    expect(darkBg([26, 115, 232, 1])).toEqual([26, 115, 232, 1]);
+    expect(darkBg([43, 42, 39, 1])).toEqual([43, 42, 39, 1]);
+    expect(darkBg([255, 255, 255, 0.5])).toEqual([17, 17, 17, 0.5]);
+  });
+  test("text that wouldn't read on it turns light, keeping its colour; text that reads stays", () => {
+    expect(readableOn([0, 0, 0, 1], page)).toEqual([224, 224, 224, 1]);
+    const red = readableOn([204, 0, 0, 1], page);
+    expect(contrast(red, page)).toBeGreaterThanOrEqual(4.5);
+    expect(red[0]).toBeGreaterThan(red[1]); // still red
+    expect(readableOn([224, 224, 224, 1], page)).toEqual([224, 224, 224, 1]);
+    expect(readableOn([0, 0, 0, 1], [255, 204, 0, 1])).toEqual([0, 0, 0, 1]); // on a light background it's left alone
+  });
+  test("computed colours are read", () => {
+    expect(rgba("rgb(1, 2, 3)")).toEqual([1, 2, 3, 1]);
+    expect(rgba("rgba(1, 2, 3, 0.5)")).toEqual([1, 2, 3, 0.5]);
+    expect(rgba("color(srgb 1 0 0)")).toBeNull();
+  });
 });
