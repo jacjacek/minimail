@@ -1,6 +1,6 @@
 // Service worker: makes minimail installable, keeps the page and its scripts for starts without a connection, and
 // shows notifications. A push carries nothing (see src/push.ts), so the worker asks minimail what's new and shows that.
-// Then it fetches the Inbox, so opening the notification shows the new mail at once.
+// Then it fetches the Inbox, so opening the notification shows the new mail at once: the conversation it names, open.
 const PAGE = "minimail-page", MAIL = "minimail-mail", HOME = "/home-screen", FILES = ["/app", "/app.js", "/compose.js", "/lib.js", "/net.js"];
 self.addEventListener("install", e => e.waitUntil((async () => {
   const cache = await caches.open(PAGE);
@@ -26,7 +26,7 @@ self.addEventListener("fetch", e => {
 });
 
 self.addEventListener("push", e => e.waitUntil((async () => {
-  let title = "New mail", body = "", d;
+  let title = "New mail", body = "", data = {}, d;
   try {
     const r = await fetch("/api/notify", { credentials: "same-origin" });
     if (r.ok) {
@@ -34,11 +34,12 @@ self.addEventListener("push", e => e.waitUntil((async () => {
       if (m) {
         title = (m.from?.name || m.from?.address || "New mail") + (m.account ? ` · ${m.account}` : "");
         body = (m.subject || "(no subject)") + (d.count > 1 ? `\n${d.count} unread` : "");
+        data = { a: m.a || 0, uid: m.uid }; // which mail opening it shows (app.js: openNotice)
       }
       if (self.navigator.setAppBadge) self.navigator.setAppBadge(d.count || 0).catch(() => {});
     }
   } catch {}
-  await self.registration.showNotification(title, { body, tag: "minimail", renotify: true, icon: "/icon-192.png" });
+  await self.registration.showNotification(title, { body, data, tag: "minimail", renotify: true, icon: "/icon-192.png" });
   for (const a of new Set((d?.latest || []).map(m => m.a || 0))) await inbox(a).catch(() => {});
 })()));
 
@@ -48,10 +49,14 @@ async function inbox(a) {
   if (r.ok) await (await caches.open(MAIL)).put(`/inbox?a=${a}`, new Response(JSON.stringify({ ...(await r.json()), at: Date.now() })));
 }
 
+// Opened: the mail it names, in the mailbox already open (told so, app.js: openNotice) or in a new one (/app?a=…&uid=…).
 self.addEventListener("notificationclick", e => {
   e.notification.close();
+  const { a = 0, uid } = e.notification.data || {};
   e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(list => {
     const mailbox = list.find(client => new URL(client.url).pathname == "/app");
-    return mailbox ? mailbox.focus() : self.clients.openWindow("/app");
+    if (!mailbox) return self.clients.openWindow(uid ? `/app?a=${a}&uid=${uid}` : "/app");
+    mailbox.postMessage({ type: "open", a, uid });
+    return mailbox.focus();
   }));
 });
