@@ -87,7 +87,7 @@ svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width:
 #fab { position: absolute; z-index: 4; right: 16px; bottom: calc(16px + var(--sab)); height: 44px; padding: 0 20px 0 16px; display: flex; align-items: center; gap: 8px;
   border-radius: 999px; background: var(--popup); color: var(--text); box-shadow: var(--shadow); font-size: 15px; font-weight: 600; transition: background 140ms; }
 @media (hover: hover) { #fab:hover { background: color-mix(in srgb, var(--popup) 92%, var(--text)); } }
-#fab svg { width: 18px; height: 18px; stroke-width: 1.8; }
+#fab svg { display: block; width: 18px; height: 18px; stroke-width: 1.8; } /* block, or it sits on the baseline, above the middle */
 .listpane.selecting #fab { display: none; }
 .item { position: relative; border-radius: var(--r); color: var(--muted); cursor: default; overflow: hidden; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .ib { position: relative; padding: 7px 9px; border-radius: var(--r); background: var(--bg); }
