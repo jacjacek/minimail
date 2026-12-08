@@ -2,7 +2,7 @@
 // (send later, snooze), live updates and push. The host gives it a Store and a way to be woken up later.
 import { route } from "./api";
 import { createAuth, type Who } from "./auth";
-import { createMailbox, SNOOZED, type Config, type Item, type Mailbox, type Moved, type PreviewStore } from "./core";
+import { createMailbox, SNOOZED, type Config, type Item, type Mailbox, type Moved, type PreviewStore, type Rescue } from "./core";
 import { fail, json, jsonBody } from "./http";
 import { createPush } from "./push";
 import type { Host } from "./store";
@@ -11,7 +11,7 @@ export type Env = Record<string, string | undefined>;
 type Job = { id: string; at: number; a: number; tries?: number; error?: string }
   & ({ kind: "send"; mid: string } | { kind: "unsnooze"; folder: string; moved: Moved[] });
 
-const CHECK_EVERY = 2 * 60_000; // how often to look for new mail while some device wants push notifications
+const CHECK_EVERY = 2 * 60_000; // how often to look for new mail while some device wants push notifications, or in Spam
 const FIELDS = ["EMAIL", "PASSWORD", "FROM", "ALIASES", "NAME", "IMAP_HOST", "IMAP_PORT", "SMTP_HOST", "SMTP_PORT"] as const;
 
 // Account 1 is EMAIL, PASSWORD, …; account 2 is EMAIL_2, PASSWORD_2, … and so on up to 9.
@@ -66,9 +66,12 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
   async function cancelSend(a: number, mid: string) {
     for (const j of await jobs()) if (j.kind == "send" && j.mid == mid && j.a == a) await dropJob(j);
   }
+  // Keep mail out of Spam (a switch in the list's menu): every look brings back what the spam filter put there.
+  const rescuing = async () => !!(await store.get<boolean>("spam:keep"));
+  const looking = async () => (await rescuing()) || (await push.count()) > 0;
   async function plan() {
     const times = (await jobs()).map(j => j.at);
-    if (await push.count()) times.push((await store.get<number>("check:next")) || Date.now());
+    if (await looking()) times.push((await store.get<number>("check:next")) || Date.now());
     if (times.length) await host.wakeAt(Math.max(Date.now() + 1000, Math.min(...times)));
   }
   async function run(j: Job) {
@@ -89,25 +92,33 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
       else await saveJob({ ...j, tries, error: e.message, at: Date.now() + tries * 5 * 60_000 });
     }
   }
-  // New mail since the last look, per account: wake the devices that asked for notifications.
+  // New mail since the last look, per account: first what the spam filter put in Spam goes back to the Inbox (if you
+  // asked for that), then the devices that asked for notifications hear of what's new in the Inbox.
   async function check() {
     let fresh = 0;
+    const rescue = await rescuing(), devices = await push.count();
     for (const [a, mb] of accounts.entries()) {
       try {
+        if (rescue) {
+          const { moved, ...at } = await mb.rescue(await store.get<Rescue>(`rescue:${a}`));
+          await store.put(`rescue:${a}`, at);
+          if (moved) tell({ type: "changed", a, kind: "rescued" });
+        }
+        if (!devices) continue;
         const last = await store.get<number>(`check:top:${a}`);
         const u = await mb.unread(last ?? Number.MAX_SAFE_INTEGER);
         if (last !== undefined) fresh += u.fresh;
         if (u.top != last) await store.put(`check:top:${a}`, u.top);
       } catch (e: any) { console.error("check:", e.message); }
     }
-    if (fresh) await push.notify((await store.get<string>("site:origin")) || "mailto:minimail@localhost");
+    if (fresh && devices) await push.notify((await store.get<string>("site:origin")) || "mailto:minimail@localhost");
   }
   let waking: Promise<void> | undefined;
   function wake() {
     return (waking ??= (async () => {
       try {
         for (const j of await jobs()) if (j.at <= Date.now()) await run(j);
-        if (await push.count() && ((await store.get<number>("check:next")) || 0) <= Date.now()) {
+        if (await looking() && ((await store.get<number>("check:next")) || 0) <= Date.now()) {
           await store.put("check:next", Date.now() + CHECK_EVERY);
           await check();
         }
@@ -154,7 +165,15 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
           const inbox = (await m.folders().catch(() => [])).find(x => x.use == "\\Inbox");
           return { a: i, name: m.name, email: m.email, unseen: inbox?.unseen || 0 };
         }));
-        return json({ list });
+        return json({ list, keepOutOfSpam: await rescuing() });
+      }
+      if (post && path == "/api/spam") { // { keep }: keep mail out of Spam, or let the spam filter have its way again
+        const keep = !!(await jsonBody(req)).keep;
+        await store.put("spam:keep", keep);
+        // Off: forget where Spam was up to, so turning it on again starts from then (what's in Spam by then stays).
+        if (!keep) for (const [k, r] of await store.list<Rescue>("rescue:")) await store.put(k, { done: r.done || [] });
+        else await soon();
+        return json({ ok: true, keep });
       }
       if (post && path == "/api/schedule") { // { mid, at }: send the draft with this Message-ID at this time
         const b = await jsonBody(req), at = later(b.at);

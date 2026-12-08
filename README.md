@@ -84,6 +84,7 @@ Press `/` to search, `c` to compose or `?` to see all shortcuts. On a phone, cho
 - Drop or paste attachments into a draft. Forwarding keeps them. Images and PDFs open in the browser, and other files download. The total attachment limit is 20 MB per message.
 - Compose with address suggestions, aliases, bold text, links, lists and a signature. **Send later** schedules a draft even if you close every tab. For an immediate send, you have five seconds to undo.
 - Archive, move, delete or mark conversations as spam individually or in batches. Press `z` to undo. Snooze a conversation to bring it back to the inbox unread at a time you choose.
+- Choose **Keep mail out of Spam** in the list's menu to overrule the spam filter. Within a couple of minutes, minimail moves new mail that the filter put in Spam back to the Inbox. Mail you mark as spam stays there, whichever app you use. It reads the verdict iCloud records in each message, or the `X-Spam-Flag` header other servers add. Mail already in Spam when you turn it on stays there.
 - Click a sender's name to see who really sent the message: the server it came through and the SPF, DKIM and DMARC results. The card warns when the name shows a different address or the checks fail.
 - Accept or decline calendar invitations from the reader. Unsubscribe there too when the sender provides an unsubscribe option.
 

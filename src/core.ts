@@ -61,6 +61,16 @@ function dropped(e: unknown) {
   return DROPPED.has(x?.code || "") || /connection (closed|not available)|socket (is )?closed/i.test(String(x?.message));
 }
 
+// Where rescue() got to in Spam: its UIDVALIDITY, the highest UID it has looked at, and what it brought back (by Message-ID).
+export type Rescue = { v?: string; top?: number; done?: string[] };
+// Whether a message's header says the server's spam filter sent it to Spam (not that you moved it there).
+export function filtered(header: string) {
+  const h = header.replace(/\r?\n[ \t]+/g, " ");
+  return /^x-apple-movetofolder\s*:\s*(junk|spam)\s*$/im.test(h) // iCloud: X-Apple-MoveToFolder: Junk
+    || /^x-apple-movetofolder-junk\s*:/im.test(h)
+    || /^x-apple-action\s*:.*\/(junk|spam)\s*$/im.test(h) // iCloud: X-Apple-Action: CLXJUNK/Junk
+    || /^x-spam-flag\s*:\s*yes\b/im.test(h); // SpamAssassin and the servers that use it
+}
 const ids = (s?: string) => s?.match(/<[^<>\s]+>/g) || [];
 const hasAttachment = (n?: MessageStructureObject): boolean => n?.disposition == "attachment" || (n?.childNodes || []).some(hasAttachment);
 const mb = (n: number) => `${(n / 1048576).toFixed(1).replace(/\.0$/, "")} MB`;
@@ -758,6 +768,37 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
     });
   }
 
+  // ---- keeping mail out of Spam: what the provider's own filter put in Spam goes back to the Inbox ----
+  // Looks at what came to Spam since the last look (`last`, which the caller keeps) and moves back the messages whose
+  // headers say the server's filter sent them there: iCloud names the folder it routed a message to (X-Apple-MoveToFolder,
+  // X-Apple-Action), other servers flag spam (X-Spam-Flag). Mail you move to Spam yourself, here or in another app, came
+  // in to the Inbox and says so, so it stays. So does one brought back before: you've put it back since.
+  // The first look only notes where Spam is up to: what was there already stays.
+  async function rescue(last: Rescue = {}): Promise<Rescue & { moved: number }> {
+    const junk = await special("\\Junk");
+    if (!junk) return { ...last, moved: 0 };
+    return box(junk, async c => {
+      // Asked of the server each time: the folder may have been open on this connection since before the mail came.
+      const v = String((c.mailbox as MailboxObject).uidValidity), done = last.done || [];
+      const same = last.v == v && last.top !== undefined, from = same ? last.top! : 0;
+      // "n:*" always holds the newest message, even when it's older than n.
+      const uids = ((await c.search({ uid: `${from + 1}:*` }, { uid: true })) || []).filter(u => u > from);
+      const top = Math.max(from, ...uids);
+      if (!same) return { v, top, done, moved: 0 };
+      if (!uids.length) return { ...last, moved: 0 };
+      const back: number[] = [], keys: string[] = [];
+      for await (const m of c.fetch(uids.join(","), { envelope: true, internalDate: true, headers: true }, { uid: true })) {
+        const k = m.envelope?.messageId || `${new Date(m.internalDate || 0).toISOString()} ${m.envelope?.subject || ""}`;
+        if (filtered(m.headers?.toString() || "") && !done.includes(k)) { back.push(m.uid); keys.push(k); }
+      }
+      if (back.length) {
+        await c.messageMove(back.join(","), "INBOX", { uid: true });
+        contextCache.clear();
+      }
+      return { v, top, done: [...done, ...keys].slice(-500), moved: back.length };
+    });
+  }
+
   const listeners = new Set<(kind: string) => void>();
   let watcher: ImapFlow | undefined, retry = 0;
   let retryTimer: ReturnType<typeof setTimeout> | undefined, pending: ReturnType<typeof setTimeout> | undefined;
@@ -795,7 +836,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
   return {
     identities, limit, name: cfg.NAME || cfg.EMAIL, email: cfg.EMAIL,
     folders, threads, message, messages, attachment, raw, act, readAll, unsubscribe, contacts, person, saveDraft, discard, send, rsvp,
-    draftByMid, snooze, unsnooze, unread, watch,
+    draftByMid, snooze, unsnooze, unread, rescue, watch,
   };
 }
 export type Mailbox = ReturnType<typeof createMailbox>;
