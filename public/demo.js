@@ -558,7 +558,7 @@ async function typeInto(el, text, me) {
   el.focus({ preventScroll: true });
   for (const ch of text) { if (me != run) return; el.value += ch; el.dispatchEvent(new Event("input", { bubbles: true })); await wait(38 + Math.random() * 40); }
 }
-const floating = () => ["#menu", "#palette", "#help", "#card", "#when", "#sigdlg", "#rules", "#viewer", "#settings"].some(s => !$(s).hidden);
+const floating = () => ["#menu", "#palette", "#help", "#card", "#when", "#sigdlg", "#viewer", "#settings"].some(s => !$(s).hidden);
 let ownDraft = false;
 async function calm() {
   if (!$("#compose").hidden) { ownDraft ? $("#discard").click() : press("Escape", {}, document.body); ownDraft = false; await wait(80); }
