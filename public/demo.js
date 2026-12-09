@@ -385,8 +385,7 @@ function answerLater(m) {
   if (!p) return;
   answered.add(p);
   setTimeout(() => {
-    mail({ f: IN, from: who(p), date: new Date().toISOString(), subject: "Re: " + m.subject.replace(PREFIX, ""), seen: false, reply: m, text: p.reply });
-    changed();
+    arrived(mail({ f: IN, from: who(p), date: new Date().toISOString(), subject: "Re: " + m.subject.replace(PREFIX, ""), seen: false, reply: m, text: p.reply }));
   }, 9000);
 }
 function person(address) {
@@ -398,6 +397,39 @@ function person(address) {
 }
 let keepOutOfSpam = false; // the sample has no spam filter
 const unseen = f => all.filter(m => m.f == f && !m.seen).length;
+
+// Rules: run on mail as it arrives, as the server does when IMAP IDLE says something came (src/rules.ts).
+const rules = [{ id: "receipts", q: "subject:receipt", act: "move", to: "Receipts", read: true }];
+const inboxMatching = q => { const p = parse(q); return p.any && !p.folder ? all.filter(m => m.f == IN && p.match(m)) : []; };
+function checkRule(x) {
+  const q = String(x?.q || "").trim().replace(/\s+/g, " ");
+  if (!q) throw fail(400, "Type what the mail should match");
+  if (parse(q).folder) throw fail(400, "A rule looks at mail coming into the Inbox, so it takes no in:");
+  if (!x.act && !x.read && !x.star) throw fail(400, "Pick what happens to this mail");
+  return { id: x.id || newMid(), q, act: x.act || undefined, to: x.act == "move" ? x.to : undefined, read: x.read || undefined, star: x.star || undefined };
+}
+// The rules on these messages in the Inbox (or all of it): marks add up, the first rule that moves one decides where.
+function sortMail(list, only) {
+  const todo = new Map();
+  for (const r of list) {
+    const to = { archive: ARCHIVE, trash: TRASH, spam: JUNK, move: r.to }[r.act];
+    for (const m of inboxMatching(r.q).filter(m => !only || only.includes(m))) {
+      const t = todo.get(m) || {}; t.read ||= r.read; t.star ||= r.star; t.to ??= to; todo.set(m, t);
+    }
+  }
+  const undo = [];
+  for (const [m, t] of todo) {
+    if (t.read) m.seen = true;
+    if (t.star) m.flagged = true;
+    if (!t.to) continue;
+    move(m, t.to);
+    let u = undo.find(x => x.f == t.to);
+    if (!u) undo.push((u = { f: t.to, uids: [], to: IN }));
+    u.uids.push(m.uid);
+  }
+  return { n: todo.size, undo };
+}
+const arrived = m => { sortMail(rules, [m]); changed(); };
 
 async function route(url, init) {
   const p = url.searchParams, path = url.pathname, post = (init.method || "GET").toUpperCase() == "POST";
@@ -425,6 +457,17 @@ async function route(url, init) {
   if (path == "/api/unsnooze") {
     for (const i of body.items || []) { const m = find(i.f, i.uid); if (m) { until.delete(m.mid); move(m, IN); m.seen = false; } }
     return { ok: true };
+  }
+  if (path == "/api/rules" && !post) return { list: rules };
+  if (path == "/api/rules") {
+    const rule = checkRule(body.rule), i = rules.findIndex(r => r.id == rule.id);
+    if (i >= 0) rules[i] = rule; else rules.splice(body.at ?? rules.length, 0, rule);
+    return { rule, list: rules, ...(body.existing && sortMail([rule])) };
+  }
+  if (path == "/api/rules/test") return { n: inboxMatching(p.get("q") || "").length };
+  if (path == "/api/rules/remove") {
+    const at = rules.findIndex(r => r.id == body.id), [rule] = at >= 0 ? rules.splice(at, 1) : [];
+    return { list: rules, rule, at };
   }
   if (path == "/api/unsubscribe" || path == "/api/rsvp") return { ok: true };
   if (path == "/api/logout") return { ok: true, local: true };
@@ -501,9 +544,9 @@ addEventListener("message", e => {
 });
 // While you're looking, a new message comes in, as it would with IMAP IDLE.
 function arrive() {
-  mail({ f: IN, from: who(P.theo), date: new Date().toISOString(), subject: "Cake for Saturday?", seen: false,
-    text: "Hi Sam,\n\nNora says you found us a table, thank you! Could I bring a cake? It's Mum's birthday on Sunday and I'd love to surprise her.\n\nTheo" });
-  changed(); say("arrived");
+  arrived(mail({ f: IN, from: who(P.theo), date: new Date().toISOString(), subject: "Cake for Saturday?", seen: false,
+    text: "Hi Sam,\n\nNora says you found us a table, thank you! Could I bring a cake? It's Mum's birthday on Sunday and I'd love to surprise her.\n\nTheo" }));
+  say("arrived");
 }
 
 // The tour: the same keys and clicks you would use, one step at a time.
@@ -515,7 +558,7 @@ async function typeInto(el, text, me) {
   el.focus({ preventScroll: true });
   for (const ch of text) { if (me != run) return; el.value += ch; el.dispatchEvent(new Event("input", { bubbles: true })); await wait(38 + Math.random() * 40); }
 }
-const floating = () => ["#menu", "#palette", "#help", "#card", "#when", "#sigdlg", "#viewer", "#settings"].some(s => !$(s).hidden);
+const floating = () => ["#menu", "#palette", "#help", "#card", "#when", "#sigdlg", "#rules", "#viewer", "#settings"].some(s => !$(s).hidden);
 let ownDraft = false;
 async function calm() {
   if (!$("#compose").hidden) { ownDraft ? $("#discard").click() : press("Escape", {}, document.body); ownDraft = false; await wait(80); }
@@ -558,6 +601,12 @@ const TOUR = {
     if (me != run) return;
     f.text.value += sig; f.text.dispatchEvent(new Event("input", { bubbles: true }));
     await wait(500); if (me == run) $("#later").click();
+  },
+  async rule(me) { // from the conversation's menu, where you'd make one
+    await folder(IN);
+    if (!(await openThread("No. 48")) && !(await openThread("Your parcel"))) return;
+    $$("#reader [data-cmd=threadmenu]").find(b => b.offsetParent)?.click(); await wait(700);
+    if (me == run) $$("#menu button").find(b => b.textContent.startsWith("Rule for mail like this"))?.click();
   },
   async snooze(me) { await folder(IN); if (await openThread("Your hold is ready") || await openThread("Invoice")) { await wait(400); if (me == run) press("b", {}, document.body); } },
   async sender(me) {

@@ -43,7 +43,7 @@ For iCloud, open **Sign-In and Security → App-Specific Passwords** in your [Ap
 | `NAME` | Account name in the sidebar. Defaults to `EMAIL`. |
 | `HOST`, `PORT` | Local listening address and port. Default to `127.0.0.1` and `8025`. |
 | `APP_PASSWORD` | Password for signing in to minimail. Required on Cloudflare and when listening beyond loopback. |
-| `DATA_DIR` | Local storage directory for sessions, passkeys, notification devices and scheduled jobs. Defaults to `.minimail`. |
+| `DATA_DIR` | Local storage directory for sessions, passkeys, notification devices, rules and scheduled jobs. Defaults to `.minimail`. |
 | `SMTP_DEBUG` | Set to `1` for SMTP logs when diagnosing send errors. |
 
 For another mailbox, add `EMAIL_2` and `PASSWORD_2`. You can suffix the sender, alias, name and mail server settings the same way, up to account 9. See [.env.example](.env.example).
@@ -84,6 +84,7 @@ Press `/` to search, `c` to compose or `?` to see all shortcuts. On a phone, cho
 - Drop or paste attachments into a draft. Forwarding keeps them. Images and PDFs open in the browser, and other files download. The total attachment limit is 20 MB per message.
 - Compose with address suggestions, aliases, bold text, links, lists and a signature. **Send later** schedules a draft even if you close every tab. For an immediate send, you have five seconds to undo.
 - Archive, move, delete or mark conversations as spam individually or in batches. Press `z` to undo. Snooze a conversation to bring it back to the inbox unread at a time you choose.
+- Sort new mail with rules. A rule is a search, such as `from:news@shop.com` or `subject:invoice`. It sends matching mail to Archive, a folder, Spam or Trash, and can mark it read or star it. Choose **Rule for mail like this…** in a conversation's menu, **Rule for this search…** in the list's menu while you search, or **Rules** below the folders. Rules sort mail as it reaches the Inbox, even with minimail closed. Mail they move away doesn't notify you. When you create a rule, you can also apply it to mail already in the Inbox, with Undo.
 - Choose **Keep mail out of Spam** in the list's menu to overrule the spam filter. Within a couple of minutes, minimail moves new mail that the filter put in Spam back to the Inbox. Mail you mark as spam stays there, whichever app you use. It reads the verdict iCloud records in each message, or the `X-Spam-Flag` header other servers add. Mail already in Spam when you turn it on stays there.
 - Click a sender's name to see who really sent the message: the server it came through and the SPF, DKIM and DMARC results. The card warns when the name shows a different address or the checks fail.
 - Accept or decline calendar invitations from the reader. Unsubscribe there too when the sender provides an unsubscribe option.
@@ -141,7 +142,7 @@ Run `bun run check` for TypeScript checks, tests and a dry-run Worker build.
 
 - <a name="design"></a>[public/](public/) holds the single-page interface, composer and service worker. The desktop layout has three columns for folders, conversations and the reader. On a phone you see one view at a time. Light and dark themes follow the system.
 - [src/core.ts](src/core.ts) talks to IMAP and SMTP. Saving a draft replaces the previous version in Drafts and keeps its message ID. The server copies existing attachments when you save.
-- [src/app.ts](src/app.ts) handles accounts, sign-in, live updates, snooze and scheduled sends. [minimail.ts](minimail.ts) runs it locally with Bun. On Cloudflare, [src/worker.ts](src/worker.ts) serves the page and routes the API to a Durable Object that manages the mail connection and scheduled jobs.
+- [src/app.ts](src/app.ts) handles accounts, sign-in, live updates, snooze and scheduled sends. [src/rules.ts](src/rules.ts) keeps the rules and runs them when IMAP IDLE reports new mail, when a page opens, and every two minutes. They act only on mail that arrived since their last run. Mail you move back to the Inbox stays there. [minimail.ts](minimail.ts) runs it locally with Bun. On Cloudflare, [src/worker.ts](src/worker.ts) serves the page and routes the API to a Durable Object that manages the mail connection and scheduled jobs.
 - The browser remembers folder lists and up to 600 fetched messages for offline reading. If the server is unavailable while you write, the browser keeps a copy of the draft.
 
 </details>

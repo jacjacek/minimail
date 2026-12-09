@@ -176,9 +176,13 @@ const smtpLog = {
   info: smtpLine("info"), debug: smtpLine("debug"), error: smtpLine("error"), warn: smtpLine("warn"), trace() {}, fatal() {}, level() {},
 };
 
-type MailboxOptions = { idleMs?: number; cacheBytes?: number; keep?: PreviewStore };
+// How far the rules (src/rules.ts) have looked in the Inbox: up to this UID, in this UIDVALIDITY, at this time.
+export type Mark = { validity: string; uid: number; at: number };
+// backToInbox: these messages (by Message-ID) are about to go back to the Inbox (undo, not spam, a snooze ending),
+// so the rules leave them there.
+type MailboxOptions = { idleMs?: number; cacheBytes?: number; keep?: PreviewStore; backToInbox?: (mids: string[]) => Promise<unknown> };
 
-export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 64 * 2 ** 20, keep }: MailboxOptions = {}) {
+export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 64 * 2 ** 20, keep, backToInbox }: MailboxOptions = {}) {
   if (!cfg.EMAIL || !cfg.PASSWORD) throw fail(500, "EMAIL and PASSWORD must be set");
   const auth = { user: cfg.EMAIL, pass: cfg.PASSWORD };
   const imapPort = Number(cfg.IMAP_PORT || 993), smtpPort = Number(cfg.SMTP_PORT || 587);
@@ -531,8 +535,9 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
   // Moves messages and says where each one went. Without UIDPLUS the server doesn't say, so remember their Message-IDs.
   function move(f: string, uids: number[], dest: string, { mids = false } = {}) {
     return box(f, async (c): Promise<Moved[]> => {
-      const set = uids.join(",");
-      const known = mids || !c.capabilities.has("UIDPLUS") ? await midsOf(c, set) : new Map<number, string>();
+      const set = uids.join(","), back = dest == "INBOX" && backToInbox;
+      const known = mids || back || !c.capabilities.has("UIDPLUS") ? await midsOf(c, set) : new Map<number, string>();
+      if (back) await back([...known.values()].filter(Boolean));
       const res = await c.messageMove(set, dest, { uid: true });
       return uids.map(uid => ({ uid: (res && res.uidMap?.get(uid)) || 0, mid: known.get(uid) || "" }));
     });
@@ -747,12 +752,41 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
       }
       if (!uids.size) return;
       const set = [...uids].join(",");
+      if (backToInbox) await backToInbox([...(await midsOf(c, set)).values()].filter(Boolean));
       await c.messageFlagsRemove(set, ["\\Seen"], { uid: true });
       await c.messageMove(set, "INBOX", { uid: true });
     });
   }
 
-  // ---- new mail: a summary for notifications, and a second connection that waits in IMAP IDLE ----
+  // ---- new mail: for the rules, a summary for notifications, and a second connection that waits in IMAP IDLE ----
+  // What came into the Inbox after `since`: UID, Message-ID and arrival time of each, and the mark to look from next.
+  // Without `since` (or in a new UIDVALIDITY) nothing came yet: the mark is where the Inbox ends now.
+  function arrivals(since?: Mark) {
+    return box("INBOX", async c => {
+      const open = c.mailbox as MailboxObject, validity = String(open.uidValidity), at = Date.now();
+      const list: { uid: number; mid: string; date: number }[] = [];
+      if (since?.validity != validity) {
+        const last = open.exists ? await c.fetchOne("*", { uid: true }) : undefined;
+        return { mark: { validity, uid: (last && last.uid) || 0, at }, list };
+      }
+      if (open.exists) for await (const m of c.fetch(`${since.uid + 1}:*`, { envelope: true, internalDate: true }, { uid: true }))
+        if (m.uid > since.uid) list.push({ uid: m.uid, mid: m.envelope?.messageId || "", date: +new Date(m.internalDate || at) });
+      return { mark: { validity, uid: Math.max(since.uid, ...list.map(m => m.uid)), at }, list };
+    });
+  }
+  // The UIDs a search (src/search.ts) finds in a folder, among `uids` if given. One with no criteria, or with in:, finds none.
+  async function find(f: string, q: string, uids?: number[]) {
+    const { criteria, att, folder } = parseQuery(q);
+    if (!criteria || folder || uids?.length === 0) return [];
+    return box(f, async c => {
+      const found = (await c.search(uids ? { ...criteria, uid: uids.join(",") } : criteria, { uid: true })) || [];
+      if (!att || !found.length) return found;
+      const withAtt = new Set<number>();
+      for await (const m of c.fetch(found.join(","), { bodyStructure: true }, { uid: true })) if (hasAttachment(m.bodyStructure)) withAtt.add(m.uid);
+      return found.filter(u => withAtt.has(u));
+    });
+  }
+
   async function unread(after = 0, n = 3) {
     return box("INBOX", async c => {
       const uids = ((await c.search({ seen: false }, { uid: true })) || []).sort((a, b) => a - b);
@@ -822,7 +856,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
   return {
     identities, limit, name: cfg.NAME || cfg.EMAIL, email: cfg.EMAIL,
     folders, threads, message, messages, attachment, raw, act, readAll, unsubscribe, contacts, person, saveDraft, discard, send, rsvp,
-    draftByMid, snooze, unsnooze, unread, rescue, watch,
+    draftByMid, snooze, unsnooze, arrivals, find, unread, rescue, watch,
   };
 }
 export type Mailbox = ReturnType<typeof createMailbox>;

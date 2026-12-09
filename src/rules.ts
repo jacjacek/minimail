@@ -1,0 +1,132 @@
+// Rules: what happens to mail as it comes into the Inbox. A rule is a search, as typed in the search field
+// (src/search.ts), and what to do with what it finds: archive it, or move it to a folder, Spam or Trash (act; none: it
+// stays), and mark it read or star it. Kept per account in the Store; src/app.ts runs them on new mail.
+import type { Mailbox, Mark } from "./core";
+import { fail } from "./http";
+import { parseQuery } from "./search";
+import type { Store } from "./store";
+
+export type Rule = { id: string; q: string; act?: "archive" | "trash" | "spam" | "move"; to?: string; read?: boolean; star?: boolean };
+
+const ACTS = ["", "archive", "trash", "spam", "move"];
+const KEEP = 24 * 3600_000; // how long mail minimail put back in the Inbox stays out of the rules' way
+// Mail another app moves back to the Inbox keeps the time it first came: from this long before the last look, it isn't new.
+const LATE = 10 * 60_000;
+
+// A rule as the page sends it, checked and tidied. folders: the account's folder paths, for "move".
+export function checkRule(x: any, folders: string[]): Rule {
+  const q = String(x?.q ?? "").trim().replace(/\s+/g, " ");
+  if (!q) throw fail(400, "Type what the mail should match");
+  if (q.length > 500) throw fail(400, "That's too long for a rule");
+  if (parseQuery(q).folder) throw fail(400, "A rule looks at mail coming into the Inbox, so it takes no in:");
+  const act = String(x.act || ""), to = String(x.to || "");
+  if (!ACTS.includes(act)) throw fail(400, "Unknown action");
+  if (act == "move" && (to == "INBOX" || !folders.includes(to))) throw fail(400, "Pick a folder to move it to");
+  if (!act && !x.read && !x.star) throw fail(400, "Pick what happens to this mail");
+  const rule: Rule = { id: String(x.id || "") || crypto.randomUUID(), q };
+  if (act) rule.act = act as Rule["act"];
+  if (act == "move") rule.to = to;
+  if (x.read) rule.read = true;
+  if (x.star) rule.star = true;
+  return rule;
+}
+
+// What happens to each message the rules found, by UID: marked read or starred if any rule says so, moved by the
+// first rule that moves it.
+export function plan(found: [Rule, number[]][]) {
+  const out = new Map<number, { read: boolean; star: boolean; rule?: Rule }>();
+  for (const [r, uids] of found) for (const uid of uids) {
+    const p = out.get(uid) || { read: false, star: false };
+    p.read ||= !!r.read;
+    p.star ||= !!r.star;
+    if (r.act) p.rule ??= r;
+    out.set(uid, p);
+  }
+  return out;
+}
+// Whether a rule's move can happen: not to a folder that's gone, and never deleting for good (with no Trash).
+const canMove = (r: Rule, folders: { path: string; use: string | null }[]) =>
+  r.act == "trash" ? folders.some(f => f.use == "\\Trash") : r.act != "move" || folders.some(f => f.path == r.to);
+
+// The rules on the Inbox: on these UIDs, or on all of it. Answers how many messages they changed, and where the moved
+// ones went (undo).
+async function apply(mb: Mailbox, rules: Rule[], uids?: number[]) {
+  const found: [Rule, number[]][] = [];
+  for (const r of rules) {
+    const hits = await mb.find("INBOX", r.q, uids);
+    if (hits.length) found.push([r, hits]);
+  }
+  const undo: { f: string; uids: number[]; to: string }[] = [];
+  if (!found.length) return { n: 0, undo };
+  const folders = await mb.folders();
+  const todo = plan(found.map(([r, hits]) => [canMove(r, folders) ? r : { ...r, act: undefined }, hits]));
+  const items = (p: (x: { read: boolean; star: boolean; rule?: Rule }) => unknown) => [...todo].filter(([, x]) => p(x)).map(([uid]) => ({ f: "INBOX", uid }));
+  const read = items(x => x.read), star = items(x => x.star); // first: a move gives them new UIDs
+  if (read.length) await mb.act(read, "seen");
+  if (star.length) await mb.act(star, "star");
+  for (const r of new Set([...todo.values()].map(x => x.rule))) {
+    if (r) undo.push(...(await mb.act(items(x => x.rule == r), r.act!, r.to)).undo);
+  }
+  return { n: items(x => x.read || x.star || x.rule).length, undo };
+}
+
+export function createRules(store: Store, accounts: Mailbox[]) {
+  // By address, not by place: accounts can be reordered in the settings.
+  const k = (a: number) => accounts[a].email.toLowerCase();
+  const list = async (a: number) => (await store.get<Rule[]>(`rules:${k(a)}`)) || [];
+  const has = async (a: number) => (await list(a)).length > 0;
+  const any = async () => {
+    for (const a of accounts.keys()) if (await has(a)) return true;
+    return false;
+  };
+
+  // A new rule goes last (or at `at`: undo of a delete); a changed one stays where it was.
+  async function save(a: number, x: unknown, at?: number) {
+    const rule = checkRule(x, (await accounts[a].folders()).map(f => f.path)), rules = await list(a);
+    const i = rules.findIndex(r => r.id == rule.id);
+    if (i >= 0) rules[i] = rule; else rules.splice(at ?? rules.length, 0, rule);
+    await store.put(`rules:${k(a)}`, rules);
+    return { rule, list: rules };
+  }
+  async function remove(a: number, id: string) {
+    const rules = await list(a), at = rules.findIndex(r => r.id == id);
+    if (at < 0) return { list: rules };
+    const [rule] = rules.splice(at, 1);
+    await store.put(`rules:${k(a)}`, rules);
+    if (!rules.length) await store.delete(`rules-mark:${k(a)}`); // a first rule made later starts from the mail of that day
+    return { list: rules, rule, at };
+  }
+  // Mail minimail is putting back in the Inbox (by Message-ID): left alone for a while, even when a rule matches it.
+  async function keep(a: number, mids: string[]) {
+    if (!mids.length || !(await has(a))) return;
+    const key = `rules-kept:${k(a)}`, now = Date.now(), kept = (await store.get<Record<string, number>>(key)) || {};
+    for (const [mid, until] of Object.entries(kept)) if (until < now) delete kept[mid];
+    for (const mid of mids) kept[mid] = now + KEEP;
+    await store.put(key, kept);
+  }
+
+  // One run at a time for each account: asked while one runs, the next starts once it's done.
+  const runs = new Map<number, Promise<unknown>>();
+  function inTurn<T>(a: number, fn: () => Promise<T>) {
+    const run = (runs.get(a) || Promise.resolve()).catch(() => {}).then(fn);
+    runs.set(a, run);
+    return run;
+  }
+  // New mail, sorted: what came since the last look, except what minimail put back and what came long before (moved
+  // back by another app). The first look only marks where the Inbox ends. Answers how many messages the rules changed.
+  const sort = (a: number) => inTurn(a, async () => {
+    const rules = await list(a);
+    if (!rules.length) return 0;
+    const since = await store.get<Mark>(`rules-mark:${k(a)}`), now = Date.now();
+    const kept = (await store.get<Record<string, number>>(`rules-kept:${k(a)}`)) || {};
+    const { mark, list: news } = await accounts[a].arrivals(since);
+    const fresh = news.filter(m => !(kept[m.mid] > now) && m.date >= (since?.at || 0) - LATE).map(m => m.uid);
+    const { n } = fresh.length ? await apply(accounts[a], rules, fresh) : { n: 0 };
+    await store.put(`rules-mark:${k(a)}`, mark);
+    return n;
+  });
+  // One rule on everything in the Inbox now ("Also to mail in the Inbox now").
+  const sortAll = (a: number, rule: Rule) => inTurn(a, () => apply(accounts[a], [rule]));
+
+  return { list, any, save, remove, keep, sort, sortAll };
+}

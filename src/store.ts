@@ -1,4 +1,4 @@
-// What minimail keeps besides your mail: sign-in sessions, passkeys, push subscriptions and scheduled jobs.
+// What minimail keeps besides your mail: sign-in sessions, passkeys, push subscriptions, rules and scheduled jobs.
 // On Cloudflare it lives in the Durable Object's storage; locally in a JSON file next to minimail.ts.
 export interface Store {
   get<T>(key: string): Promise<T | undefined>;
