@@ -20,17 +20,18 @@ test("a rule needs a search outside in: and something to do", () => {
 });
 
 test("a rule is tidied: spaces, and only the fields it uses", () => {
-  const r = checkRule({ id: "r1", q: " from:shop   faktura ", act: "move", to: "Receipts", read: 1, extra: "x" }, FOLDERS);
+  const r = checkRule({ id: "r1", q: " from:shop   faktura ", act: "move", to: "Receipts", read: 1, star: 0, extra: "x" }, FOLDERS);
   expect(r).toEqual({ id: "r1", q: "from:shop faktura", act: "move", to: "Receipts", read: true });
   expect(checkRule({ q: "from:news", act: "archive", to: "Receipts" }, FOLDERS)).toEqual({ id: expect.any(String), q: "from:news", act: "archive" });
+  expect(checkRule({ q: "from:boss", star: true }, FOLDERS)).toMatchObject({ star: true });
   expect(checkRule({ q: "from:boss", read: true }, FOLDERS).id).toMatch(/^[0-9a-f-]{36}$/);
 });
 
-test("several rules on one message: read adds up, the first rule that moves it decides where", () => {
+test("several rules on one message: marks add up, the first rule that moves it decides where", () => {
   const r = (o: Partial<Rule>): Rule => ({ id: "x", q: "x", ...o });
-  const a = r({ read: true }), b = r({ act: "archive" }), c = r({ act: "move", to: "Receipts", read: true });
+  const a = r({ read: true }), b = r({ act: "archive" }), c = r({ act: "move", to: "Receipts", star: true });
   expect(Object.fromEntries(plan([[a, [1, 2]], [b, [2, 3]], [c, [3, 4]]]))).toEqual({
-    1: { read: true }, 2: { read: true, rule: b }, 3: { read: true, rule: b }, 4: { read: true, rule: c },
+    1: { read: true, star: false }, 2: { read: true, star: false, rule: b }, 3: { read: false, star: true, rule: b }, 4: { read: false, star: true, rule: c },
   });
 });
 
@@ -67,14 +68,14 @@ function fake(folders = FOLDERS) {
   return { mb: mb as unknown as Mailbox, log, mail, watchers, overlap: () => overlap, fail: () => (failNext = true) };
 }
 
-test("new mail is sorted: marked read first, then moved; the first look only marks where the Inbox ends", async () => {
+test("new mail is sorted: marked first, then moved; the first look only marks where the Inbox ends", async () => {
   const f = fake(), rules = createRules(memoryStore(), [f.mb]);
   f.mail("news"); // already there: yours to sort
-  await rules.save(0, { q: "from:news", act: "archive", read: true });
+  await rules.save(0, { q: "from:news", act: "archive", read: true, star: true });
   expect(await rules.sort(0)).toBe(0);
   f.mail("news"); f.mail("anna");
   expect(await rules.sort(0)).toBe(1);
-  expect(f.log).toEqual(["seen 2", "archive 2"]);
+  expect(f.log).toEqual(["seen 2", "star 2", "archive 2"]);
   expect(await rules.sort(0)).toBe(0);
 });
 
@@ -139,6 +140,14 @@ test("a rule can also sort what's in the Inbox already, with undo", async () => 
   const d = await (await app.fetch(post("/rules", { rule: { q: "from:news", act: "archive" }, existing: true }))).json();
   expect(d).toMatchObject({ n: 1, undo: [{ f: "archive", uids: [101], to: "INBOX" }] });
   expect(log).toEqual(["archive 1"]);
+});
+
+test("the editor counts what a search finds in the Inbox now", async () => {
+  const { app, mail } = setup();
+  mail("news"); mail("news"); mail("anna");
+  const n = async (q: string) => (await (await app.fetch(new Request(`http://localhost/api/rules/test?q=${encodeURIComponent(q)}`))).json()).n;
+  expect(await n("from:news")).toBe(2);
+  expect(await n("from:bob")).toBe(0);
 });
 
 test("removing the last rule forgets the mark; undo puts a rule back where it was", async () => {

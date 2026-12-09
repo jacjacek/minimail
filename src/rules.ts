@@ -1,12 +1,12 @@
 // Rules: what happens to mail as it comes into the Inbox. A rule is a search, as typed in the search field
 // (src/search.ts), and what to do with what it finds: archive it, or move it to a folder, Spam or Trash (act; none: it
-// stays), and mark it read. Kept per account in the Store; src/app.ts runs them on new mail.
+// stays), and mark it read or star it. Kept per account in the Store; src/app.ts runs them on new mail.
 import type { Mailbox, Mark } from "./core";
 import { fail } from "./http";
 import { parseQuery } from "./search";
 import type { Store } from "./store";
 
-export type Rule = { id: string; q: string; act?: "archive" | "trash" | "spam" | "move"; to?: string; read?: boolean };
+export type Rule = { id: string; q: string; act?: "archive" | "trash" | "spam" | "move"; to?: string; read?: boolean; star?: boolean };
 
 const ACTS = ["", "archive", "trash", "spam", "move"];
 const KEEP = 24 * 3600_000; // how long mail minimail put back in the Inbox stays out of the rules' way
@@ -22,21 +22,23 @@ export function checkRule(x: any, folders: string[]): Rule {
   const act = String(x.act || ""), to = String(x.to || "");
   if (!ACTS.includes(act)) throw fail(400, "Unknown action");
   if (act == "move" && (to == "INBOX" || !folders.includes(to))) throw fail(400, "Pick a folder to move it to");
-  if (!act && !x.read) throw fail(400, "Pick what happens to this mail");
+  if (!act && !x.read && !x.star) throw fail(400, "Pick what happens to this mail");
   const rule: Rule = { id: String(x.id || "") || crypto.randomUUID(), q };
   if (act) rule.act = act as Rule["act"];
   if (act == "move") rule.to = to;
   if (x.read) rule.read = true;
+  if (x.star) rule.star = true;
   return rule;
 }
 
-// What happens to each message the rules found, by UID: marked read if any rule says so, moved by the first rule that
-// moves it.
+// What happens to each message the rules found, by UID: marked read or starred if any rule says so, moved by the
+// first rule that moves it.
 export function plan(found: [Rule, number[]][]) {
-  const out = new Map<number, { read: boolean; rule?: Rule }>();
+  const out = new Map<number, { read: boolean; star: boolean; rule?: Rule }>();
   for (const [r, uids] of found) for (const uid of uids) {
-    const p = out.get(uid) || { read: false };
+    const p = out.get(uid) || { read: false, star: false };
     p.read ||= !!r.read;
+    p.star ||= !!r.star;
     if (r.act) p.rule ??= r;
     out.set(uid, p);
   }
@@ -58,13 +60,14 @@ async function apply(mb: Mailbox, rules: Rule[], uids?: number[]) {
   if (!found.length) return { n: 0, undo };
   const folders = await mb.folders();
   const todo = plan(found.map(([r, hits]) => [canMove(r, folders) ? r : { ...r, act: undefined }, hits]));
-  const items = (p: (x: { read: boolean; rule?: Rule }) => unknown) => [...todo].filter(([, x]) => p(x)).map(([uid]) => ({ f: "INBOX", uid }));
-  const read = items(x => x.read);
-  if (read.length) await mb.act(read, "seen"); // first: a move gives them new UIDs
+  const items = (p: (x: { read: boolean; star: boolean; rule?: Rule }) => unknown) => [...todo].filter(([, x]) => p(x)).map(([uid]) => ({ f: "INBOX", uid }));
+  const read = items(x => x.read), star = items(x => x.star); // first: a move gives them new UIDs
+  if (read.length) await mb.act(read, "seen");
+  if (star.length) await mb.act(star, "star");
   for (const r of new Set([...todo.values()].map(x => x.rule))) {
     if (r) undo.push(...(await mb.act(items(x => x.rule == r), r.act!, r.to)).undo);
   }
-  return { n: items(x => x.read || x.rule).length, undo };
+  return { n: items(x => x.read || x.star || x.rule).length, undo };
 }
 
 export function createRules(store: Store, accounts: Mailbox[]) {

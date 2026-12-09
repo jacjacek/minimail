@@ -285,6 +285,7 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; borde
 #rules header { height: 40px; flex-shrink: 0; display: flex; align-items: center; font-weight: 600; margin-right: -8px; }
 #rules header [data-rback] { margin-left: -8px; }
 #rules .note { margin: 4px 0 8px; color: var(--dim); font-size: 13px; }
+#rules .note:empty { display: none; }
 #rules .rrow { display: flex; flex-direction: column; width: calc(100% + 20px); margin: 0 -10px; padding: 7px 10px; border-radius: var(--r); text-align: left; flex-shrink: 0; }
 #rules .rrow span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #rules .rrow .rq { color: var(--text); }

@@ -1047,8 +1047,8 @@ let rd = null; // the rule in the dialog
 const R = $("#rules");
 const gone = r => r.act == "move" && !folders.some(x => x.path == r.to);
 const ruleTo = r => ({ archive: "Archive", trash: "Trash", spam: "Spam", move: fname(r.to || "") }[r.act] || "Stays in the Inbox");
-const ruleSays = r => [ruleTo(r) + (gone(r) ? " (there's no such folder)" : ""), r.read && "marked read"].filter(Boolean).join(" · ");
-const ruleDid = r => ({ archive: "archived", trash: "deleted", spam: "marked as spam", move: `moved to ${fname(r.to)}` }[r.act] || "marked as read");
+const ruleSays = r => [ruleTo(r) + (gone(r) ? " (there's no such folder)" : ""), r.read && "marked read", r.star && "starred"].filter(Boolean).join(" · ");
+const ruleDid = r => ({ archive: "archived", trash: "deleted", spam: "marked as spam", move: `moved to ${fname(r.to)}` }[r.act] || (r.read ? "marked as read" : "starred"));
 // Mail from whoever wrote last (not you): the rule this menu entry starts.
 function likeThis(t) {
   const m = t && answers(t), a = m && !m.mine && m.from?.address;
@@ -1085,24 +1085,38 @@ function editRule(r = {}, { also = false, back = false } = {}) {
     <div class="rl">Mail matching</div>
     <input id="rq" value="${esc(rd.q || "")}" placeholder="Words, or from:anna@example.com" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-label="Mail matching">
     <div class="ops">${["from:", "to:", "subject:", "has:attachment"].map(o => `<button type="button" data-op="${o}">${o}</button>`).join("")}</div>
+    <p class="note rn"></p>
     <div class="rl">goes to</div>
     <select id="rto" aria-label="Goes to">${opt("archive", "Archive")}${own.map(p => opt("move", fname(p) + (folders.some(x => x.path == p) ? "" : " (there's no such folder)"), p)).join("")}${opt("spam", "Spam")}${opt("trash", "Trash")}${opt("", "Stays in the Inbox")}</select>
-    ${check("rread", "Mark as read", rd.read)}${check("ralso", "Also to mail in the Inbox now", also)}
+    ${check("rread", "Mark as read", rd.read)}${starsOn() || rd.star ? check("rstar", "Star", rd.star) : ""}${check("ralso", "Also to mail in the Inbox now", also)}
     <footer>${r.id ? '<button type="button" data-rdel>Delete rule</button>' : ""}<span class="grow"></span><button type="button" class="send" data-rsave>Save</button></footer>`;
+  countRule(0);
   // Typing starts at once with a keyboard; on a touch screen only when there's nothing to edit (no keyboard over the choices).
   const input = $("#rq");
   if (mouseMQ.matches || !rd.q) { input.focus({ preventScroll: true }); input.setSelectionRange(input.value.length, input.value.length); }
+}
+// How many messages in the Inbox the search finds now, a moment after typing stops.
+let counting = 0;
+function countRule(ms = 350) {
+  const mine = ++counting, text = $("#rq").value.trim(), note = R.querySelector(".rn");
+  clearTimeout(countRule.t);
+  note.textContent = "";
+  if (text) countRule.t = setTimeout(async () => {
+    let n; try { n = (await api(`/api/rules/test?${q$({ q: text })}`)).n; } catch { return; }
+    if (mine == counting && note.isConnected)
+      note.textContent = !n ? "Nothing in the Inbox matches it now" : n == 1 ? "1 message in the Inbox matches it now" : `${n} messages in the Inbox match it now`;
+  }, ms);
 }
 // from:, to:, … added for you (a phone's keyboard hides the colon).
 function addOp(op) {
   const input = $("#rq"), v = input.value.trimEnd();
   input.value = (v ? v + " " : "") + op + (op.endsWith(":") ? "" : " ");
-  input.focus();
+  input.focus(); countRule();
 }
 async function saveRule() {
   const b = R.querySelector("[data-rsave]"); if (!rd || b.disabled) return;
   const o = $("#rto").selectedOptions[0], back = !!R.querySelector("[data-rback]");
-  const rule = { id: rd.id, q: $("#rq").value, act: o.value, to: o.dataset.to, read: $("#rread").checked };
+  const rule = { id: rd.id, q: $("#rq").value, act: o.value, to: o.dataset.to, read: $("#rread").checked, star: !!$("#rstar")?.checked };
   b.disabled = true;
   try {
     const d = await api("/api/rules", { rule, existing: $("#ralso").checked });
@@ -1143,6 +1157,7 @@ R.onclick = e => {
   if (b.matches("[data-rsave]")) saveRule();
   if (b.matches("[data-rdel]")) deleteRule();
 };
+R.oninput = e => { if (e.target.id == "rq") countRule(); };
 R.onkeydown = e => { if (e.key == "Enter" && (e.target.id == "rq" || e.metaKey || e.ctrlKey)) { e.preventDefault(); saveRule(); } }; // ⌘↵ from anywhere in it
 
 // ---- touch: swipe a conversation (each way does what you chose), hold it to select, pull the list to refresh ----

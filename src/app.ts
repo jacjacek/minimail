@@ -205,6 +205,7 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
         await plan();
         return json({ ...saved, ...done });
       }
+      if (path == "/api/rules/test") return json({ n: (await mb.find("INBOX", url.searchParams.get("q") || "")).length }); // as you type a rule
       if (post && path == "/api/rules/remove") return json(await rules.remove(a, String((await jsonBody(req)).id || "")));
       if (path == "/api/push/key") return json({ key: (await push.keys()).publicKey, devices: await push.count() });
       if (post && path == "/api/push/subscribe") {
