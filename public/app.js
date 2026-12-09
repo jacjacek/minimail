@@ -40,6 +40,7 @@ let f = "INBOX", threads = [], more = false, want = 100, ready = false, sel = nu
 const checked = new Set(), bodies = {}, got = {}, unfolded = new Set(), quotes = new Set();
 let lastUndo = null, anchor = null;
 let accounts = []; // every account (net.js says which one is open)
+let keepOutOfSpam = false;
 
 hooks.offline = on => { $("#offline").hidden = !on; };
 hooks.signIn = () => showLogin();
@@ -903,6 +904,7 @@ const general = at => [
   { label: "Signature…", run: editSignature },
   { label: notifyOn() ? "Turn off notifications" : "Turn on notifications", run: toggleNotify },
   { label: starsOn() ? "Turn off stars" : "Turn on stars", run: toggleStars },
+  { label: keepOutOfSpam ? "Let mail go to Spam" : "Keep mail out of Spam", run: toggleSpam },
   !mouseMQ.matches && { label: "Swipe actions…", run: () => swipeMenu(at) },
   { label: "Keyboard shortcuts", k: "?", run: showHelp },
   !local && { label: "Devices and passkeys", run: openDevices },
@@ -991,6 +993,10 @@ function toggleStars() {
   const on = !starsOn(); store.set("stars", on); render();
   const t = current(); if (t) showThread(t);
   toast(on ? "Stars are on" : "Stars are off");
+}
+async function toggleSpam() { // for every device and account
+  try { keepOutOfSpam = (await api("/api/spam", { keep: !keepOutOfSpam })).keep; } catch (e) { return toast(e.message, { err: true }); }
+  toast(keepOutOfSpam ? "Mail the spam filter catches comes back to the Inbox" : "The spam filter decides again");
 }
 const notifyOn = () => !!store.get("notify") && "Notification" in window && Notification.permission == "granted";
 async function toggleNotify() {
@@ -1272,7 +1278,7 @@ async function unsnooze(id) {
 
 // ---- accounts: shown above the folders when there's more than one ----
 async function loadAccounts() {
-  try { accounts = (await api("/api/accounts")).list; } catch { return; }
+  try { const r = await api("/api/accounts"); accounts = r.list; keepOutOfSpam = !!r.keepOutOfSpam; } catch { return; }
   const el = $("#accounts");
   el.hidden = accounts.length < 2;
   el.innerHTML = accounts.length < 2 ? "" : accounts.map(x => `<button class="folder ${x.a == acct ? "on" : ""} ${x.unseen && x.a != acct ? "new" : ""}" data-acct="${x.a}" title="${esc(x.email)}">${esc(x.name)}${x.unseen && x.a != acct ? `<span class="n">${x.unseen}</span>` : ""}</button>`).join("");

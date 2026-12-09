@@ -17,6 +17,7 @@ function fake() {
     snooze: async (items: any[]) => ({ folder: "Snoozed", moved: items.map(i => ({ uid: 3, mid: "<s1@x>" })) }),
     unsnooze: async (f: string, list: any[]) => { log.push(`unsnooze ${f} ${list.map(m => m.uid)}`); },
     unread: async (after: number) => ({ count: 2, fresh: unseenTop > after ? 1 : 0, top: unseenTop, latest: [] }),
+    rescue: async (r: any) => { log.push(`rescue ${r.top}`); return { top: 5 }; },
     watch: () => () => {},
   } as unknown as Mailbox;
   return { mb, log, set: { failSend: (v: boolean) => (failSend = v), top: (v: number) => (unseenTop = v) } };
@@ -108,4 +109,19 @@ test("the VAPID token verifies with the public key", async () => {
   expect(JSON.parse(new TextDecoder().decode(un(p)))).toMatchObject({ aud: "https://push.example.net", sub: "https://mail.example.com" });
   const pub = await crypto.subtle.importKey("raw", un(key), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
   expect(await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, pub, un(s), new TextEncoder().encode(`${h}.${p}`))).toBe(true);
+});
+
+test("keeping mail out of Spam: a look every time, starting afresh each time it's turned on", async () => {
+  const { app, store, log } = setup();
+  await app.wake();
+  expect(log).toEqual([]); // off, and no devices: nothing to look at
+  expect(await (await app.fetch(post("/spam", { keep: true }))).json()).toEqual({ ok: true, keep: true });
+  await app.wake();
+  await store.put("check:next", 0);
+  await app.wake();
+  expect(log).toEqual(["rescue undefined", "rescue 5"]);
+  await app.fetch(post("/spam", { keep: false }));
+  expect(await store.list("rescue:")).toEqual(new Map());
+  await app.wake();
+  expect(log.length).toBe(2);
 });

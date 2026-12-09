@@ -61,6 +61,12 @@ function dropped(e: unknown) {
   return DROPPED.has(x?.code || "") || /connection (closed|not available)|socket (is )?closed/i.test(String(x?.message));
 }
 
+// Where rescue() got to in Spam: the highest UID it has seen, and the Message-IDs it brought back.
+export type Rescue = { top?: number; done?: string[] };
+// Whether a message's header says the server's spam filter sent it to Spam: iCloud's "X-Apple-MoveToFolder: Junk" or
+// "X-Apple-Action: CLXJUNK/Junk", or SpamAssassin's "X-Spam-Flag: YES". Mail you moved there came to the Inbox first.
+export const filtered = (header: string) =>
+  /^x-apple-(movetofolder:\s*|action:\s*\S*\/)junk\s*$/im.test(header) || /^x-spam-flag:\s*yes\b/im.test(header);
 const ids = (s?: string) => s?.match(/<[^<>\s]+>/g) || [];
 const hasAttachment = (n?: MessageStructureObject): boolean => n?.disposition == "attachment" || (n?.childNodes || []).some(hasAttachment);
 const mb = (n: number) => `${(n / 1048576).toFixed(1).replace(/\.0$/, "")} MB`;
@@ -758,6 +764,27 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
     });
   }
 
+  // ---- keeping mail out of Spam: what the spam filter put there since the last look goes back to the Inbox ----
+  // The first look only notes where Spam is up to. A message brought back once stays if you put it back in Spam.
+  async function rescue({ top, done = [] }: Rescue): Promise<Rescue> {
+    const junk = await special("\\Junk");
+    if (!junk) return { top, done };
+    const first = top === undefined, from = top || 0, back: Item[] = [];
+    await box(junk, async c => {
+      // A search, not the folder's UIDNEXT, which is stale while the folder stays open. "n:*" always holds the newest message.
+      const uids = ((await c.search({ uid: `${from + 1}:*` }, { uid: true })) || []).filter(u => u > from);
+      top = Math.max(from, ...uids);
+      if (!first && uids.length) for await (const m of c.fetch(uids.join(","), { envelope: true, headers: true }, { uid: true })) {
+        const mid = m.envelope?.messageId || "";
+        if (!filtered(m.headers?.toString() || "") || (mid && done.includes(mid))) continue;
+        back.push({ f: junk, uid: m.uid });
+        if (mid) done = [...done, mid];
+      }
+    });
+    if (back.length) await act(back, "notspam");
+    return { top, done: done.slice(-500) };
+  }
+
   const listeners = new Set<(kind: string) => void>();
   let watcher: ImapFlow | undefined, retry = 0;
   let retryTimer: ReturnType<typeof setTimeout> | undefined, pending: ReturnType<typeof setTimeout> | undefined;
@@ -795,7 +822,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
   return {
     identities, limit, name: cfg.NAME || cfg.EMAIL, email: cfg.EMAIL,
     folders, threads, message, messages, attachment, raw, act, readAll, unsubscribe, contacts, person, saveDraft, discard, send, rsvp,
-    draftByMid, snooze, unsnooze, unread, watch,
+    draftByMid, snooze, unsnooze, unread, rescue, watch,
   };
 }
 export type Mailbox = ReturnType<typeof createMailbox>;

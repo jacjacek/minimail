@@ -396,13 +396,15 @@ function person(address) {
   const dates = [...got, ...wrote].map(m => +new Date(m.date));
   return { from: got.length, to: wrote.length, since: dates.length ? new Date(Math.min(...dates)).toISOString() : undefined };
 }
+let keepOutOfSpam = false; // the sample has no spam filter
 const unseen = f => all.filter(m => m.f == f && !m.seen).length;
 
 async function route(url, init) {
   const p = url.searchParams, path = url.pathname, post = (init.method || "GET").toUpperCase() == "POST";
   const body = !post ? {} : init.body instanceof FormData ? init.body : JSON.parse(init.body || "{}");
   if (path == "/api/auth") return { signedIn: true, passkeys: false };
-  if (path == "/api/accounts") return { list: [{ a: 0, name: ME.name, email: ME.address, unseen: unseen(IN) }] };
+  if (path == "/api/accounts") return { list: [{ a: 0, name: ME.name, email: ME.address, unseen: unseen(IN) }], keepOutOfSpam };
+  if (path == "/api/spam") return { ok: true, keep: (keepOutOfSpam = !!body.keep) };
   if (path == "/api/folders") return { identities: IDS, limit: 20 * 1048576, local: true, list: folders.map(x => ({ ...x, unseen: unseen(x.path) })) };
   if (path == "/api/threads") return threads(p.get("f") || IN, p.get("q") || "", Number(p.get("n")) || 100);
   if (path == "/api/msg") return message(p.get("f"), p.get("uid"));
