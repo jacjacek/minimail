@@ -40,7 +40,7 @@ let f = "INBOX", threads = [], more = false, want = 100, ready = false, sel = nu
 const checked = new Set(), bodies = {}, got = {}, unfolded = new Set(), quotes = new Set();
 let lastUndo = null, anchor = null;
 let accounts = []; // every account (net.js says which one is open)
-let keepOutOfSpam = false; // the server brings back what the spam filter puts in Spam
+let keepOutOfSpam = false;
 
 hooks.offline = on => { $("#offline").hidden = !on; };
 hooks.signIn = () => showLogin();
@@ -994,11 +994,9 @@ function toggleStars() {
   const t = current(); if (t) showThread(t);
   toast(on ? "Stars are on" : "Stars are off");
 }
-// For every device and account: minimail moves what the spam filter puts in Spam back to the Inbox within a few minutes.
-async function toggleSpam() {
-  try { keepOutOfSpam = (await api("/api/spam", { keep: !keepOutOfSpam })).keep; }
-  catch (e) { return toast(e.message, { err: true }); }
-  toast(keepOutOfSpam ? "New mail the spam filter catches comes back to the Inbox. Mail you mark as spam stays there." : "The spam filter decides again", { ms: 6000 });
+async function toggleSpam() { // for every device and account
+  try { keepOutOfSpam = (await api("/api/spam", { keep: !keepOutOfSpam })).keep; } catch (e) { return toast(e.message, { err: true }); }
+  toast(keepOutOfSpam ? "Mail the spam filter catches comes back to the Inbox" : "The spam filter decides again");
 }
 const notifyOn = () => !!store.get("notify") && "Notification" in window && Notification.permission == "granted";
 async function toggleNotify() {

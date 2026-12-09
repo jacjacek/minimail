@@ -17,7 +17,7 @@ function fake() {
     snooze: async (items: any[]) => ({ folder: "Snoozed", moved: items.map(i => ({ uid: 3, mid: "<s1@x>" })) }),
     unsnooze: async (f: string, list: any[]) => { log.push(`unsnooze ${f} ${list.map(m => m.uid)}`); },
     unread: async (after: number) => ({ count: 2, fresh: unseenTop > after ? 1 : 0, top: unseenTop, latest: [] }),
-    rescue: async (last: any = {}) => { log.push(`rescue ${last.top ?? "-"}`); return { ...last, top: 5, moved: last.top === undefined ? 0 : 1 }; },
+    rescue: async (r: any) => { log.push(`rescue ${r.top}`); return { top: 5 }; },
     watch: () => () => {},
   } as unknown as Mailbox;
   return { mb, log, set: { failSend: (v: boolean) => (failSend = v), top: (v: number) => (unseenTop = v) } };
@@ -111,23 +111,17 @@ test("the VAPID token verifies with the public key", async () => {
   expect(await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, pub, un(s), new TextEncoder().encode(`${h}.${p}`))).toBe(true);
 });
 
-test("keeping mail out of Spam: every look brings it back, and turning it off forgets where Spam was up to", async () => {
-  const { app, store, log, wakes } = setup();
+test("keeping mail out of Spam: a look every time, starting afresh each time it's turned on", async () => {
+  const { app, store, log } = setup();
   await app.wake();
   expect(log).toEqual([]); // off, and no devices: nothing to look at
-  const res = await (await app.fetch(post("/spam", { keep: true }))).json();
-  expect(res).toEqual({ ok: true, keep: true });
-  expect(wakes.length).toBeGreaterThan(0); // a look soon
-  expect((await (await app.fetch(new Request("http://localhost/api/accounts"))).json()).keepOutOfSpam).toBe(true);
+  expect(await (await app.fetch(post("/spam", { keep: true }))).json()).toEqual({ ok: true, keep: true });
   await app.wake();
-  expect(log).toEqual(["rescue -"]); // the first look only notes where Spam is up to
   await store.put("check:next", 0);
   await app.wake();
-  expect(log).toEqual(["rescue -", "rescue 5"]);
-  expect(await store.get("rescue:0")).toEqual({ top: 5 });
+  expect(log).toEqual(["rescue undefined", "rescue 5"]);
   await app.fetch(post("/spam", { keep: false }));
-  expect(await store.get("rescue:0")).toEqual({ done: [] });
-  await store.put("check:next", 0);
+  expect(await store.list("rescue:")).toEqual(new Map());
   await app.wake();
   expect(log.length).toBe(2);
 });

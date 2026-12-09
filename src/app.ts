@@ -11,7 +11,7 @@ export type Env = Record<string, string | undefined>;
 type Job = { id: string; at: number; a: number; tries?: number; error?: string }
   & ({ kind: "send"; mid: string } | { kind: "unsnooze"; folder: string; moved: Moved[] });
 
-const CHECK_EVERY = 2 * 60_000; // how often to look for new mail while some device wants push notifications, or in Spam
+const CHECK_EVERY = 2 * 60_000; // how often to look for new mail while some device wants push notifications
 const FIELDS = ["EMAIL", "PASSWORD", "FROM", "ALIASES", "NAME", "IMAP_HOST", "IMAP_PORT", "SMTP_HOST", "SMTP_PORT"] as const;
 
 // Account 1 is EMAIL, PASSWORD, …; account 2 is EMAIL_2, PASSWORD_2, … and so on up to 9.
@@ -66,7 +66,7 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
   async function cancelSend(a: number, mid: string) {
     for (const j of await jobs()) if (j.kind == "send" && j.mid == mid && j.a == a) await dropJob(j);
   }
-  // Keep mail out of Spam (a switch in the list's menu): every look brings back what the spam filter put there.
+  // Keep mail out of Spam: a switch in the list's menu.
   const rescuing = async () => !!(await store.get<boolean>("spam:keep"));
   const looking = async () => (await rescuing()) || (await push.count()) > 0;
   async function plan() {
@@ -92,18 +92,14 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
       else await saveJob({ ...j, tries, error: e.message, at: Date.now() + tries * 5 * 60_000 });
     }
   }
-  // New mail since the last look, per account: first what the spam filter put in Spam goes back to the Inbox (if you
-  // asked for that), then the devices that asked for notifications hear of what's new in the Inbox.
+  // New mail since the last look, per account: what the spam filter put in Spam goes back to the Inbox (if you asked),
+  // then the devices that asked for notifications hear of what's new.
   async function check() {
     let fresh = 0;
     const rescue = await rescuing(), devices = await push.count();
     for (const [a, mb] of accounts.entries()) {
       try {
-        if (rescue) {
-          const { moved, ...at } = await mb.rescue(await store.get<Rescue>(`rescue:${a}`));
-          await store.put(`rescue:${a}`, at);
-          if (moved) tell({ type: "changed", a, kind: "rescued" });
-        }
+        if (rescue) await store.put(`rescue:${a}`, await mb.rescue((await store.get<Rescue>(`rescue:${a}`)) || {}));
         if (!devices) continue;
         const last = await store.get<number>(`check:top:${a}`);
         const u = await mb.unread(last ?? Number.MAX_SAFE_INTEGER);
@@ -167,12 +163,11 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
         }));
         return json({ list, keepOutOfSpam: await rescuing() });
       }
-      if (post && path == "/api/spam") { // { keep }: keep mail out of Spam, or let the spam filter have its way again
+      if (post && path == "/api/spam") { // { keep }. Turned on, it starts from what's in Spam then.
         const keep = !!(await jsonBody(req)).keep;
         await store.put("spam:keep", keep);
-        // Off: forget where Spam was up to, so turning it on again starts from then (what's in Spam by then stays).
-        if (!keep) for (const [k, r] of await store.list<Rescue>("rescue:")) await store.put(k, { done: r.done || [] });
-        else await soon();
+        for (const k of (await store.list("rescue:")).keys()) await store.delete(k);
+        if (keep) await soon();
         return json({ ok: true, keep });
       }
       if (post && path == "/api/schedule") { // { mid, at }: send the draft with this Message-ID at this time

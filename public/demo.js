@@ -396,7 +396,7 @@ function person(address) {
   const dates = [...got, ...wrote].map(m => +new Date(m.date));
   return { from: got.length, to: wrote.length, since: dates.length ? new Date(Math.min(...dates)).toISOString() : undefined };
 }
-let keepOutOfSpam = false; // the sample has no spam filter: the switch only remembers itself
+let keepOutOfSpam = false; // the sample has no spam filter
 const unseen = f => all.filter(m => m.f == f && !m.seen).length;
 
 async function route(url, init) {
