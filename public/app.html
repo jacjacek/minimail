@@ -119,6 +119,24 @@ svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width:
 .item.armed .swipe { background: var(--surface2); color: var(--text); }
 .more { display: block; margin: 10px auto; padding: 0 14px; min-height: var(--tap); }
 .quiet { margin-top: 20vh; text-align: center; color: var(--dim); }
+/* rules, where the list is: a field for a new one, then the rules, each opening in its row to what it can do */
+.listpane.rules .search, .listpane.rules .lhead .icon, .listpane.rules #fab { display: none !important; }
+.rnew { height: var(--bar); display: flex; align-items: center; }
+#rq { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border-radius: var(--r); background: var(--surface); }
+#rq::-webkit-search-cancel-button { display: none; }
+#rdraft:not(:empty) { padding-bottom: 8px; }
+.rule { border-radius: var(--r); color: var(--muted); }
+.rule.on { background: var(--surface); color: var(--text); }
+.rhead { display: block; width: 100%; text-align: left; padding: 7px 9px; }
+.rhead b, .rhead span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rhead b { font-weight: 400; }
+.rhead span, .rn, .rk span { color: var(--dim); font-size: 13px; }
+.rn { min-height: 1.45em; padding: 0 9px; }
+.rk { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; padding: 0 9px 2px; }
+.rk button { min-height: var(--tap); color: var(--muted); }
+.rk [aria-pressed=true] { color: var(--text); font-weight: 600; }
+.rk [data-stop] { margin-left: auto; }
+@media (hover: hover) { .rule:hover, .rk button:hover { color: var(--text); } }
 /* while a folder's first list loads: quiet placeholder rows, shown only if it takes a moment */
 .ghost { padding: 10px 9px 13px; opacity: 0; animation: ghost-in .3s .4s forwards, ghost 1.6s .7s ease-in-out infinite alternate; }
 .ghost i { display: block; height: 10px; margin: 5px 0; border-radius: 5px; background: var(--surface); }
@@ -295,7 +313,7 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; borde
 /* text fields of 16 px, so iOS doesn't zoom in when one gets focus */
 @media (pointer: coarse) {
   input, textarea, select, #compose textarea { font-size: 16px !important; }
-  #q { height: 38px; }
+  #q, #rq { height: 38px; }
   .folder { padding: 11px 12px; font-size: 16px; }
   #compose label { min-height: 44px; }
   #compose label span { font-size: 14px; }
@@ -401,7 +419,7 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; borde
     <div class="brand">minimail</div>
     <nav id="accounts" hidden></nav>
     <nav id="folders"></nav>
-    <div class="sidefoot"><button data-cmd="signature">Signature</button><button data-cmd="rules">Rules</button><button data-cmd="notify" id="notifybtn">Notifications</button><button data-cmd="devices" id="devbtn">Devices</button><button data-cmd="logout" id="logoutbtn">Sign out</button></div>
+    <div class="sidefoot"><button data-cmd="signature">Signature</button><button data-cmd="notify" id="notifybtn">Notifications</button><button data-cmd="devices" id="devbtn">Devices</button><button data-cmd="logout" id="logoutbtn">Sign out</button></div>
   </aside>
   <section class="listpane" aria-label="Conversations">
     <header class="lhead">
