@@ -170,9 +170,31 @@ const smtpLog = {
   info: smtpLine("info"), debug: smtpLine("debug"), error: smtpLine("error"), warn: smtpLine("warn"), trace() {}, fatal() {}, level() {},
 };
 
-type MailboxOptions = { idleMs?: number; cacheBytes?: number; keep?: PreviewStore };
+// ---- rules: what happens to mail as it comes into the Inbox (src/rules.ts keeps them, src/app.ts runs them) ----
+// A rule is a search, as typed in the search field (src/search.ts), and what to do with what it finds: move it to
+// Archive, Trash, Spam or a folder (act), mark it read, star it. No act: it stays in the Inbox.
+export type Rule = { id: string; q: string; act?: "" | "archive" | "trash" | "spam" | "move"; to?: string; read?: boolean; star?: boolean };
+// How far the rules have looked in the Inbox: up to this UID (in this UIDVALIDITY), at this time.
+export type Mark = { validity: string; uid: number; at: number };
+// Mail put back in the Inbox from elsewhere keeps the time it first arrived. Arrived this long before the last look, it isn't new.
+const LATE = 10 * 60_000;
+// What to do with each message the rules found (rule, its UIDs, where its mail goes): read and starred add up across
+// rules, and the first rule that moves a message decides where it goes.
+export function plan(found: (readonly [Rule, number[], string | undefined])[]) {
+  const out = new Map<number, { read: boolean; star: boolean; to?: string }>();
+  for (const [r, uids, to] of found) for (const uid of uids) {
+    const p = out.get(uid) || { read: false, star: false };
+    p.read ||= !!r.read; p.star ||= !!r.star; p.to ??= to;
+    out.set(uid, p);
+  }
+  return out;
+}
 
-export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 64 * 2 ** 20, keep }: MailboxOptions = {}) {
+// backToInbox: minimail is about to put these messages (by Message-ID) back in the Inbox (undo, not spam, snooze ending),
+// so the rules leave them there.
+type MailboxOptions = { idleMs?: number; cacheBytes?: number; keep?: PreviewStore; backToInbox?: (mids: string[]) => Promise<unknown> };
+
+export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 64 * 2 ** 20, keep, backToInbox }: MailboxOptions = {}) {
   if (!cfg.EMAIL || !cfg.PASSWORD) throw fail(500, "EMAIL and PASSWORD must be set");
   const auth = { user: cfg.EMAIL, pass: cfg.PASSWORD };
   const imapPort = Number(cfg.IMAP_PORT || 993), smtpPort = Number(cfg.SMTP_PORT || 587);
@@ -525,11 +547,19 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
   // Moves messages and says where each one went. Without UIDPLUS the server doesn't say, so remember their Message-IDs.
   function move(f: string, uids: number[], dest: string, { mids = false } = {}) {
     return box(f, async (c): Promise<Moved[]> => {
-      const set = uids.join(",");
-      const known = mids || !c.capabilities.has("UIDPLUS") ? await midsOf(c, set) : new Map<number, string>();
+      const set = uids.join(","), back = dest == "INBOX" && !!backToInbox;
+      const known = mids || back || !c.capabilities.has("UIDPLUS") ? await midsOf(c, set) : new Map<number, string>();
+      if (back) await backToInbox!([...known.values()].filter(Boolean)); // before they get there, so no rule moves them on
       const res = await c.messageMove(set, dest, { uid: true });
       return uids.map(uid => ({ uid: (res && res.uidMap?.get(uid)) || 0, mid: known.get(uid) || "" }));
     });
+  }
+  // Moves messages and answers their UIDs where they went, to move them back (undo).
+  async function moveBack(f: string, uids: number[], dest: string) {
+    const moved = await move(f, uids, dest);
+    const back = moved.map(m => m.uid).filter(u => u > 0), mids = moved.map(m => m.mid).filter(Boolean);
+    if (back.length || !mids.length) return back;
+    return box(dest, async c => (await Promise.all(mids.map(mid => uidsOf(c, mid)))).flat());
   }
   // Moves answer with where the messages went, so they can be moved back (undo).
   async function act(items: Item[], action: string, to?: string) {
@@ -547,10 +577,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
         await box(f, c => c.messageDelete(set, { uid: true }));
         gone = true;
       } else {
-        const moved = await move(f, uids, dest);
-        let back = moved.map(m => m.uid).filter(u => u > 0);
-        const mids = moved.map(m => m.mid).filter(Boolean);
-        if (!back.length && mids.length) back = await box(dest, async c => (await Promise.all(mids.map(mid => uidsOf(c, mid)))).flat());
+        const back = await moveBack(f, uids, dest);
         if (back.length) undo.push({ f: dest, uids: back, to: f });
       }
       for (const uid of uids) uncache(`${f}:${uid}`);
@@ -741,10 +768,80 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
       }
       if (!uids.size) return;
       const set = [...uids].join(",");
+      if (backToInbox) await backToInbox([...(await midsOf(c, set)).values()].filter(Boolean));
       await c.messageFlagsRemove(set, ["\\Seen"], { uid: true });
       await c.messageMove(set, "INBOX", { uid: true });
     });
   }
+
+  // ---- rules on the Inbox ----
+  // Where a rule's mail goes: nowhere (it stays) when the rule only marks, or when its folder is gone. A rule never
+  // deletes for good: with no Trash, its mail stays.
+  async function ruleDest(r: Rule) {
+    if (r.act == "archive") return special("\\Archive", "Archive");
+    if (r.act == "trash") return special("\\Trash");
+    if (r.act == "spam") return special("\\Junk", "Junk");
+    if (r.act != "move" || !r.to || r.to == "INBOX") return;
+    const has = (list: Folder[]) => list.find(x => x.path == r.to)?.path;
+    return has(await knownFolders()) || has(await folders());
+  }
+  // What a rule's search finds in the open Inbox: among `range` (UIDs), or anywhere in it.
+  async function hits(c: ImapFlow, r: Pick<Rule, "q">, range?: string) {
+    const q = parseQuery(r.q);
+    if (!q.criteria || q.folder) return [];
+    const found = (await c.search(range ? { ...q.criteria, uid: range } : q.criteria, { uid: true })) || [];
+    if (!q.att || !found.length) return found;
+    const att = new Set<number>();
+    for await (const m of c.fetch(found.join(","), { bodyStructure: true }, { uid: true })) if (hasAttachment(m.bodyStructure)) att.add(m.uid);
+    return found.filter(u => att.has(u));
+  }
+  // Runs the rules on new mail: what came into the Inbox after `since`, except what minimail itself put back (kept,
+  // by Message-ID) and what arrived long before (moved back by another app). The first look only marks where the
+  // Inbox is: mail already there is yours to sort. all: on everything in the Inbox instead (a rule just made).
+  // Answers how far it looked, how many messages it changed, and where the moved ones went (undo).
+  async function applyRules(rules: Rule[], { since, kept = new Set(), all = false }: { since?: Mark; kept?: Set<string>; all?: boolean } = {}) {
+    const now = Date.now();
+    const look = await box("INBOX", async c => {
+      const open = c.mailbox as MailboxObject, validity = String(open.uidValidity);
+      if (all) return { found: await found(c) };
+      if (!since || since.validity != validity) {
+        const last = open.exists ? await c.fetchOne("*", { uid: true }) : undefined;
+        return { mark: { validity, uid: (last && last.uid) || 0, at: now }, found: [] };
+      }
+      const news = ((await c.search({ uid: `${since.uid + 1}:*` }, { uid: true })) || []).filter(u => u > since.uid);
+      if (!news.length) return { mark: { ...since, at: now }, found: [] };
+      const fresh = new Set<number>();
+      for await (const m of c.fetch(news.join(","), { envelope: true, internalDate: true }, { uid: true })) {
+        if (!kept.has(m.envelope?.messageId || "") && +new Date(m.internalDate || now) >= since.at - LATE) fresh.add(m.uid);
+      }
+      return { mark: { validity, uid: Math.max(...news), at: now }, found: fresh.size ? await found(c, `${since.uid + 1}:*`, fresh) : [] };
+    });
+    async function found(c: ImapFlow, range?: string, only?: Set<number>) {
+      const out: [Rule, number[]][] = [];
+      for (const r of rules) {
+        const uids = (await hits(c, r, range)).filter(u => !only || only.has(u));
+        if (uids.length) out.push([r, uids]);
+      }
+      return out;
+    }
+    const todo = plan(await Promise.all(look.found.map(async ([r, uids]) => [r, uids, await ruleDest(r)] as const)));
+    const which = (p: (x: { read: boolean; star: boolean; to?: string }) => unknown) => [...todo].filter(([, x]) => p(x)).map(([u]) => u);
+    const read = which(x => x.read), star = which(x => x.star), undo: { f: string; uids: number[]; to: string }[] = [];
+    if (read.length || star.length) await box("INBOX", async c => { // marked first: a move gives them new UIDs
+      if (read.length) await c.messageFlagsAdd(read.join(","), ["\\Seen"], { uid: true });
+      if (star.length) await c.messageFlagsAdd(star.join(","), ["\\Flagged"], { uid: true });
+    });
+    for (const to of new Set(which(x => x.to).map(u => todo.get(u)!.to!))) {
+      const uids = which(x => x.to == to), back = await moveBack("INBOX", uids, to);
+      for (const uid of uids) uncache(`INBOX:${uid}`);
+      if (back.length) undo.push({ f: to, uids: back, to: "INBOX" });
+    }
+    const n = which(x => x.read || x.star || x.to).length;
+    if (n) contextCache.clear();
+    return { mark: look.mark, n, undo };
+  }
+  // How many messages in the Inbox a search finds: the rule editor says so as you type.
+  const matching = (q: string) => box("INBOX", async c => (await hits(c, { q })).length);
 
   // ---- new mail: a summary for notifications, and a second connection that waits in IMAP IDLE ----
   async function unread(after = 0, n = 3) {
@@ -795,7 +892,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
   return {
     identities, limit, name: cfg.NAME || cfg.EMAIL, email: cfg.EMAIL,
     folders, threads, message, messages, attachment, raw, act, readAll, unsubscribe, contacts, person, saveDraft, discard, send, rsvp,
-    draftByMid, snooze, unsnooze, unread, watch,
+    draftByMid, snooze, unsnooze, applyRules, matching, unread, watch,
   };
 }
 export type Mailbox = ReturnType<typeof createMailbox>;

@@ -8,7 +8,7 @@ const env = Bun.env as Record<string, string | undefined>;
 const dir = import.meta.dir, pub = `${dir}/public`;
 const hostname = env.HOST || "127.0.0.1", trustLoopback = ["127.0.0.1", "localhost", "::1"].includes(hostname);
 
-// What minimail remembers besides your mail (sessions, passkeys, push devices, scheduled jobs): .minimail/data.json.
+// What minimail remembers besides your mail (sessions, passkeys, push devices, rules, scheduled jobs): .minimail/data.json.
 const dataDir = env.DATA_DIR || `${dir}/.minimail`, file = `${dataDir}/data.json`;
 mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 const store = memoryStore(existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {}, data => {

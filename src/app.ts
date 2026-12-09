@@ -1,17 +1,18 @@
 // Everything behind /api, shared by the Bun server and the Durable Object: accounts, sign-in, scheduled jobs
-// (send later, snooze), live updates and push. The host gives it a Store and a way to be woken up later.
+// (send later, snooze), rules, live updates and push. The host gives it a Store and a way to be woken up later.
 import { route } from "./api";
 import { createAuth, type Who } from "./auth";
 import { createMailbox, SNOOZED, type Config, type Item, type Mailbox, type Moved, type PreviewStore } from "./core";
 import { fail, json, jsonBody } from "./http";
 import { createPush } from "./push";
+import { createRules } from "./rules";
 import type { Host } from "./store";
 
 export type Env = Record<string, string | undefined>;
 type Job = { id: string; at: number; a: number; tries?: number; error?: string }
   & ({ kind: "send"; mid: string } | { kind: "unsnooze"; folder: string; moved: Moved[] });
 
-const CHECK_EVERY = 2 * 60_000; // how often to look for new mail while some device wants push notifications
+const CHECK_EVERY = 2 * 60_000; // how often to look for new mail while there are rules, or devices that want push notifications
 const FIELDS = ["EMAIL", "PASSWORD", "FROM", "ALIASES", "NAME", "IMAP_HOST", "IMAP_PORT", "SMTP_HOST", "SMTP_PORT"] as const;
 
 // Account 1 is EMAIL, PASSWORD, …; account 2 is EMAIL_2, PASSWORD_2, … and so on up to 9.
@@ -52,8 +53,10 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
   });
   // One preview store for every account: a Message-ID is the same message whichever mailbox it reached.
   const keep = opts.keepPreviews ? keepIn("pv:") : undefined;
-  const accounts = opts.mailboxes
-    || accountsFrom(env).map(cfg => createMailbox(cfg, { idleMs: opts.idleMs, cacheBytes: opts.cacheBytes, keep }));
+  const accounts = opts.mailboxes || accountsFrom(env).map((cfg, a) => createMailbox(cfg, {
+    idleMs: opts.idleMs, cacheBytes: opts.cacheBytes, keep, backToInbox: mids => rules.keep(a, mids),
+  }));
+  const rules = createRules(store, accounts);
   const auth = createAuth(store, { password: env.APP_PASSWORD, label: accounts[0].email });
   const push = createPush(store);
   const pages = new Set<(msg: string) => void>(); // open pages, for live updates
@@ -66,9 +69,11 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
   async function cancelSend(a: number, mid: string) {
     for (const j of await jobs()) if (j.kind == "send" && j.mid == mid && j.a == a) await dropJob(j);
   }
+  // New mail is looked at every few minutes (check) while rules or push notifications need it, with every page closed too.
+  const looking = async () => (await push.count()) > 0 || (await rules.any());
   async function plan() {
     const times = (await jobs()).map(j => j.at);
-    if (await push.count()) times.push((await store.get<number>("check:next")) || Date.now());
+    if (await looking()) times.push((await store.get<number>("check:next")) || Date.now());
     if (times.length) await host.wakeAt(Math.max(Date.now() + 1000, Math.min(...times)));
   }
   async function run(j: Job) {
@@ -89,11 +94,15 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
       else await saveJob({ ...j, tries, error: e.message, at: Date.now() + tries * 5 * 60_000 });
     }
   }
-  // New mail since the last look, per account: wake the devices that asked for notifications.
+  // New mail since the last look, per account: sorted by the rules, then the devices that asked for notifications
+  // are woken (not for what a rule moved away or marked read).
   async function check() {
+    const devices = await push.count();
     let fresh = 0;
     for (const [a, mb] of accounts.entries()) {
       try {
+        await rules.sort(a);
+        if (!devices) continue;
         const last = await store.get<number>(`check:top:${a}`);
         const u = await mb.unread(last ?? Number.MAX_SAFE_INTEGER);
         if (last !== undefined) fresh += u.fresh;
@@ -107,7 +116,7 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
     return (waking ??= (async () => {
       try {
         for (const j of await jobs()) if (j.at <= Date.now()) await run(j);
-        if (await push.count() && ((await store.get<number>("check:next")) || 0) <= Date.now()) {
+        if (await looking() && ((await store.get<number>("check:next")) || 0) <= Date.now()) {
           await store.put("check:next", Date.now() + CHECK_EVERY);
           await check();
         }
@@ -117,12 +126,16 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
   }
   const soon = async () => { await store.put("check:next", 0); await host.wakeAt(Date.now() + 2000); };
 
-  // Conversations carry when a draft goes out (scheduled) or a snoozed one comes back (until).
+  // Conversations carry when a draft goes out (scheduled) or a snoozed one comes back (until). The Inbox is sorted by
+  // the rules before it's shown, if it has mail they haven't seen (from the list itself: no extra look when it hasn't).
   function noted(mb: Mailbox, a: number): Mailbox {
     return {
       ...mb,
       async threads(...args) {
-        const res = await mb.threads(...args);
+        let res = await mb.threads(...args);
+        const [f, q] = args, mark = !q && f == "INBOX" && (await rules.has(a)) ? await rules.mark(a) : undefined;
+        const top = Math.max(0, ...res.list.flatMap(t => t.msgs).filter(m => m.f == "INBOX").map(m => m.uid));
+        if (mark && top > mark.uid && (await rules.sort(a).catch(() => 0))) res = await mb.threads(...args);
         const scheduled = new Map<string, number>(), until = new Map<string, number>();
         for (const j of await jobs()) {
           if (j.a != a) continue;
@@ -187,6 +200,19 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
         }
         return json({ ok: true });
       }
+      if (path == "/api/rules" && !post) return json({ list: await rules.list(a) });
+      if (post && path == "/api/rules") { // { rule, existing, at }: made or changed; existing: also on what's in the Inbox now
+        const b = await jsonBody(req), saved = await rules.save(a, b.rule, typeof b.at == "number" ? b.at : undefined);
+        const done = b.existing ? await rules.sortAll(a, saved.rule) : undefined;
+        await rules.sort(a).catch(e => console.error("rules:", e.message)); // from now on (the first rule: from here)
+        await plan();
+        return json({ ...saved, ...done });
+      }
+      if (post && path == "/api/rules/remove") return json(await rules.remove(a, String((await jsonBody(req)).id || "")));
+      if (path == "/api/rules/test") { // how many messages in the Inbox a rule's search finds now
+        const q = url.searchParams.get("q") || "";
+        return json({ n: q.trim() ? await mb.matching(q) : 0 });
+      }
       if (path == "/api/push/key") return json({ key: (await push.keys()).publicKey, devices: await push.count() });
       if (post && path == "/api/push/subscribe") {
         await push.subscribe(String((await jsonBody(req)).endpoint || ""), req.headers.get("user-agent") || "");
@@ -216,8 +242,10 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
   function live(send: (msg: string) => void) {
     pages.add(send);
     const stops = accounts.map((mb, a) => mb.watch(kind => {
-      send(JSON.stringify({ type: "changed", a, kind }));
-      if (kind == "exists") soon().catch(() => {});
+      const say = () => send(JSON.stringify({ type: "changed", a, kind }));
+      if (kind != "exists") return say();
+      rules.sort(a).catch(e => console.error("rules:", e.message)).finally(say); // new mail: sorted before the page looks
+      soon().catch(() => {});
     }));
     send(JSON.stringify({ type: "hello", accounts: accounts.length }));
     return () => { pages.delete(send); stops.forEach(s => s()); };

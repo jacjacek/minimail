@@ -847,8 +847,8 @@ function place(el, at, { right = false } = {}) {
   el.style.top = (r.bottom + 4 + h < innerHeight - 8 ? r.bottom + 4 : Math.max(8, r.top - h - 4)) + "px";
 }
 export function closeMenus() {
-  const was = !$("#menu").hidden || !$("#palette").hidden || !$("#help").hidden || !$("#sigdlg").hidden || !$("#card").hidden;
-  for (const s of ["#menu", "#palette", "#help", "#sigdlg", "#catch"]) $(s).hidden = true;
+  const was = ["#menu", "#palette", "#help", "#sigdlg", "#rules", "#card"].some(s => !$(s).hidden);
+  for (const s of ["#menu", "#palette", "#help", "#sigdlg", "#rules", "#catch"]) $(s).hidden = true;
   closeCard();
   if (was && menu.back?.isConnected) menu.back.focus({ preventScroll: true });
   return was;
@@ -881,7 +881,8 @@ function itemMenu(id, at) {
   const ids = checked.has(id) ? [...checked] : [id];
   if (!ids.some(byId)) return;
   const names = inDrafts() ? ["trash"] : ["star", "read", "move", "spam", "archive", ...(ids.length == 1 ? ["snooze"] : []), "trash"];
-  menu([...names.map(n => entry(n, ids, at)), { label: checked.has(id) ? "Deselect" : "Select", run: () => toggleCheck(id) }], at);
+  menu([...names.map(n => entry(n, ids, at)), ids.length == 1 && !inDrafts() && likeThis(byId(id)),
+    { label: checked.has(id) ? "Deselect" : "Select", run: () => toggleCheck(id) }], at);
 }
 function threadMenu(at) {
   const t = current(); if (!t) return;
@@ -891,16 +892,18 @@ function threadMenu(at) {
     isPhone() && { label: "Forward", run: () => reply("fwd") },
     isPhone() && entry("star", ids),
     { label: "Mark as unread", run: () => { act(ids, "unseen"); if (isPhone()) back(); } },
-    entry("move", ids, at), entry("snooze", ids, at), entry("spam", ids),
+    entry("move", ids, at), entry("snooze", ids, at), entry("spam", ids), likeThis(t),
     ub && { label: "Unsubscribe", run: () => unsubscribe(ub) },
     { label: "Show original", run: () => original(lastHere(t)) },
   ], at);
 }
 // What the list's menu and the palette both offer.
 const general = at => [
+  q && { label: "Rule for this search…", run: ruleFromSearch },
   { label: "Mark all as read", run: readAll },
   { label: "Refresh", run: refresh },
   { label: "Signature…", run: editSignature },
+  { label: "Rules…", run: openRules },
   { label: notifyOn() ? "Turn off notifications" : "Turn on notifications", run: toggleNotify },
   { label: starsOn() ? "Turn off stars" : "Turn on stars", run: toggleStars },
   !mouseMQ.matches && { label: "Swipe actions…", run: () => swipeMenu(at) },
@@ -939,6 +942,7 @@ function commands() {
     ...folders.map(x => ({ label: `Go to ${fname(x.path)}`, k: go(x.use), run: () => pickFolder(x.path) })),
     { label: "Search", k: "/", run: openSearch },
     t && { label: "Show original", run: () => original(lastHere(t)) },
+    t && likeThis(t),
     lastUndo && { label: "Undo", k: "z", run: undo },
     ...general(),
   ].filter(Boolean);
@@ -1031,6 +1035,153 @@ async function logout() {
     store.clear(); await kept.clear(); location.reload();
   } catch (e) { toast(e.message, { err: true }); }
 }
+
+// ---- rules: mail coming into the Inbox goes where you say, as it arrives (the server runs them: src/rules.ts) ----
+// A rule is a search, as typed in the search field, and where what it finds goes: one dialog lists them, and makes
+// or changes one. "Rule for mail like this…" (a conversation's menu) starts from its sender, "Rule for this search…"
+// from the search; both offer to sort what's in the Inbox already.
+let rules = null; // the open account's, once asked for
+let rd = null; // the rule in the dialog: { id, q, act, to, read, star }, and n, what its search finds in the Inbox now
+const R = $("#rules");
+const ruleTo = r => ({ archive: "Archive", trash: "Trash", spam: "Spam", move: fname(r.to) }[r.act] || "Inbox");
+const gone = r => r.act == "move" && !folders.some(x => x.path == r.to);
+const ruleSays = r => [ruleTo(r) + (gone(r) ? " (there's no such folder)" : ""), r.read && "marked read", r.star && "starred"].filter(Boolean).join(" · ");
+const ruleDid = r => ({ archive: "archived", trash: "deleted", spam: "marked as spam", move: `moved to ${fname(r.to)}` }[r.act] || (r.read ? "marked as read" : "starred"));
+// Mail from whoever wrote last (not you): the rule this menu entry starts.
+function likeThis(t) {
+  const m = t && answers(t), a = m && !m.mine && m.from?.address;
+  return !!a && { label: "Rule for mail like this…", run: () => editRule({ q: `from:${a}` }, { also: true }) };
+}
+const ruleFromSearch = () => editRule({ q: q.replace(/(^|\s)in:("[^"]*"|\S+)/gi, " ").replace(/\s+/g, " ").trim() }, { also: true });
+function showRules() {
+  if (!R.hidden) return;
+  closeMenus(); menu.back = document.activeElement;
+  R.hidden = false; cover(true);
+}
+async function openRules() {
+  showRules(); ruleList();
+  try { rules = (await api("/api/rules")).list; } catch (e) { return toast(e.message, { err: true }); }
+  if (!R.hidden && R.dataset.view == "list") ruleList();
+}
+function ruleList() {
+  R.dataset.view = "list"; rd = null;
+  R.innerHTML = `<header><span class="grow">Rules</span>${ib("x", "Close", 'data-rx type="button"')}</header>${rules == null ? '<p class="note">Loading…</p>'
+    : rules.map(r => `<button type="button" class="rrow" data-rule="${esc(r.id)}"><span class="rq">${esc(r.q)}</span><span class="ra${gone(r) ? " err" : ""}">${esc(ruleSays(r))}</span></button>`).join("")
+      || '<p class="note">New mail that matches a rule goes where the rule says, even with minimail closed. Start one here, from a search, or from a conversation’s menu.</p>'}
+    <footer><button type="button" data-rnew>New rule</button></footer>`;
+  R.querySelector("button:not(.icon)")?.focus({ preventScroll: true });
+}
+// also: offer to sort what's in the Inbox now (on at first: you're looking at that mail). back: there's a list to go back to.
+function editRule(r = {}, { also = false, back = false } = {}) {
+  showRules();
+  rd = { act: r.id ? "" : "archive", ...r, n: null };
+  R.dataset.view = "edit";
+  const own = folders.filter(x => !x.use && x.path != "INBOX"); // your own folders: Move to one of them
+  const dest = (v, label) => `<button type="button" class="opt" role="radio" data-dest="${v}">${label}</button>`;
+  const mark = (v, label) => `<button type="button" class="opt" role="checkbox" data-mark="${v}">${label}</button>`;
+  R.innerHTML = `<header>${back ? ib("back", "Rules", 'data-rback type="button"') : ""}<span class="grow">${r.id ? "Rule" : "New rule"}</span>${ib("x", "Close", 'data-rx type="button"')}</header>
+    <div class="rl">Mail matching</div>
+    <input id="rq" value="${esc(rd.q || "")}" placeholder="Words, or from:anna@example.com" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-label="Mail matching">
+    <div class="ops">${["from:", "to:", "subject:", "has:attachment"].map(o => `<button type="button" data-op="${o}">${o}</button>`).join("")}</div>
+    <label class="also" hidden><input type="checkbox" id="ralso"${also ? " checked" : ""}><span></span></label><p class="note rn"></p>
+    <div class="rl">goes to</div>
+    <div class="opts" role="radiogroup" aria-label="Goes to">${dest("archive", "Archive")}${own.length ? `<select class="opt" aria-label="Folder"><option value="" disabled>Folder…</option>${own.map(x => `<option value="${esc(x.path)}">${esc(fname(x.path))}</option>`).join("")}</select>` : ""}${dest("spam", "Spam")}${dest("trash", "Trash")}${dest("", "Inbox")}</div>
+    <div class="opts">${mark("read", "Mark as read")}${starsOn() || rd.star ? mark("star", "Star") : ""}</div>
+    <footer>${r.id ? '<button type="button" data-rdel>Delete rule</button>' : ""}<span class="grow"></span><button type="button" class="send" data-rsave>Save</button></footer>`;
+  syncRule(); countRule(0);
+  // Typing starts at once with a keyboard; on a touch screen only when there's nothing to edit (no keyboard over the choices).
+  const input = $("#rq");
+  if (mouseMQ.matches || !rd.q) { input.focus({ preventScroll: true }); input.setSelectionRange(input.value.length, input.value.length); }
+}
+function syncRule() {
+  for (const b of R.querySelectorAll("[data-dest]")) b.setAttribute("aria-checked", rd.act == b.dataset.dest);
+  for (const b of R.querySelectorAll("[data-mark]")) b.setAttribute("aria-checked", !!rd[b.dataset.mark]);
+  const sel = R.querySelector("select.opt");
+  if (sel) { sel.classList.toggle("on", rd.act == "move"); sel.value = rd.act == "move" ? rd.to || "" : ""; }
+  R.querySelector("[data-rsave]").disabled = !rd.q?.trim() || !(rd.act || rd.read || rd.star) || (rd.act == "move" && !rd.to);
+}
+// What the search finds in the Inbox now, a moment after typing stops: "Also the 12 already in the Inbox", or that it finds nothing.
+let counting = 0;
+function countRule(ms = 350) {
+  const mine = ++counting, text = rd.q?.trim() || "";
+  clearTimeout(countRule.t);
+  countRule.t = setTimeout(async () => {
+    let n = 0;
+    try { if (text) n = (await api(`/api/rules/test?${q$({ q: text })}`)).n; } catch { n = null; }
+    if (mine != counting || !rd) return;
+    rd.n = n;
+    const also = R.querySelector(".also");
+    also.hidden = !(n > 0);
+    also.querySelector("span").textContent = n == 1 ? "Also the one already in the Inbox" : `Also the ${n} already in the Inbox`;
+    R.querySelector(".rn").textContent = n === 0 && text ? "Nothing in the Inbox matches now" : "";
+  }, ms);
+}
+// from:, to:, … typed for you where the caret is (a phone's keyboard hides the colon).
+function insertOp(op) {
+  const input = $("#rq"), v = input.value, i = input.dataset.caret ? input.selectionStart : v.length, before = v.slice(0, i);
+  const add = (before && !/\s$/.test(before) ? " " : "") + op + (op.endsWith(":") ? "" : " ");
+  input.value = before + add + v.slice(i);
+  input.focus(); input.setSelectionRange(i + add.length, i + add.length);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+async function saveRule() {
+  const b = R.querySelector("[data-rsave]"); if (!rd || b.disabled) return;
+  const { id, q: text, act, to, read, star } = rd, back = !!R.querySelector("[data-rback]");
+  const existing = rd.n > 0 && !!$("#ralso")?.checked;
+  b.disabled = true;
+  try {
+    const d = await api("/api/rules", { rule: { id, q: text, act, to: act == "move" ? to : undefined, read, star }, existing });
+    rules = d.list;
+    back ? ruleList() : closeMenus();
+    const did = d.n ? `Rule saved · ${d.n == 1 ? "1 message" : d.n} ${ruleDid(d.rule)}` : "Rule saved";
+    d.undo?.length ? offerUndo(did, () => putBack(d.undo)) : toast(did);
+    if (d.n) sorted();
+  } catch (e) { b.disabled = false; toast(e.message, { err: true }); }
+}
+// The Inbox after a rule sorted it. The open conversation, if it went, goes as it would when archived: the next one
+// opens (on a phone: back to the list).
+async function sorted() {
+  const i = threads.findIndex(t => t.id == sel);
+  await load(); loadFolders().catch(() => {});
+  if (!sel || byId(sel)) return;
+  if (isPhone()) { sel = null; render(); return back(); }
+  const n = threads[Math.min(i, threads.length - 1)];
+  n ? open(n.id) : clear();
+}
+// Undo of sorting what was in the Inbox: back where it was (the rules leave it there).
+async function putBack(steps) {
+  try { for (const u of steps) await api("/api/act", { items: u.uids.map(uid => ({ f: u.f, uid })), act: "move", to: u.to }); toast("Back in Inbox"); }
+  catch (e) { toast(e.message, { err: true }); }
+  load(); loadFolders().catch(() => {});
+}
+async function deleteRule() {
+  try {
+    const d = await api("/api/rules/remove", { id: rd.id });
+    rules = d.list; ruleList();
+    offerUndo("Rule deleted", async () => {
+      try { rules = (await api("/api/rules", { rule: d.rule, at: d.at })).list; toast("Rule is back"); } catch (e) { return toast(e.message, { err: true }); }
+      if (!R.hidden && R.dataset.view == "list") ruleList();
+    });
+  } catch (e) { toast(e.message, { err: true }); }
+}
+R.onclick = e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.matches("[data-rx]")) return closeMenus();
+  if (b.matches("[data-rback]")) return ruleList();
+  if (b.matches("[data-rnew]")) return editRule({}, { back: true });
+  if (b.dataset.rule) return editRule(rules?.find(r => r.id == b.dataset.rule), { back: true });
+  if (!rd) return;
+  if (b.dataset.dest != null) { rd.act = b.dataset.dest; syncRule(); }
+  if (b.dataset.mark) { rd[b.dataset.mark] = !rd[b.dataset.mark]; syncRule(); }
+  if (b.dataset.op) insertOp(b.dataset.op);
+  if (b.matches("[data-rsave]")) saveRule();
+  if (b.matches("[data-rdel]")) deleteRule();
+};
+R.onchange = e => { if (rd && e.target.matches("select.opt")) { rd.act = "move"; rd.to = e.target.value; syncRule(); } };
+R.addEventListener("focusin", e => { if (e.target.id == "rq") e.target.dataset.caret = 1; }); // until then, after what's there
+// A changed search is counted again; until then "Also the … already in the Inbox" waits, so it never goes with an old count.
+R.oninput = e => { if (rd && e.target.id == "rq") { rd.q = e.target.value; rd.n = null; R.querySelector(".also").hidden = true; syncRule(); countRule(); } };
+R.onkeydown = e => { if (e.key == "Enter" && (e.target.id == "rq" || e.metaKey || e.ctrlKey)) { e.preventDefault(); saveRule(); } }; // ⌘↵ from anywhere in it
 
 // ---- touch: swipe a conversation (each way does what you chose), hold it to select, pull the list to refresh ----
 // What a swipe can do, and what each way does unless you choose otherwise ("left": the finger moves left).
@@ -1125,7 +1276,7 @@ let swallowClick = false;
 const CMD = {
   new: () => write(), folders: () => (isPhone() ? toFolders() : openDrawer()), search: openSearch, cancelsearch: cancelSearch,
   listmenu: el => listMenu(el), threadmenu: el => threadMenu(el), selmenu: el => selMenu(el), more: showMore, back,
-  selclear: () => { checked.clear(); render(); }, signature: editSignature, notify: toggleNotify, logout,
+  selclear: () => { checked.clear(); render(); }, signature: editSignature, rules: openRules, notify: toggleNotify, logout,
   sigcancel: closeMenus, sigsave: () => { store.set("signature", $("#sigdlg textarea").value.replace(/\s+$/, "")); closeMenus(); toast("Signature saved"); },
   viewclose: closeViewer, devices: openDevices,
   searchall: () => { q = $("#q").value = `${q} in:all`.trim(); $(".listpane").classList.add("searching"); load(); },
@@ -1204,7 +1355,7 @@ document.onkeydown = e => {
     if (e.key == "Escape") closeMenus();
     return;
   }
-  if (!$("#palette").hidden || !$("#help").hidden || !$("#sigdlg").hidden) { if (e.key == "Escape") closeMenus(); return; }
+  if (!$("#palette").hidden || !$("#help").hidden || !$("#sigdlg").hidden || !$("#rules").hidden) { if (e.key == "Escape") closeMenus(); return; }
   if (cmdK) { e.preventDefault(); return palette(); }
   if (e.target.matches("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return;
   if (gWait) {
@@ -1282,7 +1433,7 @@ $("#accounts").onclick = e => {
   switchAcct(Number(b.dataset.acct));
 };
 function switchAcct(a) {
-  setAcct(a);
+  setAcct(a); rules = null;
   for (const k in bodies) delete bodies[k];
   for (const k in got) delete got[k];
   unfolded.clear(); folders = []; renderFolders();

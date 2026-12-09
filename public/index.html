@@ -86,6 +86,7 @@
           <button type="button" data-step="search">Search with filters</button>
           <button type="button" data-step="write">Write, send later</button>
           <button type="button" data-step="snooze">Snooze</button>
+          <button type="button" data-step="rule">Make a rule</button>
           <button type="button" data-step="sender">Who sent this?</button>
           <button type="button" data-step="palette">Command palette</button>
           <button type="button" data-step="keys">All shortcuts</button>
@@ -98,6 +99,7 @@
         <p data-step="search">Filters like <code>from:</code>, <code>has:attachment</code>, <code>is:unread</code> or <code>newer:7d</code>, and <code>in:all</code> for every folder. Press <kbd>/</kbd> to search.</p>
         <p data-step="write">The draft saves to your Drafts folder as you type, so you can finish it in any mail app. <b>Send later</b> goes out even with every tab closed.</p>
         <p data-step="snooze">The conversation leaves the Inbox and comes back unread at the time you pick. Press <kbd>B</kbd>.</p>
+        <p data-step="rule">From now on, mail like this goes where you say the moment it lands, with minimail closed too. A rule is a search, so <code>from:</code>, <code>subject:</code> or plain words all work.</p>
         <p data-step="sender">The card on a name shows who really sent it: the server it came through, its signatures, and the SPF, DKIM and DMARC checks. This one fails them.</p>
         <p data-step="palette">Every action has a command. <kbd>⌘</kbd><kbd>K</kbd> finds it as you type.</p>
         <p data-step="keys">Press <kbd>?</kbd> any time for the full list. Almost everything has a key.</p>
@@ -121,7 +123,7 @@
         <li>
           <svg class="icon big"><use href="#i-server"/></svg>
           <h3>minimail</h3>
-          <p>On your computer with Bun, or on Cloudflare Workers. It holds the connection, your sign-in, and the jobs: send later and snooze.</p>
+          <p>On your computer with Bun, or on Cloudflare Workers. It holds the connection, your sign-in, and the jobs: send later, snooze and your rules.</p>
         </li>
         <li class="link" aria-hidden="true"><span>IMAP<br>SMTP</span></li>
         <li>
@@ -133,7 +135,7 @@
       <div class="three reveal">
         <div><h3>Nothing to migrate</h3><p>Sign in and your folders are there, the ones you made too. Stop using minimail and nothing changes.</p></div>
         <div><h3>Drafts are real drafts</h3><p>Saved to your Drafts folder as you type, attachments included. Pick one up later in your phone's Mail app.</p></div>
-        <div><h3>The server keeps time</h3><p>Send later and snooze happen when you said, even with every tab closed and the laptop asleep.</p></div>
+        <div><h3>The server keeps time</h3><p>Send later and snooze happen when you said, and rules sort mail as it lands, even with every tab closed and the laptop asleep.</p></div>
       </div>
     </section>
 
@@ -147,7 +149,7 @@
         <li><svg class="icon"><use href="#i-undo"/></svg><b>Undo send</b><span>Five seconds to take a message back.</span></li>
         <li><svg class="icon"><use href="#i-thread"/></svg><b>Your replies in place</b><span>Sent mail sits in the conversation it answers.</span></li>
         <li><svg class="icon"><use href="#i-dots"/></svg><b>Quotes fold away</b><span>Long chains end in a quiet ···.</span></li>
-        <li><svg class="icon"><use href="#i-search"/></svg><b>Search filters</b><span>from:, has:attachment, newer:7d, in:all.</span></li>
+        <li><svg class="icon"><use href="#i-search"/></svg><b>Search and rules</b><span>from:, has:attachment, newer:7d. Keep one as a rule for new mail.</span></li>
         <li><svg class="icon"><use href="#i-command"/></svg><b>Command palette</b><span>⌘K for every action, by name.</span></li>
         <li><svg class="icon"><use href="#i-clip"/></svg><b>Attachments</b><span>Drop or paste them in. Images and PDFs open in place.</span></li>
         <li><svg class="icon"><use href="#i-cal"/></svg><b>Invitations</b><span>Accept or decline from the message.</span></li>
