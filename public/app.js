@@ -851,8 +851,8 @@ function place(el, at, { right = false } = {}) {
   el.style.top = (r.bottom + 4 + h < innerHeight - 8 ? r.bottom + 4 : Math.max(8, r.top - h - 4)) + "px";
 }
 export function closeMenus() {
-  const was = ["#menu", "#palette", "#help", "#sigdlg", "#rules", "#card"].some(s => !$(s).hidden);
-  for (const s of ["#menu", "#palette", "#help", "#sigdlg", "#rules", "#catch"]) $(s).hidden = true;
+  const was = ["#menu", "#palette", "#help", "#sigdlg", "#card"].some(s => !$(s).hidden);
+  for (const s of ["#menu", "#palette", "#help", "#sigdlg", "#catch"]) $(s).hidden = true;
   closeCard();
   if (was && menu.back?.isConnected) menu.back.focus({ preventScroll: true });
   return was;
@@ -895,18 +895,18 @@ function threadMenu(at) {
     isPhone() && { label: "Forward", run: () => reply("fwd") },
     isPhone() && entry("star", ids),
     { label: "Mark as unread", run: () => { act(ids, "unseen"); if (isPhone()) back(); } },
-    entry("move", ids, at), entry("snooze", ids, at), entry("spam", ids), likeThis(t),
+    entry("move", ids, at), entry("snooze", ids, at), entry("spam", ids), likeThis(t, at),
     ub && { label: "Unsubscribe", run: () => unsubscribe(ub) },
     { label: "Show original", run: () => original(lastHere(t)) },
   ], at);
 }
 // What the list's menu and the palette both offer.
 const general = at => [
-  q && { label: "Rule for this search…", run: ruleFromSearch },
+  q && searchRule() && { label: "Rule for this search…", run: () => ruleMenu(searchRule(), at) },
   { label: "Mark all as read", run: readAll },
   { label: "Refresh", run: refresh },
   { label: "Signature…", run: editSignature },
-  { label: "Rules…", run: openRules },
+  { label: "Rules…", run: () => rulesMenu(at) },
   { label: notifyOn() ? "Turn off notifications" : "Turn on notifications", run: toggleNotify },
   { label: starsOn() ? "Turn off stars" : "Turn on stars", run: toggleStars },
   { label: keepOutOfSpam ? "Let mail go to Spam" : "Keep mail out of Spam", run: toggleSpam },
@@ -1045,93 +1045,75 @@ async function logout() {
 }
 
 // ---- rules: new mail in the Inbox goes where you say, as it lands (the server runs them: src/rules.ts) ----
-// A rule is a search, as typed in the search field, and where what it finds goes. One dialog lists them, and makes or
-// changes one; "Rule for mail like this…" (a conversation's menu) starts from its sender, "Rule for this search…" from
-// the search.
+// A rule is a search, as typed in the search field, and one thing to do with what it finds. There's no form: a menu
+// makes, changes and stops one. "Rule for mail like this…" (a conversation's menu) is for its sender, "Rule for this
+// search…" for the search, and Rules lists them all.
 let rules = null; // the open account's, once asked for
-let rd = null; // the rule in the dialog
-const R = $("#rules");
-const gone = r => r.act == "move" && !folders.some(x => x.path == r.to);
-const ruleTo = r => ({ archive: "Archive", trash: "Trash", spam: "Spam", move: fname(r.to || "") }[r.act] || "Stays in the Inbox");
-const ruleSays = r => [ruleTo(r) + (gone(r) ? " (there's no such folder)" : ""), r.read && "marked read", r.star && "starred"].filter(Boolean).join(" · ");
-const ruleDid = r => ({ archive: "archived", trash: "deleted", spam: "marked as spam", move: `moved to ${fname(r.to)}` }[r.act] || (r.read ? "marked as read" : "starred"));
-// Mail from whoever wrote last (not you): the rule this menu entry starts.
-function likeThis(t) {
+const RULE = { archive: "Archive", move: "Move to…", read: "Mark as read", star: "Star", spam: "Spam", trash: "Delete" };
+const ruleKind = r => r.act || (r.read ? "read" : "star");
+const ruleSays = r => [r.act == "move" ? fname(r.to) + (folders.some(x => x.path == r.to) ? "" : " (there's no such folder)") : RULE[ruleKind(r)],
+  r.act && r.act != "archive" && r.read && "read", r.act && r.star && "starred"].filter(Boolean).join(", ");
+const ruleDid = r => ({ archive: "archived", trash: "deleted", spam: "marked as spam", move: `moved to ${fname(r.to)}`, read: "marked as read", star: "starred" }[ruleKind(r)]);
+const loadRules = async () => (rules ??= (await api("/api/rules")).list);
+// A menu next to `at`, or the palette when there's no place for one.
+const choose = (items, head, at) => (at ? menu([{ head }, ...items], at) : palette(items.map(x => (x.on ? { ...x, label: `${x.label} ✓` } : x)), head));
+// Mail from whoever wrote last (not you).
+function likeThis(t, at) {
   const m = t && answers(t), a = m && !m.mine && m.from?.address;
-  return !!a && { label: "Rule for mail like this…", run: () => editRule({ q: `from:${a}` }, { also: true }) };
+  return !!a && { label: "Rule for mail like this…", run: () => ruleMenu(`from:${a}`, at) };
 }
-const ruleFromSearch = () => editRule({ q: q.replace(/(^|\s)in:("[^"]*"|\S+)/gi, " ").replace(/\s+/g, " ").trim() }, { also: true });
-function showRules() {
-  if (!R.hidden) return;
-  closeMenus(); menu.back = document.activeElement;
-  R.hidden = false; cover(true);
+const searchRule = () => q.replace(/(^|\s)in:("[^"]*"|\S+)/gi, " ").replace(/\s+/g, " ").trim(); // a rule looks only at the Inbox
+// What happens to mail like this: the rule's choice is ticked, and the head says how much of it is in the Inbox now.
+async function ruleMenu(text, at) {
+  try { await loadRules(); } catch (e) { return toast(e.message, { err: true }); }
+  const r = rules.find(x => x.q.toLowerCase() == text.toLowerCase()), now = r && ruleKind(r);
+  const head = /^from:\S+$/.test(text) ? `Mail from ${text.slice(5)}` : `Mail like ${text}`;
+  choose([
+    ...Object.entries(RULE).filter(([k]) => k != "star" || starsOn() || now == "star").map(([k, label]) => ({
+      label: k == "move" && now == "move" ? `Move to ${fname(r.to)}` : label, on: now == k,
+      run: () => (k == "move" ? ruleFolder(text, r, at) : saveRule(text, r, k)),
+    })),
+    r && { label: "Stop this rule", run: () => stopRule(r) },
+  ].filter(Boolean), head, at);
+  if (at) api(`/api/rules/test?${q$({ q: text })}`).then(d => {
+    const h = $("#menu .h");
+    if (!$("#menu").hidden && h?.textContent == head) h.textContent = `${head} · ${d.n || "none"} in the Inbox`;
+  }, () => {});
 }
-async function openRules() {
-  showRules(); ruleList();
-  try { rules = (await api("/api/rules")).list; } catch (e) { return toast(e.message, { err: true }); }
-  if (!R.hidden && !rd) ruleList();
+function ruleFolder(text, r, at) {
+  choose(folders.filter(x => !x.use).map(x => ({ label: fname(x.path), on: r?.to == x.path, run: () => saveRule(text, r, "move", x.path) })), "Move it to", at);
 }
-function ruleList() {
-  rd = null;
-  R.innerHTML = `<header><span class="grow">Rules</span>${ib("x", "Close", 'data-rx type="button"')}</header>${rules == null ? '<p class="note">Loading…</p>'
-    : rules.map(r => `<button type="button" class="rrow" data-rule="${esc(r.id)}"><span class="rq">${esc(r.q)}</span><span class="ra${gone(r) ? " err" : ""}">${esc(ruleSays(r))}</span></button>`).join("")
-      || '<p class="note">New mail that matches a rule goes where the rule says, even with minimail closed. Start one here, from a search, or from a conversation’s menu.</p>'}
-    <footer><button type="button" data-rnew>New rule</button></footer>`;
-  R.querySelector("button:not(.icon)")?.focus({ preventScroll: true });
-}
-// also: "Also to mail in the Inbox now" starts checked (you're looking at that mail). back: there's a list to go back to.
-function editRule(r = {}, { also = false, back = false } = {}) {
-  showRules();
-  rd = { act: r.id ? undefined : "archive", ...r };
-  const own = folders.filter(x => !x.use && x.path != "INBOX").map(x => x.path); // your own folders: Move to one of them
-  if (gone(rd)) own.push(rd.to);
-  const opt = (act, label, to) => `<option value="${act}"${to ? ` data-to="${esc(to)}"` : ""}${(rd.act || "") == act && rd.to == to ? " selected" : ""}>${esc(label)}</option>`;
-  const check = (id, label, on) => `<label class="check"><input type="checkbox" id="${id}"${on ? " checked" : ""}>${label}</label>`;
-  R.innerHTML = `<header>${back ? ib("back", "Rules", 'data-rback type="button"') : ""}<span class="grow">${r.id ? "Rule" : "New rule"}</span>${ib("x", "Close", 'data-rx type="button"')}</header>
-    <div class="rl">Mail matching</div>
-    <input id="rq" value="${esc(rd.q || "")}" placeholder="Words, or from:anna@example.com" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-label="Mail matching">
-    <div class="ops">${["from:", "to:", "subject:", "has:attachment"].map(o => `<button type="button" data-op="${o}">${o}</button>`).join("")}</div>
-    <p class="note rn"></p>
-    <div class="rl">goes to</div>
-    <select id="rto" aria-label="Goes to">${opt("archive", "Archive")}${own.map(p => opt("move", fname(p) + (folders.some(x => x.path == p) ? "" : " (there's no such folder)"), p)).join("")}${opt("spam", "Spam")}${opt("trash", "Trash")}${opt("", "Stays in the Inbox")}</select>
-    ${check("rread", "Mark as read", rd.read)}${starsOn() || rd.star ? check("rstar", "Star", rd.star) : ""}${check("ralso", "Also to mail in the Inbox now", also)}
-    <footer>${r.id ? '<button type="button" data-rdel>Delete rule</button>' : ""}<span class="grow"></span><button type="button" class="send" data-rsave>Save</button></footer>`;
-  countRule(0);
-  // Typing starts at once with a keyboard; on a touch screen only when there's nothing to edit (no keyboard over the choices).
-  const input = $("#rq");
-  if (mouseMQ.matches || !rd.q) { input.focus({ preventScroll: true }); input.setSelectionRange(input.value.length, input.value.length); }
-}
-// How many messages in the Inbox the search finds now, a moment after typing stops.
-let counting = 0;
-function countRule(ms = 350) {
-  const mine = ++counting, text = $("#rq").value.trim(), note = R.querySelector(".rn");
-  clearTimeout(countRule.t);
-  note.textContent = "";
-  if (text) countRule.t = setTimeout(async () => {
-    let n; try { n = (await api(`/api/rules/test?${q$({ q: text })}`)).n; } catch { return; }
-    if (mine == counting && note.isConnected)
-      note.textContent = !n ? "Nothing in the Inbox matches it now" : n == 1 ? "1 message in the Inbox matches it now" : `${n} messages in the Inbox match it now`;
-  }, ms);
-}
-// from:, to:, … added for you (a phone's keyboard hides the colon).
-function addOp(op) {
-  const input = $("#rq"), v = input.value.trimEnd();
-  input.value = (v ? v + " " : "") + op + (op.endsWith(":") ? "" : " ");
-  input.focus(); countRule();
-}
-async function saveRule() {
-  const b = R.querySelector("[data-rsave]"); if (!rd || b.disabled) return;
-  const o = $("#rto").selectedOptions[0], back = !!R.querySelector("[data-rback]");
-  const rule = { id: rd.id, q: $("#rq").value, act: o.value, to: o.dataset.to, read: $("#rread").checked, star: !!$("#rstar")?.checked };
-  b.disabled = true;
+// Saved, and done to what's in the Inbox now; Undo puts that mail back and the rule as it was. Archive marks it read too:
+// it's mail you chose not to see, so the Archive doesn't count it as new.
+async function saveRule(text, prev, kind, to) {
+  const rule = { id: prev?.id, q: text, ...(kind == "read" || kind == "star" ? { [kind]: true } : { act: kind, to, read: kind == "archive" }) };
   try {
-    const d = await api("/api/rules", { rule, existing: $("#ralso").checked });
+    const d = await api("/api/rules", { rule, existing: true });
     rules = d.list;
-    back ? ruleList() : closeMenus();
-    const did = d.n ? `Rule saved · ${d.n == 1 ? "1 message" : d.n} ${ruleDid(d.rule)}` : "Rule saved";
-    d.undo?.length ? offerUndo(did, () => putBack(d.undo).then(() => toast("Back in Inbox"), e => toast(e.message, { err: true })).finally(sorted)) : toast(did);
+    offerUndo(d.n ? `Rule saved · ${d.n == 1 ? "1 message" : `${d.n} messages`} ${ruleDid(d.rule)}` : "Rule saved", async () => {
+      try {
+        await putBack(d.undo || []);
+        rules = (await (prev ? api("/api/rules", { rule: prev }) : api("/api/rules/remove", { id: d.rule.id }))).list;
+        toast(prev ? "Rule is as it was" : "Rule undone");
+      } catch (e) { toast(e.message, { err: true }); }
+      sorted();
+    });
     if (d.n) sorted();
-  } catch (e) { b.disabled = false; toast(e.message, { err: true }); }
+  } catch (e) { toast(e.message, { err: true }); }
+}
+async function stopRule(r) {
+  try {
+    const d = await api("/api/rules/remove", { id: r.id });
+    rules = d.list;
+    offerUndo("Rule stopped", async () => {
+      try { rules = (await api("/api/rules", { rule: d.rule, at: d.at })).list; toast("Rule is back"); } catch (e) { toast(e.message, { err: true }); }
+    });
+  } catch (e) { toast(e.message, { err: true }); }
+}
+async function rulesMenu(at) {
+  try { await loadRules(); } catch (e) { return toast(e.message, { err: true }); }
+  if (!rules.length) return toast("No rules yet. Make one from a conversation’s menu, or from a search.", { ms: 5000 });
+  choose(rules.map(r => ({ label: `${r.q} → ${ruleSays(r)}`, run: () => ruleMenu(r.q, at) })), "Rules", at);
 }
 // The Inbox after a rule sorted it. The open conversation, if it went, goes as it would when archived: the next one
 // opens (on a phone: back to the list).
@@ -1143,28 +1125,6 @@ async function sorted() {
   const n = threads[Math.min(i, threads.length - 1)];
   n ? open(n.id) : clear();
 }
-async function deleteRule() {
-  try {
-    const d = await api("/api/rules/remove", { id: rd.id });
-    rules = d.list; ruleList();
-    offerUndo("Rule deleted", async () => {
-      try { rules = (await api("/api/rules", { rule: d.rule, at: d.at })).list; toast("Rule is back"); } catch (e) { return toast(e.message, { err: true }); }
-      if (!R.hidden && !rd) ruleList();
-    });
-  } catch (e) { toast(e.message, { err: true }); }
-}
-R.onclick = e => {
-  const b = e.target.closest("button"); if (!b) return;
-  if (b.matches("[data-rx]")) return closeMenus();
-  if (b.matches("[data-rback]")) return ruleList();
-  if (b.matches("[data-rnew]")) return editRule({}, { back: true });
-  if (b.dataset.rule) return editRule(rules?.find(r => r.id == b.dataset.rule), { back: true });
-  if (b.dataset.op) addOp(b.dataset.op);
-  if (b.matches("[data-rsave]")) saveRule();
-  if (b.matches("[data-rdel]")) deleteRule();
-};
-R.oninput = e => { if (e.target.id == "rq") countRule(); };
-R.onkeydown = e => { if (e.key == "Enter" && (e.target.id == "rq" || e.metaKey || e.ctrlKey)) { e.preventDefault(); saveRule(); } }; // ⌘↵ from anywhere in it
 
 // ---- touch: swipe a conversation (each way does what you chose), hold it to select, pull the list to refresh ----
 // What a swipe can do, and what each way does unless you choose otherwise ("left": the finger moves left).
@@ -1259,7 +1219,7 @@ let swallowClick = false;
 const CMD = {
   new: () => write(), folders: () => (isPhone() ? toFolders() : openDrawer()), search: openSearch, cancelsearch: cancelSearch,
   listmenu: el => listMenu(el), threadmenu: el => threadMenu(el), selmenu: el => selMenu(el), more: showMore, back,
-  selclear: () => { checked.clear(); render(); }, signature: editSignature, rules: openRules, notify: toggleNotify, logout,
+  selclear: () => { checked.clear(); render(); }, signature: editSignature, rules: el => rulesMenu(el), notify: toggleNotify, logout,
   sigcancel: closeMenus, sigsave: () => { store.set("signature", $("#sigdlg textarea").value.replace(/\s+$/, "")); closeMenus(); toast("Signature saved"); },
   viewclose: closeViewer, devices: openDevices,
   searchall: () => { q = $("#q").value = `${q} in:all`.trim(); $(".listpane").classList.add("searching"); load(); },
@@ -1338,7 +1298,7 @@ document.onkeydown = e => {
     if (e.key == "Escape") closeMenus();
     return;
   }
-  if (!$("#palette").hidden || !$("#help").hidden || !$("#sigdlg").hidden || !$("#rules").hidden) { if (e.key == "Escape") closeMenus(); return; }
+  if (!$("#palette").hidden || !$("#help").hidden || !$("#sigdlg").hidden) { if (e.key == "Escape") closeMenus(); return; }
   if (cmdK) { e.preventDefault(); return palette(); }
   if (e.target.matches("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return;
   if (gWait) {

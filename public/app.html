@@ -269,7 +269,7 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; borde
 #menu.sheet button { padding: 12px 14px; font-size: 16px; }
 .dialog { position: fixed; z-index: 26; top: 12dvh; left: 50%; transform: translateX(-50%); width: min(560px, calc(100vw - 24px)); max-height: 76dvh; display: flex; flex-direction: column;
   padding: 8px; border-radius: 14px; background: var(--popup); box-shadow: var(--shadow); }
-.dialog input, .dialog textarea, .dialog select { width: 100%; padding: 10px 12px; border-radius: var(--r); background: var(--surface); }
+.dialog input, .dialog textarea { width: 100%; padding: 10px 12px; border-radius: var(--r); background: var(--surface); }
 #plist { overflow-y: auto; margin-top: 6px; }
 #plist button { display: flex; width: 100%; gap: 12px; text-align: left; padding: 7px 12px; border-radius: 6px; color: var(--text); }
 #plist button.on { background: var(--surface); }
@@ -280,24 +280,6 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; borde
 #help kbd { margin: 0; min-width: 72px; }
 #sigdlg textarea { height: 140px; resize: vertical; font-size: 15px; }
 #sigdlg footer { display: flex; justify-content: flex-end; align-items: center; gap: 18px; padding: 10px 4px 2px; }
-/* rules: the list of them, and one being made or changed */
-#rules { padding: 4px 18px 16px; overflow-y: auto; scrollbar-width: none; }
-#rules header { height: 40px; flex-shrink: 0; display: flex; align-items: center; font-weight: 600; margin-right: -8px; }
-#rules header [data-rback] { margin-left: -8px; }
-#rules .note { margin: 4px 0 8px; color: var(--dim); font-size: 13px; }
-#rules .note:empty { display: none; }
-#rules .rrow { display: flex; flex-direction: column; width: calc(100% + 20px); margin: 0 -10px; padding: 7px 10px; border-radius: var(--r); text-align: left; flex-shrink: 0; }
-#rules .rrow span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#rules .rrow .rq { color: var(--text); }
-#rules .rrow .ra { font-size: 13px; }
-@media (hover: hover) { #rules .rrow:hover { background: var(--surface); } }
-#rules .rl { margin: 12px 0 6px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); }
-#rules .ops { display: flex; flex-wrap: wrap; gap: 0 14px; font-size: 13px; }
-#rules .ops button, #rules .check, #rules footer button:not(.send) { min-height: var(--tap); }
-#rules select { margin-bottom: 4px; }
-#rules .check { display: flex; align-items: center; gap: 8px; color: var(--muted); cursor: pointer; }
-#rules .check input { width: auto; padding: 0; accent-color: var(--text); background: none; }
-#rules footer { display: flex; align-items: center; gap: 18px; padding-top: 14px; }
 #viewer { position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column; background: var(--bg); padding: var(--sat) var(--sar) var(--sab) var(--sal); }
 #viewer .vbar { height: var(--bar); display: flex; align-items: center; justify-content: flex-end; gap: 18px; padding: 0 14px; }
 #viewer .vimg { flex: 1; min-height: 0; display: grid; place-items: center; padding: 0 8px 8px; }
@@ -474,7 +456,6 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; borde
 <div id="card" role="dialog" aria-label="Contact" hidden></div>
 <div id="palette" class="dialog" role="dialog" aria-label="Commands" hidden><input id="pq" autocomplete="off" spellcheck="false" placeholder="Type a command"><div id="plist" role="listbox"></div></div>
 <div id="help" class="dialog" role="dialog" aria-label="Keyboard shortcuts" hidden></div>
-<div id="rules" class="dialog" role="dialog" aria-label="Rules" hidden></div>
 <div id="sigdlg" class="dialog" role="dialog" aria-label="Signature" hidden><textarea placeholder="Your signature, added below new messages and replies"></textarea><footer><button data-cmd="sigcancel">Cancel</button><button class="send" data-cmd="sigsave">Save</button></footer></div>
 <div id="viewer" hidden><div class="vbar"><a id="vopen" target="_blank" rel="noreferrer">Open</a><button data-cmd="viewclose">Close</button></div><div class="vimg"><img alt=""></div></div>
 <div id="toast" role="status" aria-live="polite" hidden><span id="tmsg"></span><button id="tact" hidden></button></div>
