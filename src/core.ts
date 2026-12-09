@@ -179,7 +179,7 @@ const smtpLog = {
 // How far the rules (src/rules.ts) have looked in the Inbox: up to this UID, in this UIDVALIDITY, at this time.
 export type Mark = { validity: string; uid: number; at: number };
 // backToInbox: these messages (by Message-ID) are about to go back to the Inbox (undo, not spam, a snooze ending),
-// so the rules leave them there.
+// so the rules leave them there. Mail brought back from Spam by rescue() comes in as new instead, for the rules to sort.
 type MailboxOptions = { idleMs?: number; cacheBytes?: number; keep?: PreviewStore; backToInbox?: (mids: string[]) => Promise<unknown> };
 
 export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 64 * 2 ** 20, keep, backToInbox }: MailboxOptions = {}) {
@@ -533,9 +533,10 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
     return hit;
   }
   // Moves messages and says where each one went. Without UIDPLUS the server doesn't say, so remember their Message-IDs.
-  function move(f: string, uids: number[], dest: string, { mids = false } = {}) {
+  // asNew: to the Inbox as new mail, not put back (see backToInbox).
+  function move(f: string, uids: number[], dest: string, { mids = false, asNew = false } = {}) {
     return box(f, async (c): Promise<Moved[]> => {
-      const set = uids.join(","), back = dest == "INBOX" && backToInbox;
+      const set = uids.join(","), back = dest == "INBOX" && !asNew && backToInbox;
       const known = mids || back || !c.capabilities.has("UIDPLUS") ? await midsOf(c, set) : new Map<number, string>();
       if (back) await back([...known.values()].filter(Boolean));
       const res = await c.messageMove(set, dest, { uid: true });
@@ -543,7 +544,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
     });
   }
   // Moves answer with where the messages went, so they can be moved back (undo).
-  async function act(items: Item[], action: string, to?: string) {
+  async function act(items: Item[], action: string, to?: string, { asNew = false } = {}) {
     contextCache.clear();
     const flag = FLAGS[action], dest = flag ? undefined : await destination(action, to);
     const undo: { f: string; uids: number[]; to: string }[] = [];
@@ -558,7 +559,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
         await box(f, c => c.messageDelete(set, { uid: true }));
         gone = true;
       } else {
-        const moved = await move(f, uids, dest);
+        const moved = await move(f, uids, dest, { asNew });
         let back = moved.map(m => m.uid).filter(u => u > 0);
         const mids = moved.map(m => m.mid).filter(Boolean);
         if (!back.length && mids.length) back = await box(dest, async c => (await Promise.all(mids.map(mid => uidsOf(c, mid)))).flat());
@@ -815,7 +816,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
         if (mid) done = [...done, mid];
       }
     });
-    if (back.length) await act(back, "notspam");
+    if (back.length) await act(back, "notspam", undefined, { asNew: true }); // as if it had come to the Inbox: the rules sort it
     return { top, done: done.slice(-500) };
   }
 

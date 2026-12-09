@@ -38,7 +38,7 @@ test("several rules on one message: marks add up, the first rule that moves it d
 // An Inbox that records what the rules did to it. mail(from): a message comes in, with the next UID.
 function fake(folders = FOLDERS) {
   type Msg = { uid: number; mid: string; from: string; date: number };
-  let inbox: Msg[] = [], next = 1, busy = 0, overlap = false, failNext = false;
+  let inbox: Msg[] = [], junk: Msg[] = [], next = 1, busy = 0, overlap = false, failNext = false;
   const log: string[] = [], watchers: ((kind: string) => void)[] = [];
   const mb = {
     name: "Me", email: "Me@x",
@@ -63,9 +63,11 @@ function fake(folders = FOLDERS) {
     },
     watch: (fn: (kind: string) => void) => { watchers.push(fn); return () => {}; },
     unread: async () => ({ count: 0, fresh: 0, top: 0, latest: [] }),
+    rescue: async () => { log.push("rescue"); inbox.push(...junk); junk = []; return {}; }, // what the spam filter took, back
   };
   const mail = (from: string, { mid = `<${next}@x>`, date = Date.now() } = {}) => inbox.push({ uid: next++, mid, from, date });
-  return { mb: mb as unknown as Mailbox, log, mail, watchers, overlap: () => overlap, fail: () => (failNext = true) };
+  const spam = (from: string) => junk.push({ uid: next++, mid: `<${next}@x>`, from, date: Date.now() });
+  return { mb: mb as unknown as Mailbox, log, mail, spam, watchers, overlap: () => overlap, fail: () => (failNext = true) };
 }
 
 test("new mail is sorted: marked first, then moved; the first look only marks where the Inbox ends", async () => {
@@ -132,6 +134,16 @@ test("saving a rule marks the Inbox, and new mail is sorted every few minutes fr
   await store.put("check:next", 0);
   await app.wake();
   expect(log).toEqual(["archive 2"]);
+});
+
+test("mail the spam filter took is brought back first, then sorted like the rest", async () => {
+  const { app, store, log, spam } = setup();
+  await app.fetch(post("/rules", { rule: { q: "from:news", act: "archive" } }));
+  await app.fetch(post("/spam", { keep: true }));
+  spam("news");
+  await app.wake();
+  expect(log).toEqual(["rescue", "archive 1"]);
+  expect(await store.get("check:next")).toBeGreaterThan(Date.now());
 });
 
 test("a rule can also sort what's in the Inbox already, with undo", async () => {
