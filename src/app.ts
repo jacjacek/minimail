@@ -2,7 +2,7 @@
 // (send later, snooze), rules, live updates and push. The host gives it a Store and a way to be woken up later.
 import { route } from "./api";
 import { createAuth, type Who } from "./auth";
-import { createMailbox, SNOOZED, type Config, type Item, type Mailbox, type Moved, type PreviewStore } from "./core";
+import { createMailbox, SNOOZED, type Config, type Item, type Mailbox, type Moved, type PreviewStore, type Rescue } from "./core";
 import { fail, json, jsonBody } from "./http";
 import { createPush } from "./push";
 import { createRules } from "./rules";
@@ -70,8 +70,10 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
   async function cancelSend(a: number, mid: string) {
     for (const j of await jobs()) if (j.kind == "send" && j.mid == mid && j.a == a) await dropJob(j);
   }
-  // New mail is looked at every few minutes (check), with every page closed, while rules or notifications need it.
-  const looking = async () => (await push.count()) > 0 || (await rules.any());
+  // Keep mail out of Spam: a switch in the list's menu.
+  const rescuing = async () => !!(await store.get<boolean>("spam:keep"));
+  // New mail is looked at every few minutes (check), with every page closed, while that, rules or notifications need it.
+  const looking = async () => (await rescuing()) || (await push.count()) > 0 || (await rules.any());
   async function plan() {
     const times = (await jobs()).map(j => j.at);
     if (await looking()) times.push((await store.get<number>("check:next")) || Date.now());
@@ -95,22 +97,24 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
       else await saveJob({ ...j, tries, error: e.message, at: Date.now() + tries * 5 * 60_000 });
     }
   }
-  // New mail since the last look, per account: sorted by the rules, then the devices that asked for notifications are
-  // woken (not for what a rule moved away or marked read).
+  // New mail since the last look, per account: sorted by the rules, what the spam filter put in Spam goes back to the
+  // Inbox (if you asked), then the devices that asked for notifications hear of what's new (not of what a rule moved
+  // away or marked read).
   async function check() {
-    const devices = await push.count();
     let fresh = 0;
+    const rescue = await rescuing(), devices = await push.count();
     for (const [a, mb] of accounts.entries()) {
       await sort(a);
-      if (!devices) continue;
       try {
+        if (rescue) await store.put(`rescue:${a}`, await mb.rescue((await store.get<Rescue>(`rescue:${a}`)) || {}));
+        if (!devices) continue;
         const last = await store.get<number>(`check:top:${a}`);
         const u = await mb.unread(last ?? Number.MAX_SAFE_INTEGER);
         if (last !== undefined) fresh += u.fresh;
         if (u.top != last) await store.put(`check:top:${a}`, u.top);
       } catch (e: any) { console.error("check:", e.message); }
     }
-    if (fresh) await push.notify((await store.get<string>("site:origin")) || "mailto:minimail@localhost");
+    if (fresh && devices) await push.notify((await store.get<string>("site:origin")) || "mailto:minimail@localhost");
   }
   let waking: Promise<void> | undefined;
   function wake() {
@@ -164,7 +168,14 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
           const inbox = (await m.folders().catch(() => [])).find(x => x.use == "\\Inbox");
           return { a: i, name: m.name, email: m.email, unseen: inbox?.unseen || 0 };
         }));
-        return json({ list });
+        return json({ list, keepOutOfSpam: await rescuing() });
+      }
+      if (post && path == "/api/spam") { // { keep }. Turned on, it starts from what's in Spam then.
+        const keep = !!(await jsonBody(req)).keep;
+        await store.put("spam:keep", keep);
+        for (const k of (await store.list("rescue:")).keys()) await store.delete(k);
+        if (keep) await soon();
+        return json({ ok: true, keep });
       }
       if (post && path == "/api/schedule") { // { mid, at }: send the draft with this Message-ID at this time
         const b = await jsonBody(req), at = later(b.at);
