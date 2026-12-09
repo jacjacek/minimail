@@ -54,7 +54,7 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
   // One preview store for every account: a Message-ID is the same message whichever mailbox it reached.
   const keep = opts.keepPreviews ? keepIn("pv:") : undefined;
   const accounts = opts.mailboxes || accountsFrom(env).map((cfg, a) => createMailbox(cfg, {
-    idleMs: opts.idleMs, cacheBytes: opts.cacheBytes, keep, backToInbox: mids => rules.keep(a, mids),
+    idleMs: opts.idleMs, cacheBytes: opts.cacheBytes, keep, backToInbox: mids => rules.keep(a, mids), toSpam: keys => ours(a, keys),
   }));
   const rules = createRules(store, accounts);
   const sort = (a: number) => rules.sort(a).catch(e => (console.error("rules:", e.message), 0));
@@ -70,8 +70,14 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
   async function cancelSend(a: number, mid: string) {
     for (const j of await jobs()) if (j.kind == "send" && j.mid == mid && j.a == a) await dropJob(j);
   }
-  // Keep mail out of Spam: a switch in the list's menu.
+  // Keep mail out of Spam: a switch in the list's menu. While it's on, mail you or a rule send to Spam is noted (by
+  // spamKey, under rescue:<a>:ours), so it stays there; anything else that comes into Spam goes back to the Inbox.
   const rescuing = async () => !!(await store.get<boolean>("spam:keep"));
+  async function ours(a: number, keys: string[]) {
+    if (!keys.length || !(await rescuing())) return;
+    const k = `rescue:${a}:ours`;
+    await store.put(k, [...((await store.get<string[]>(k)) || []), ...keys].slice(-500));
+  }
   // New mail is looked at every few minutes (check), with every page closed, while that, rules or notifications need it.
   const looking = async () => (await rescuing()) || (await push.count()) > 0 || (await rules.any());
   async function plan() {
@@ -97,7 +103,7 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
       else await saveJob({ ...j, tries, error: e.message, at: Date.now() + tries * 5 * 60_000 });
     }
   }
-  // New mail since the last look, per account: what the spam filter put in Spam goes back to the Inbox (if you asked),
+  // New mail since the last look, per account: what came into Spam goes back to the Inbox (if you asked),
   // the rules sort it with the rest, then the devices that asked for notifications hear of what's new (not of what a
   // rule moved away or marked read).
   async function check() {
@@ -105,7 +111,10 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
     const rescue = await rescuing(), devices = await push.count();
     for (const [a, mb] of accounts.entries()) {
       try {
-        if (rescue) await store.put(`rescue:${a}`, await mb.rescue((await store.get<Rescue>(`rescue:${a}`)) || {}));
+        if (rescue) {
+          const was = (await store.get<Rescue>(`rescue:${a}`)) || {}, mine = (await store.get<string[]>(`rescue:${a}:ours`)) || [];
+          await store.put(`rescue:${a}`, await mb.rescue(was, mine));
+        }
       } catch (e: any) { console.error("spam:", e.message); }
       await sort(a);
       if (!devices) continue;

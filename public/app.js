@@ -1005,7 +1005,7 @@ function toggleStars() {
 }
 async function toggleSpam() { // for every device and account
   try { keepOutOfSpam = (await api("/api/spam", { keep: !keepOutOfSpam })).keep; } catch (e) { return toast(e.message, { err: true }); }
-  toast(keepOutOfSpam ? "Mail the spam filter catches comes back to the Inbox" : "The spam filter decides again");
+  toast(keepOutOfSpam ? "Mail that lands in Spam comes back to the Inbox" : "The spam filter decides again");
 }
 const notifyOn = () => !!store.get("notify") && "Notification" in window && Notification.permission == "granted";
 async function toggleNotify() {
