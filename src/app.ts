@@ -97,17 +97,19 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
       else await saveJob({ ...j, tries, error: e.message, at: Date.now() + tries * 5 * 60_000 });
     }
   }
-  // New mail since the last look, per account: sorted by the rules, what the spam filter put in Spam goes back to the
-  // Inbox (if you asked), then the devices that asked for notifications hear of what's new (not of what a rule moved
-  // away or marked read).
+  // New mail since the last look, per account: what the spam filter put in Spam goes back to the Inbox (if you asked),
+  // the rules sort it with the rest, then the devices that asked for notifications hear of what's new (not of what a
+  // rule moved away or marked read).
   async function check() {
     let fresh = 0;
     const rescue = await rescuing(), devices = await push.count();
     for (const [a, mb] of accounts.entries()) {
-      await sort(a);
       try {
         if (rescue) await store.put(`rescue:${a}`, await mb.rescue((await store.get<Rescue>(`rescue:${a}`)) || {}));
-        if (!devices) continue;
+      } catch (e: any) { console.error("spam:", e.message); }
+      await sort(a);
+      if (!devices) continue;
+      try {
         const last = await store.get<number>(`check:top:${a}`);
         const u = await mb.unread(last ?? Number.MAX_SAFE_INTEGER);
         if (last !== undefined) fresh += u.fresh;
