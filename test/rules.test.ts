@@ -1,11 +1,13 @@
-// Rules: what the page may save, how several rules add up, and when the server runs them (with a fake mailbox).
+// Rules: what the page may save, how several rules add up, what counts as new mail, and when the server sorts it
+// (with a fake mailbox).
 import { expect, test } from "bun:test";
 import { createApp } from "../src/app";
-import { plan, type Mailbox, type Mark, type Rule } from "../src/core";
-import { checkRule, createRules } from "../src/rules";
+import type { Mailbox, Mark } from "../src/core";
+import { checkRule, createRules, plan, type Rule } from "../src/rules";
 import { memoryStore } from "../src/store";
 
 const FOLDERS = ["INBOX", "Archive", "Receipts"];
+const tick = () => new Promise(r => setTimeout(r, 5));
 
 test("a rule needs a search outside in: and something to do", () => {
   const err = (x: unknown) => { try { checkRule(x, FOLDERS); return ""; } catch (e: any) { expect(e.status).toBe(400); return e.message; } };
@@ -18,43 +20,97 @@ test("a rule needs a search outside in: and something to do", () => {
 });
 
 test("a rule is tidied: spaces, and only the fields it uses", () => {
-  const r = checkRule({ id: "r1", q: " from:shop   faktura ", act: "move", to: "Receipts", read: 1, star: 0, extra: "x" }, FOLDERS);
+  const r = checkRule({ id: "r1", q: " from:shop   faktura ", act: "move", to: "Receipts", read: 1, extra: "x" }, FOLDERS);
   expect(r).toEqual({ id: "r1", q: "from:shop faktura", act: "move", to: "Receipts", read: true });
-  expect(checkRule({ q: "from:news", act: "archive", to: "Receipts" }, FOLDERS)).toMatchObject({ act: "archive" });
-  expect(checkRule({ q: "from:news", act: "archive", to: "Receipts" }, FOLDERS).to).toBeUndefined();
+  expect(checkRule({ q: "from:news", act: "archive", to: "Receipts" }, FOLDERS)).toEqual({ id: expect.any(String), q: "from:news", act: "archive" });
   expect(checkRule({ q: "from:boss", read: true }, FOLDERS).id).toMatch(/^[0-9a-f-]{36}$/);
 });
 
-test("several rules on one message: marks add up, the first rule that moves it decides where", () => {
+test("several rules on one message: read adds up, the first rule that moves it decides where", () => {
   const r = (o: Partial<Rule>): Rule => ({ id: "x", q: "x", ...o });
-  const p = plan([[r({ read: true }), [1, 2], undefined], [r({ act: "archive" }), [2, 3], "Archive"], [r({ act: "move", star: true }), [3], "Receipts"]]);
-  expect(Object.fromEntries(p)).toEqual({
-    1: { read: true, star: false }, 2: { read: true, star: false, to: "Archive" }, 3: { read: false, star: true, to: "Archive" },
+  const a = r({ read: true }), b = r({ act: "archive" }), c = r({ act: "move", to: "Receipts", read: true });
+  expect(Object.fromEntries(plan([[a, [1, 2]], [b, [2, 3]], [c, [3, 4]]]))).toEqual({
+    1: { read: true }, 2: { read: true, rule: b }, 3: { read: true, rule: b }, 4: { read: true, rule: c },
   });
 });
 
-// A mailbox that records what the rules asked of it. top: the newest UID in its Inbox.
-function fake() {
-  const log: string[] = [];
-  let top = 10, gate: Promise<void> | null = null;
+// An Inbox that records what the rules did to it. mail(from): a message comes in, with the next UID.
+function fake(folders = FOLDERS) {
+  type Msg = { uid: number; mid: string; from: string; date: number };
+  let inbox: Msg[] = [], next = 1, busy = 0, overlap = false, failNext = false;
+  const log: string[] = [], watchers: ((kind: string) => void)[] = [];
   const mb = {
     name: "Me", email: "Me@x",
-    folders: async () => FOLDERS.map(path => ({ path, name: path, use: path == "INBOX" ? "\\Inbox" : null, unseen: 0 })),
-    threads: async () => ({ list: [{ id: "t", msgs: [{ f: "INBOX", uid: top, mid: "<m@x>" }] }], more: false }),
-    applyRules: async (rules: Rule[], o: { since?: Mark; kept?: Set<string>; all?: boolean }) => {
-      if (gate) await gate;
-      log.push(o.all ? `all ${rules.map(r => r.q)}` : `new ${rules.length} since ${o.since?.uid ?? "-"} kept ${[...(o.kept || [])]}`);
-      const n = o.since && top > o.since.uid ? 1 : 0;
-      return { mark: o.all ? undefined : { validity: "1", uid: top, at: Date.now() }, n, undo: o.all ? [{ f: "Archive", uids: [7], to: "INBOX" }] : [] };
+    folders: async () => folders.map(path => ({ path, name: path, use: path == "INBOX" ? "\\Inbox" : path == "Trash" ? "\\Trash" : null, unseen: 0 })),
+    arrivals: async (since?: Mark) => {
+      overlap ||= busy++ > 0;
+      await tick();
+      busy--;
+      if (failNext) { failNext = false; throw new Error("dropped"); }
+      const top = Math.max(0, next - 1), at = Date.now();
+      if (!since) return { mark: { validity: "1", uid: top, at }, list: [] };
+      return { mark: { validity: "1", uid: top, at }, list: inbox.filter(m => m.uid > since.uid) };
     },
-    matching: async (q: string) => q.length,
+    find: async (_f: string, q: string, uids?: number[]) =>
+      inbox.filter(m => `from:${m.from}` == q && (!uids || uids.includes(m.uid))).map(m => m.uid),
+    act: async (items: { uid: number }[], action: string, to?: string) => {
+      const uids = items.map(i => i.uid);
+      log.push(`${action}${to ? ` ${to}` : ""} ${uids}`);
+      if (action == "seen") return { ok: true, undo: [], gone: false };
+      inbox = inbox.filter(m => !uids.includes(m.uid));
+      return { ok: true, undo: [{ f: to || action, uids: uids.map(u => u + 100), to: "INBOX" }], gone: false };
+    },
     watch: (fn: (kind: string) => void) => { watchers.push(fn); return () => {}; },
     unread: async () => ({ count: 0, fresh: 0, top: 0, latest: [] }),
   };
-  const watchers: ((kind: string) => void)[] = [];
-  const set = { top: (n: number) => (top = n), hold: () => { let open = () => {}; gate = new Promise(r => (open = r)); return () => { gate = null; open(); }; } };
-  return { mb: mb as unknown as Mailbox, log, set, watchers };
+  const mail = (from: string, { mid = `<${next}@x>`, date = Date.now() } = {}) => inbox.push({ uid: next++, mid, from, date });
+  return { mb: mb as unknown as Mailbox, log, mail, watchers, overlap: () => overlap, fail: () => (failNext = true) };
 }
+
+test("new mail is sorted: marked read first, then moved; the first look only marks where the Inbox ends", async () => {
+  const f = fake(), rules = createRules(memoryStore(), [f.mb]);
+  f.mail("news"); // already there: yours to sort
+  await rules.save(0, { q: "from:news", act: "archive", read: true });
+  expect(await rules.sort(0)).toBe(0);
+  f.mail("news"); f.mail("anna");
+  expect(await rules.sort(0)).toBe(1);
+  expect(f.log).toEqual(["seen 2", "archive 2"]);
+  expect(await rules.sort(0)).toBe(0);
+});
+
+test("mail minimail put back, and mail that came long before, are left alone", async () => {
+  const store = memoryStore(), f = fake(), rules = createRules(store, [f.mb]);
+  await rules.keep(0, ["<a@x>"]); // no rules yet: nothing to remember
+  expect(await store.get("rules-kept:me@x")).toBeUndefined();
+  await rules.save(0, { q: "from:news", act: "archive" });
+  await rules.sort(0);
+  await rules.keep(0, ["<back@x>"]);
+  f.mail("news", { mid: "<back@x>" }); f.mail("news", { date: Date.now() - 3600_000 }); f.mail("news");
+  expect(await rules.sort(0)).toBe(1);
+  expect(f.log).toEqual(["archive 3"]);
+});
+
+test("a rule never deletes for good, and one whose folder is gone leaves the move to the next", async () => {
+  const store = memoryStore(), f = fake(), rules = createRules(store, [f.mb]); // no Trash
+  await store.put("rules:me@x", [
+    { id: "1", q: "from:a", act: "move", to: "Gone" }, { id: "2", q: "from:a", act: "trash" }, { id: "3", q: "from:a", act: "archive" },
+    { id: "4", q: "from:b", act: "trash", read: true },
+  ]);
+  await rules.sort(0);
+  f.mail("a"); f.mail("b");
+  expect(await rules.sort(0)).toBe(2);
+  expect(f.log).toEqual(["seen 2", "archive 1"]);
+});
+
+test("one sort at a time for each account, and one that failed doesn't stop the next", async () => {
+  const f = fake(), rules = createRules(memoryStore(), [f.mb]);
+  await rules.save(0, { q: "from:news", act: "archive" });
+  f.fail();
+  const runs = await Promise.allSettled([rules.sort(0), rules.sort(0), rules.sort(0)]);
+  expect(runs.map(r => r.status)).toEqual(["rejected", "fulfilled", "fulfilled"]);
+  expect(f.overlap()).toBe(false);
+});
+
 const post = (path: string, body: unknown) => new Request("http://localhost/api" + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 function setup() {
   const store = memoryStore(), wakes: number[] = [], f = fake();
@@ -62,27 +118,27 @@ function setup() {
   return { app, store, wakes, ...f };
 }
 
-test("saving a rule marks where the Inbox is, and new mail is sorted every few minutes from then on", async () => {
-  const { app, store, wakes, log, set } = setup();
+test("saving a rule marks the Inbox, and new mail is sorted every few minutes from then on", async () => {
+  const { app, store, wakes, log, mail } = setup();
+  mail("news");
   const res = await app.fetch(post("/rules", { rule: { q: "from:news", act: "archive" } }));
   expect(res.status).toBe(200);
   const { rule, list } = await res.json();
   expect(list).toEqual([rule]);
-  expect(log).toEqual(["new 1 since - kept "]); // the first look only marks
-  expect(await store.get("rules-mark:me@x")).toMatchObject({ uid: 10 });
+  expect(await store.get("rules-mark:me@x")).toMatchObject({ uid: 1 });
   expect(wakes.length).toBe(1); // checks are planned, with no device asking for push
-  set.top(11);
+  mail("news");
   await store.put("check:next", 0);
   await app.wake();
-  expect(log.at(-1)).toBe("new 1 since 10 kept ");
-  expect(await store.get("rules-mark:me@x")).toMatchObject({ uid: 11 });
+  expect(log).toEqual(["archive 2"]);
 });
 
-test("a rule can also sort what's already in the Inbox, with undo", async () => {
-  const { app, log } = setup();
+test("a rule can also sort what's in the Inbox already, with undo", async () => {
+  const { app, log, mail } = setup();
+  mail("news"); mail("anna");
   const d = await (await app.fetch(post("/rules", { rule: { q: "from:news", act: "archive" }, existing: true }))).json();
-  expect(log[0]).toBe("all from:news");
-  expect(d.undo).toEqual([{ f: "Archive", uids: [7], to: "INBOX" }]);
+  expect(d).toMatchObject({ n: 1, undo: [{ f: "archive", uids: [101], to: "INBOX" }] });
+  expect(log).toEqual(["archive 1"]);
 });
 
 test("removing the last rule forgets the mark; undo puts a rule back where it was", async () => {
@@ -98,45 +154,14 @@ test("removing the last rule forgets the mark; undo puts a rule back where it wa
   expect(await store.get("rules-mark:me@x")).toBeUndefined();
 });
 
-test("new mail seen through IDLE is sorted before the page hears of it", async () => {
-  const { app, log, set, watchers } = setup();
+test("a page hears of new mail once it's sorted, and what came while none was open is sorted as one opens", async () => {
+  const { app, log, mail, watchers } = setup();
   await app.fetch(post("/rules", { rule: { q: "from:news", act: "archive" } }));
-  const heard: string[] = [];
-  app.live(msg => heard.push(JSON.parse(msg).type));
-  set.top(12);
+  mail("news");
+  app.live(msg => log.push(JSON.parse(msg).type));
+  await tick(); await tick();
+  mail("news");
   watchers[0]("exists");
-  await new Promise(r => setTimeout(r, 10));
-  expect(log.at(-1)).toBe("new 1 since 10 kept ");
-  expect(heard).toEqual(["hello", "changed"]);
-});
-
-test("the Inbox is sorted before it's listed, only when it has mail the rules haven't seen", async () => {
-  const { app, log, set } = setup();
-  await app.fetch(post("/rules", { rule: { q: "from:news", act: "archive" } }));
-  const list = () => app.fetch(new Request("http://localhost/api/threads?f=INBOX"));
-  await list();
-  expect(log.length).toBe(1); // nothing new: no extra look
-  set.top(13);
-  await list();
-  expect(log.length).toBe(2);
-});
-
-test("messages minimail puts back in the Inbox are left alone", async () => {
-  const store = memoryStore(), f = fake(), rules = createRules(store, [f.mb]);
-  await rules.keep(0, ["<a@x>"]); // no rules yet: nothing to remember
-  expect(await store.get("rules-kept:me@x")).toBeUndefined();
-  await rules.save(0, { q: "from:news", act: "archive" });
-  await rules.keep(0, ["<b@x>"]);
-  await rules.sort(0);
-  expect(f.log.at(-1)).toBe("new 1 since - kept <b@x>");
-});
-
-test("one sort at a time: asked again meanwhile, it looks once more", async () => {
-  const store = memoryStore(), f = fake(), rules = createRules(store, [f.mb]);
-  await rules.save(0, { q: "from:news", act: "archive" });
-  const open = f.set.hold();
-  const runs = [rules.sort(0), rules.sort(0), rules.sort(0), rules.sort(0)];
-  open();
-  await Promise.all(runs);
-  expect(f.log.length).toBe(2);
+  await tick(); await tick();
+  expect(log).toEqual(["hello", "archive 1", "changed", "archive 2", "changed"]);
 });
