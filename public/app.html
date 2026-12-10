@@ -180,9 +180,12 @@ h1 { margin: 18px 0 22px; font: 400 26px/1.25 var(--serif); letter-spacing: -.2p
 .m.cur > .mh .av { left: 8px; }
 .mh b { font-weight: 600; overflow-wrap: anywhere; }
 .mh .date { margin-left: auto; }
-.mh .paper { align-self: center; width: 24px; height: 24px; margin: -4px -6px -4px -8px; color: var(--dim); }
-.mh .paper svg { width: 15px; height: 15px; }
-@media (hover: hover) { .mh .paper:hover { color: var(--text); } }
+/* white paper or the dark page: a switch in the mail's top corner, shown on hover where there's a mouse */
+.bd { position: relative; }
+.paper { position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; border-radius: 50%; color: var(--muted); background: color-mix(in srgb, var(--bg) 80%, transparent); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); transition: opacity 140ms, color 140ms; }
+.paper.light { color: #595959; background: #ffffffcc; }
+.paper svg { width: 15px; height: 15px; }
+@media (hover: hover) { .paper { opacity: 0; } .m:hover .paper, .paper:focus-visible { opacity: 1; } .paper:hover { color: var(--text); } .paper.light:hover { color: #262626; } }
 .mh { margin-bottom: 14px; }
 .mto { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; color: var(--dim); font-size: 13px; margin: -12px 0 16px 44px; }
 .mto[hidden] { display: none; }

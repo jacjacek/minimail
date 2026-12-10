@@ -457,13 +457,13 @@ async function paint(t, m) {
     return;
   }
   el.className = "m" + cur + (el.classList.contains("folded") || !got[k] ? " in" : ""); // what's new under the header fades in
-  // The sender's name and the date; the name opens the addresses below it (each opens its card), and the sun puts the mail on white.
-  const head = (b = got[k]) => `<div class="mh" data-fold>${avatar(m.from)}<button class="who" data-det aria-expanded="${details.has(k)}"><b>${esc(name)}</b></button>`
-    + `<span class="date">${stamp(m.date)}</span>${b?.html && darkMQ.matches ? ib(onDark(b) ? "sun" : "moon", onDark(b) ? "Show on white" : "Show on dark", "data-paper", "", " paper") : ""}</div>`;
-  if (!got[k]) el.innerHTML = head() + skel;
+  // The sender's name and the date; the name opens the addresses below it (each opens its card).
+  const head = `<div class="mh" data-fold>${avatar(m.from)}<button class="who" data-det aria-expanded="${details.has(k)}"><b>${esc(name)}</b></button>`
+    + `<span class="date">${stamp(m.date)}</span></div>`;
+  if (!got[k]) el.innerHTML = head + skel;
   let b;
   const here = () => showThread.id == t.id && el.isConnected;
-  try { b = got[k] || await body(m, here); } catch (e) { if (!e.gone && here()) el.innerHTML = head() + `<p class="err">${esc(e.message)}</p>`; return; }
+  try { b = got[k] || await body(m, here); } catch (e) { if (!e.gone && here()) el.innerHTML = head + `<p class="err">${esc(e.message)}</p>`; return; }
   if (!here()) return;
   if (!m.seen) setTimeout(() => { // reading changes nothing on the server by itself; mark it read here, once it's been on screen a moment (not on the way past with j/k)
     if (m.seen || !here()) return;
@@ -474,7 +474,7 @@ async function paint(t, m) {
   const imgs = b.attachments.filter(a => a.view && a.type.startsWith("image/"));
   const files = b.attachments.filter(a => !imgs.includes(a));
   const url = (a, view) => `/api/att?${q$({ f: b.f, uid: b.uid, i: a.i, a: acct })}${view ? "&view" : ""}`;
-  el.innerHTML = `${head(b)}<div class="mto"${details.has(k) ? "" : " hidden"}><span>from <button class="who" data-who="from">${esc(b.from?.address || m.from?.address || "")}</button></span>`
+  el.innerHTML = `${head}<div class="mto"${details.has(k) ? "" : " hidden"}><span>from <button class="who" data-who="from">${esc(b.from?.address || m.from?.address || "")}</button></span>`
     + `<span>to ${to || "—"}</span>${b.unsubscribe ? '<button data-unsub>Unsubscribe</button>' : ""}</div>${inviteCard(b)}
     <div class="atts">${imgs.map(a => `<a class="chip" href="${url(a, 1)}" data-image title="${esc(a.name)}"><img src="${url(a, 1)}" alt="" loading="lazy">`
       + `${fileName(a.name)}<span class="sz">${size(a.size)}</span></a>`).join("")}${files.map(a => `<a class="chip" href="${url(a, a.view)}" title="${esc(a.name)}" ${a.view ? 'target="_blank"' : "download"}>`
@@ -584,6 +584,8 @@ function renderBody(el, b, inThread) {
   fr.onload = () => { start(); if (d) { width = 0; fit(); } }; // pictures in: the mail may be wider now
   requestAnimationFrame(start);
   el.append(frame);
+  // In the mail's corner, the sun puts it on white paper (the moon, back on the dark page).
+  if (darkMQ.matches) el.insertAdjacentHTML("beforeend", ib(dark ? "sun" : "moon", dark ? "Show on white" : "Show on dark", "data-paper", "", " paper" + (dark ? "" : " light")));
   if (hideQuotes) el.insertAdjacentHTML("beforeend", '<button class="dots" data-q aria-label="Show quoted text" title="Show quoted text">···</button>');
 }
 function clear() {
