@@ -36,8 +36,10 @@ export function createPush(store: Store) {
 
   const subs = async () => [...(await store.list<Sub>("push:")).entries()];
 
-  async function subscribe(endpoint: string, ua: string) {
+  // `old`: the endpoint the same device had before, if the browser gave it a new one. It goes, or both would be woken.
+  async function subscribe(endpoint: string, ua: string, old = "") {
     if (!/^https:\/\//.test(endpoint)) throw fail(400, "Not a push endpoint");
+    if (old && old != endpoint) await store.delete(`push:${await idOf(old)}`);
     await store.put(`push:${await idOf(endpoint)}`, { endpoint, created: Date.now(), agent: device(ua) } satisfies Sub);
   }
   async function unsubscribe(endpoint: string) {

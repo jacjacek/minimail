@@ -1552,7 +1552,7 @@ fromPush();
   started = true;
   loadAccounts().then(() => { if (acct >= Math.max(1, accounts.length)) setAcct(0); });
   seenNotices();
-  loadFolders().then(load).then(() => { notice = null; live(); offerBackups(); }).catch(e => {
+  loadFolders().then(load).then(() => { notice = null; live(); offerBackups(); renewPush(); }).catch(e => {
     if (e.message == "Sign in") return;
     if (!threads.length && !ruling) $("#list").innerHTML = `<p class="quiet err">${e.offline ? "No connection" : `Can't reach the mailbox<br>${esc(e.message)}`}</p>`;
     offerBackups();
@@ -1561,6 +1561,8 @@ fromPush();
 // A fresh look at folders and the list: when the server says something changed (live), and every minute without it
 // (also in the background when notifications are on and this browser has no Web Push).
 const pageNotify = () => notifyOn() && !store.get("push");
+// The push address a browser gives can change; told it at each start, the server keeps only this device's current one.
+const renewPush = () => { if (notifyOn() && store.get("push") && pushable()) pushOn().catch(e => console.warn("push:", e.message)); };
 async function poll() {
   if (!started || (document.hidden && !pageNotify()) || q || !$("#login").hidden) return;
   const before = folders.find(x => x.path == "INBOX")?.unseen ?? 0;
