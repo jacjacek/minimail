@@ -2,7 +2,7 @@
 // the server and this browser's storage in net.js, and everything that only computes in lib.js.
 import { closeCompose, editDraft, form, format, offerBackups, signature, write } from "./compose.js";
 import {
-  $, $$, answer, attRefs, css, cycle, darkBg, day, esc, eventSpan, fileName, full, fuzzy, linkify, LOCALE, localInput, long, morning, others, over, q$, quickTimes, readableOn, rgba, size, splitQuote, when, who,
+  $, $$, answer, attRefs, css, cycle, darkBg, day, esc, eventSpan, fileName, full, fuzzy, linkify, LOCALE, localInput, morning, others, over, q$, quickTimes, readableOn, rgba, size, splitQuote, stamp, when, who,
 } from "./lib.js";
 import { acct, addPasskey, api, hooks, kept, passkeyLogin, pushable, pushed, pushOff, pushOn, setAcct, store } from "./net.js";
 
@@ -16,6 +16,8 @@ const I = {
   bold: svg("M6 4h5a3 3 0 0 1 0 6H6zM6 10h6a3 3 0 0 1 0 6H6z"), list: svg("M8 5.5h9M8 10h9M8 14.5h9M3.5 5.5h.01M3.5 10h.01M3.5 14.5h.01"),
   reply: svg("M8 5 3.5 9.5 8 14M3.5 9.5H12a4.5 4.5 0 0 1 4.5 4.5v1"), fwd: svg("M12 5l4.5 4.5L12 14M16.5 9.5H8a4.5 4.5 0 0 0-4.5 4.5v1"),
   all: svg("M10 5 5.5 9.5 10 14M6 5 1.5 9.5 6 14M5.5 9.5H13a4.5 4.5 0 0 1 4.5 4.5v1"),
+  sun: svg("M10 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM10 2.5v1.5M10 16v1.5M2.5 10H4M16 10h1.5M4.7 4.7l1.1 1.1M14.2 14.2l1.1 1.1M4.7 15.3l1.1-1.1M14.2 5.8l1.1-1.1"),
+  moon: svg("M16 12.2A6.5 6.5 0 0 1 7.8 4 6.5 6.5 0 1 0 16 12.2z"),
   link: svg("M8.5 11.5a3 3 0 0 0 4.2 0l2.8-2.8a3 3 0 0 0-4.2-4.2l-1 1M11.5 8.5a3 3 0 0 0-4.2 0l-2.8 2.8a3 3 0 0 0 4.2 4.2l1-1"),
 };
 const NAMES = { "\\Inbox": "Inbox", "\\Snoozed": "Snoozed", "\\Drafts": "Drafts", "\\Sent": "Sent", "\\Archive": "Archive", "\\Junk": "Spam", "\\Trash": "Trash" };
@@ -37,7 +39,7 @@ const ib = (icon, label, attrs = "", k = "", cls = "") => `<button class="icon${
 export let identities = [], limit = 20 * 1048576; // the addresses you send from, and the attachment limit
 let folders = [], local = false;
 let f = "INBOX", threads = [], more = false, want = 100, ready = false, sel = null, q = "", curKey = null;
-const checked = new Set(), bodies = {}, got = {}, unfolded = new Set(), quotes = new Set();
+const checked = new Set(), bodies = {}, got = {}, unfolded = new Set(), quotes = new Set(), details = new Set(); // details: messages showing who they're from and to
 let lastUndo = null, anchor = null;
 let accounts = []; // every account (net.js says which one is open)
 let keepOutOfSpam = false;
@@ -455,11 +457,13 @@ async function paint(t, m) {
     return;
   }
   el.className = "m" + cur + (el.classList.contains("folded") || !got[k] ? " in" : ""); // what's new under the header fades in
-  const head =`<div class="mh" data-fold>${avatar(m.from)}<button class="who" data-who="from"><b>${esc(name)}</b></button><span class="addr">${esc(m.from?.address || "")}</span><span class="date">${long(m.date)}</span></div>`;
-  if (!got[k]) el.innerHTML = head + skel;
+  // The sender's name and the date; the name opens the addresses below it (each opens its card), and the sun puts the mail on white.
+  const head = (b = got[k]) => `<div class="mh" data-fold>${avatar(m.from)}<button class="who" data-det aria-expanded="${details.has(k)}"><b>${esc(name)}</b></button>`
+    + `<span class="date">${stamp(m.date)}</span>${b?.html && darkMQ.matches ? ib(onDark(b) ? "sun" : "moon", onDark(b) ? "Show on white" : "Show on dark", "data-paper", "", " paper") : ""}</div>`;
+  if (!got[k]) el.innerHTML = head() + skel;
   let b;
   const here = () => showThread.id == t.id && el.isConnected;
-  try { b = got[k] || await body(m, here); } catch (e) { if (!e.gone && here()) el.innerHTML = head + `<p class="err">${esc(e.message)}</p>`; return; }
+  try { b = got[k] || await body(m, here); } catch (e) { if (!e.gone && here()) el.innerHTML = head() + `<p class="err">${esc(e.message)}</p>`; return; }
   if (!here()) return;
   if (!m.seen) setTimeout(() => { // reading changes nothing on the server by itself; mark it read here, once it's been on screen a moment (not on the way past with j/k)
     if (m.seen || !here()) return;
@@ -470,7 +474,8 @@ async function paint(t, m) {
   const imgs = b.attachments.filter(a => a.view && a.type.startsWith("image/"));
   const files = b.attachments.filter(a => !imgs.includes(a));
   const url = (a, view) => `/api/att?${q$({ f: b.f, uid: b.uid, i: a.i, a: acct })}${view ? "&view" : ""}`;
-  el.innerHTML = `${head}<div class="mto"><span>to ${to || "—"}</span>${b.html && darkMQ.matches ? `<button data-paper>${onDark(b) ? "Show on white" : "Show on dark"}</button>` : ""}${b.unsubscribe ? '<button data-unsub>Unsubscribe</button>' : ""}</div>${inviteCard(b)}
+  el.innerHTML = `${head(b)}<div class="mto"${details.has(k) ? "" : " hidden"}><span>from <button class="who" data-who="from">${esc(b.from?.address || m.from?.address || "")}</button></span>`
+    + `<span>to ${to || "—"}</span>${b.unsubscribe ? '<button data-unsub>Unsubscribe</button>' : ""}</div>${inviteCard(b)}
     <div class="atts">${imgs.map(a => `<a class="chip" href="${url(a, 1)}" data-image title="${esc(a.name)}"><img src="${url(a, 1)}" alt="" loading="lazy">`
       + `${fileName(a.name)}<span class="sz">${size(a.size)}</span></a>`).join("")}${files.map(a => `<a class="chip" href="${url(a, a.view)}" title="${esc(a.name)}" ${a.view ? 'target="_blank"' : "download"}>`
       + `${I.clip}${fileName(a.name)}<span class="sz">${size(a.size)}</span></a>`).join("")}</div><div class="bd"></div>
@@ -1294,6 +1299,8 @@ $("#reader").onclick = e => {
   const sec = e.target.closest(".m"), m = sec && t.msgs.find(x => key(x) == sec.dataset.k), b = m && got[key(m)];
   const img = e.target.closest("[data-image]"); if (img) { e.preventDefault(); return viewImage(img.getAttribute("href")); }
   const w = e.target.closest("[data-who]"); if (w) return openCard(w, m);
+  const det = e.target.closest("[data-det]");
+  if (det) { const k = key(m), on = !details.has(k); on ? details.add(k) : details.delete(k); det.setAttribute("aria-expanded", on); const d = sec.querySelector(".mto"); if (d) d.hidden = !on; return; }
   const dr = e.target.closest("[data-draft]"), d = dr && t.drafts?.find(x => key(x) == dr.dataset.draft); if (d) return editDraft(d, d.scheduled);
   if (e.target.closest("[data-unfold]")) { unfolded.add(key(m)); return paint(t, m); }
   if (e.target.closest("[data-fold]") && t.msgs.length > 1) { unfolded.delete(key(m)); return paint(t, m); }

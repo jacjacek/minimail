@@ -30,6 +30,8 @@ export function day(iso, now = new Date()) {
   return d.toLocaleDateString(LOCALE, thisYear ? { day: "numeric", month: "short" } : { day: "numeric", month: "numeric", year: "numeric" });
 }
 export const long = iso => new Date(iso).toLocaleString(LOCALE, { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
+// Over an open message: the date and time in numbers, "10.12.2026 14:32".
+export const stamp = iso => { const d = new Date(iso); return `${d.toLocaleDateString(LOCALE, { day: "2-digit", month: "2-digit", year: "numeric" })} ${hm(d)}`; };
 // A time to come (send later, snooze): "today 14:00", "tomorrow 08:00", "pon. 08:00", "3 gru 08:00".
 export function when(ts, now = new Date()) {
   const d = new Date(ts), days = daysBetween(now, d), time = hm(d);
