@@ -210,7 +210,8 @@ function showList(d, at, asked) {
   for (const id of checked) if (!byId(id)) checked.delete(id);
   render(); moveRows(fresh, true); warmList();
   const now = current();
-  if (was && now && now.count != was.count && !inDrafts()) showThread(now); // a new message arrived in the open conversation
+  const parts = t => [...t.msgs, ...(t.drafts || [])].map(key).join();
+  if (was && now && parts(now) != parts(was) && !inDrafts()) showThread(now); // a new message arrived in the open conversation, or a draft for it
   toNotice();
 }
 // The Inbox a notification brought (net.js: pushed), if it's newer than the list here: shown before the server answers.
@@ -249,8 +250,8 @@ function render() {
       : sent ? "To: " + (mineLast?.to.map(who).join(", ") || "—") : t.people.join(", ") || "—");
     const on = t.id == sel || (!sel && i == 0);
     return `<div class="item${t.unread ? " new" : ""}${t.id == sel ? " on" : ""}${checked.has(t.id) ? " checked" : ""}" data-id="${esc(t.id)}" role="option" aria-selected="${t.id == sel}" tabindex="${on ? 0 : -1}"
-      aria-label="${esc(`${t.unread ? "Unread. " : ""}${label}. ${t.subject || "(no subject)"}. ${day(t.date)}`)}"><div class="ib">
-    <div class="top"><b>${esc(label)}${t.count > 1 ? `<span class="n">${t.count}</span>` : ""}</b><span class="date">${t.until ? "until " + when(t.until) : day(t.date)}</span></div>
+      aria-label="${esc(`${t.unread ? "Unread. " : ""}${label}. ${t.drafts?.length ? "Draft. " : ""}${t.subject || "(no subject)"}. ${day(t.date)}`)}"><div class="ib">
+    <div class="top"><b>${esc(label)}${t.count > 1 ? `<span class="n">${t.count}</span>` : ""}${t.drafts?.length ? '<span class="drm">Draft</span>' : ""}</b><span class="date">${t.until ? "until " + when(t.until) : day(t.date)}</span></div>
     <div class="subj">${t.flagged && starsOn() ? I.star.replace("<svg", '<svg class="star"') : ""}${t.att ? I.clip : ""}${esc(t.subject || "(no subject)")}</div>
     ${t.preview == null && filling ? (waiting.add(t.id), `<div class="prev"><i style="width:${45 + (i * 37) % 40}%"></i></div>`)
       : `<div class="prev${t.preview && was.has(t.id) ? " in" : ""}">${esc(t.preview || "")}</div>`}
@@ -398,11 +399,13 @@ function showThread(t) {
       ${archive ? "" : `<button data-act="archive" title="${tip("Archive", "e")}">${lb("archive", "Archive")}</button>`}<button data-act="trash" title="${tip("Delete", "#")}">${lb("trash", "Delete")}</button>${starsOn() ? `<button data-act="${t.flagged ? "unstar" : "star"}" class="${t.flagged ? "on" : ""}" title="${tip(star, "s")}">${lb("star", star)}</button>` : ""}${ib("more", "More", 'data-cmd="threadmenu"')}</div>
     <h1>${esc(t.subject || "(no subject)")}</h1>
     ${t.msgs.map(m => `<section class="m" data-k="${esc(key(m))}"></section>`).join("")}
+    ${(t.drafts || []).map(d => `<section class="m dm" data-dk="${esc(key(d))}"></section>`).join("")}
   </article>
   <nav class="tbar" aria-label="Actions">${archive ? "" : `<button data-act="archive">${lb("archive", "Archive")}</button>`}<button data-act="trash">${lb("trash", "Delete")}</button><button data-r="reply">${lb("reply", "Reply")}</button><button data-cmd="threadmenu">${lb("more", "More")}</button></nav>`;
   t.msgs.forEach(m => paint(t, m));
+  (t.drafts || []).forEach(d => paintDraft(t, d));
   const r = $("#reader"); r.scrollTop = 0; closeCard();
-  const lastOpen = $$(".m:not(.folded)").at(-1);
+  const lastOpen = $$(".m[data-k]:not(.folded)").at(-1);
   if (t.msgs.length > 3 && lastOpen) r.scrollTop = lastOpen.offsetTop - 56;
 }
 // Someone's picture: their Gravatar, and their initials (from the name, else the address) until it comes or if there's none.
@@ -428,6 +431,17 @@ const avatar = a => {
   const initials = (a?.name || addr).split(/[\s@._-]+/).filter(w => /^\p{L}/u.test(w)).slice(0, 2).map(w => w[0]).join("").toUpperCase() || "@";
   return `<span class="av" data-av="${esc(addr)}" aria-hidden="true">${typeof url == "string" ? `<img src="${url}" alt="">` : esc(initials)}</span>`;
 };
+// A reply you started (it lives in Drafts): what you've written so far, to go on with.
+async function paintDraft(t, d) {
+  const el = document.querySelector(`.dm[data-dk="${CSS.escape(key(d))}"]`); if (!el) return;
+  const row = text => `<button class="mrow" data-draft="${esc(key(d))}" title="Continue writing">${avatar(d.from)}<b><span class="drm">${d.scheduled ? `Sends ${esc(when(d.scheduled))}` : "Draft"}</span>${d.to?.length ? ` to ${esc(d.to.map(who).join(", "))}` : ""}</b><span class="date">${day(d.date)}</span></button>`
+    + `<div class="dtext" data-draft="${esc(key(d))}">${text == null ? "" : esc(text) || '<i>Nothing written yet</i>'}</div>`;
+  el.innerHTML = row(null);
+  try {
+    const b = await body(d), own = splitQuote(b.text || "")[0].split(/\n-- \n/)[0].trim();
+    if (showThread.id == t.id && el.isConnected) el.innerHTML = row(own);
+  } catch {}
+}
 async function paint(t, m) {
   const el = document.querySelector(`.m[data-k="${CSS.escape(key(m))}"]`); if (!el) return;
   const k = key(m), name = m.mine ? "me" : who(m.from), cur = k == curKey ? " cur" : "";
@@ -827,6 +841,8 @@ const isMe = a => !!a?.address && identities.some(x => x.address.toLowerCase() =
 const toMany = t => { const m = answers(t), b = got[key(m)]; return others(b || m, b ? undefined : isMe).length > 0; };
 async function reply(kind, m) {
   const t = current(); if (!t) return;
+  const started = kind != "fwd" && t.drafts?.findLast(d => !/^\s*fwd?:/i.test(d.subject)); // a reply already begun: go on with it
+  if (started) return editDraft(started, started.scheduled);
   m ||= kind == "fwd" ? t.msgs.at(-1) : answers(t);
   let b; try { b = await body(m); } catch (e) { return toast(e.message, { err: true }); }
   write({ ...answer(kind, b, plain(b)), atts: kind == "fwd" ? attRefs(b) : [] });
@@ -1278,6 +1294,7 @@ $("#reader").onclick = e => {
   const sec = e.target.closest(".m"), m = sec && t.msgs.find(x => key(x) == sec.dataset.k), b = m && got[key(m)];
   const img = e.target.closest("[data-image]"); if (img) { e.preventDefault(); return viewImage(img.getAttribute("href")); }
   const w = e.target.closest("[data-who]"); if (w) return openCard(w, m);
+  const dr = e.target.closest("[data-draft]"), d = dr && t.drafts?.find(x => key(x) == dr.dataset.draft); if (d) return editDraft(d, d.scheduled);
   if (e.target.closest("[data-unfold]")) { unfolded.add(key(m)); return paint(t, m); }
   if (e.target.closest("[data-fold]") && t.msgs.length > 1) { unfolded.delete(key(m)); return paint(t, m); }
   if (e.target.closest("[data-q]")) {
@@ -1299,7 +1316,7 @@ $("#viewer").onclick = e => { if (e.target.closest(".vimg")) closeViewer(); };
 let gWait = false;
 function step(d) { // n / p: the next or previous message in the open conversation
   const t = current(); if (!t) return;
-  const secs = $$(".conv .m"); if (!secs.length) return;
+  const secs = $$(".conv .m[data-k]"); if (!secs.length) return;
   let i = secs.findIndex(s => s.dataset.k == curKey);
   if (i < 0) i = secs.findLastIndex(s => !s.classList.contains("folded")); // start from the newest open message
   i = Math.max(0, Math.min(secs.length - 1, i + d));

@@ -154,7 +154,9 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
           if (j.kind == "send") scheduled.set(j.mid, j.at);
           else for (const m of j.moved) for (const id of [m.uid, m.mid]) if (id) until.set(`${j.folder}:${id}`, j.at);
         }
-        for (const t of res.list as { scheduled?: number; until?: number; msgs: { f: string; uid: number; mid: string }[] }[]) {
+        type Msg = { f: string; uid: number; mid: string; scheduled?: number };
+        for (const t of res.list as { scheduled?: number; until?: number; msgs: Msg[]; drafts?: Msg[] }[]) {
+          for (const d of t.drafts || []) { const s = d.mid && scheduled.get(d.mid); if (s) d.scheduled = s; } // a reply that goes out later
           for (const m of t.msgs) {
             const s = m.mid && scheduled.get(m.mid), u = until.get(`${m.f}:${m.uid}`) || (m.mid && until.get(`${m.f}:${m.mid}`));
             if (s) t.scheduled = s;

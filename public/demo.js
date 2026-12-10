@@ -248,17 +248,19 @@ function preview(m) {
   const lines = m.text.split("\n"), cut = lines.findIndex(l => /^On .+wrote:$/.test(l) || l == "-- ");
   return (cut < 0 ? lines : lines.slice(0, cut)).join(" ").replace(/\s+/g, " ").trim().slice(0, 200);
 }
-function toThread(g, here) {
-  g.sort((a, b) => a.date.localeCompare(b.date));
-  const people = [];
+function toThread(every, here) {
+  every.sort((a, b) => a.date.localeCompare(b.date));
+  const aside = m => m.draft && !here(m), g = every.filter(m => !aside(m)), people = [];
   for (const m of g) { const name = isMe(m.from) ? "me" : m.from?.name || m.from?.address || ""; if (name && !people.includes(name)) people.push(name); }
   if (people.length > 1 && people[0] == "me") people.push(people.shift());
+  const strip = m => ({ f: m.f, uid: m.uid, mid: m.mid, from: m.from, to: m.to, cc: m.cc, subject: m.subject, date: m.date, seen: m.seen, flagged: m.flagged,
+    draft: m.draft, att: m.attachments.length > 0, size: size(m) });
   const last = g.at(-1), t = {
     id: key(g[0]), subject: g[0].subject.replace(PREFIX, "") || last.subject, date: last.date,
-    unread: g.filter(m => !m.seen).length, flagged: g.some(m => m.flagged), att: g.some(m => m.attachments.length), draft: g.some(m => m.draft),
+    unread: g.filter(m => !m.seen).length, flagged: g.some(m => m.flagged), att: g.some(m => m.attachments.length), draft: every.some(m => m.draft),
     people, count: g.length, preview: preview(last),
-    msgs: g.map(m => ({ f: m.f, uid: m.uid, mid: m.mid, from: m.from, to: m.to, cc: m.cc, subject: m.subject, date: m.date, seen: m.seen, flagged: m.flagged,
-      draft: m.draft, att: m.attachments.length > 0, size: size(m), here: here(m), mine: isMe(m.from) })),
+    msgs: g.map(m => ({ ...strip(m), here: here(m), mine: isMe(m.from) })),
+    drafts: every.filter(aside).map(strip),
   };
   for (const m of g) { if (scheduled.has(m.mid)) t.scheduled = scheduled.get(m.mid); if (m.f == SNOOZED && until.has(m.mid)) t.until = until.get(m.mid); }
   return t;
@@ -319,8 +321,8 @@ function threads(f, q, n) {
   const own = all.filter(m => m.f == f && query.match(m));
   if (f == DRAFTS) return { list: own.sort(byDate).map(m => toThread([m], () => true)), more: false };
   // Your replies live in Sent (and replies to you in the Inbox): the other side completes each conversation.
-  const context = f == SENT ? IN : [TRASH, JUNK].includes(f) ? null : SENT;
-  const extra = context && context != f ? all.filter(m => m.f == context) : [];
+  const context = f == SENT ? [IN, DRAFTS] : [TRASH, JUNK].includes(f) ? [] : [SENT, DRAFTS];
+  const extra = all.filter(m => m.f != f && context.includes(m.f));
   const groups = group([...own, ...extra]).filter(g => g.some(m => m.f == f && own.includes(m)));
   return { list: groups.map(g => toThread(g, m => m.f == f)).sort(byDate).slice(0, n), more: false };
 }
