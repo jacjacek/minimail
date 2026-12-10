@@ -323,9 +323,10 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
     let out: Thread[];
     if (f == drafts) out = own.sort(byDateDesc).slice(0, n).map(m => toThread([m], () => true));
     else {
-      // Your replies live in Sent (and replies to you in the Inbox), so read the other side too to complete conversations.
-      const context = f == sent ? inbox : [trash, junk].includes(f) ? undefined : sent;
-      const extra = context && context != f ? await contextOf(context) : [];
+      // Your replies live in Sent (and replies to you in the Inbox), so read the other side too to complete conversations;
+      // and Drafts, so a reply you started shows with the conversation it answers.
+      const context = f == sent ? [inbox, drafts] : [trash, junk].includes(f) ? [] : [sent, drafts];
+      const extra = (await Promise.all(context.filter(x => x && x != f).map(x => contextOf(x!)))).flat();
       const ownMids = new Set(own.map(m => m.mid).filter(Boolean));
       const all = [...own, ...extra.filter(m => !m.mid || !ownMids.has(m.mid))];
       const groups = group(all, isMe).filter(g => g.some(m => m.f == f));
@@ -417,8 +418,11 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
   }
 
   type Thread = ReturnType<typeof toThread>;
-  function toThread(g: Summary[], here: (m: Item) => boolean) {
-    g.sort((a, b) => a.date.localeCompare(b.date));
+  // Drafts from elsewhere (a reply you started) aren't messages of the conversation yet: they come apart, as `drafts`,
+  // and leave its date, people and preview as they were.
+  function toThread(all: Summary[], here: (m: Item) => boolean) {
+    all.sort((a, b) => a.date.localeCompare(b.date));
+    const aside = (m: Summary) => m.draft && !here(m), g = all.filter(m => !aside(m));
     const people: string[] = [];
     for (const m of g) {
       const name = mine(m.from) ? "me" : m.from?.name || m.from?.address || "";
@@ -428,9 +432,10 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
     const last = g.at(-1)!;
     return {
       id: key(g[0]), subject: g[0].subject.replace(PREFIX, "") || last.subject, date: last.date,
-      unread: g.filter(m => !m.seen).length, flagged: g.some(m => m.flagged), att: g.some(m => m.att), draft: g.some(m => m.draft),
+      unread: g.filter(m => !m.seen).length, flagged: g.some(m => m.flagged), att: g.some(m => m.att), draft: all.some(m => m.draft),
       people, count: g.length, last,
       msgs: g.map(({ refs, irt, tp, ...m }) => ({ ...m, here: here(m), mine: mine(m.from) })),
+      drafts: all.filter(aside).map(({ refs, irt, tp, ...m }) => m),
     };
   }
 
@@ -680,12 +685,13 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
     const res = await withClient(c => c.append(folder, raw, ["\\Draft", "\\Seen"]));
     const uid = (res && res.uid) || (await box(folder, c => uidsOf(c, mid))).at(-1);
     if (d.draft && d.draft != uid) await discard(d.draft);
+    contextCache.delete(folder);
     if (!uid) throw fail(500, "Draft saved, but the server didn't say where");
     return { f: folder, uid, mid, atts: attachments.map((a, i) => ({ f: folder, uid, i, name: a.filename, size: a.content.length })) };
   }
   async function discard(uid: number) {
     const folder = await special("\\Drafts");
-    if (folder) { await box(folder, c => c.messageDelete(String(uid), { uid: true })).catch(() => {}); uncache(`${folder}:${uid}`); }
+    if (folder) { await box(folder, c => c.messageDelete(String(uid), { uid: true })).catch(() => {}); uncache(`${folder}:${uid}`); contextCache.delete(folder); }
     return { ok: true };
   }
   // A draft by its Message-ID (it keeps the same one across saves), as something send() takes.

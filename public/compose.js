@@ -79,10 +79,11 @@ export function closeCompose(stay) { // the draft is kept
   const d = D, snap = fields(); hideCompose(stay);
   if (isEmpty(snap, d)) return dropDraft(d);
   if (d.dirty || !d.uid) save(d, [], snap).then(() => !d.dirty && toast("Draft saved"));
+  d.chain.then(() => d.uid && !inDrafts() && load()); // the conversation it answers shows it (in Drafts, save() does)
 }
 function dropDraft(d, say) {
   clearTimeout(d.timer); forgetBackup(d);
-  d.chain.then(() => d.uid && api("/api/discard", { uid: d.uid }, { acct: d.acct })).then(() => { if (say) toast("Discarded"); if (inDrafts()) load(); }).catch(e => toast(e.message, { err: true }));
+  d.chain.then(() => d.uid && api("/api/discard", { uid: d.uid }, { acct: d.acct })).then(() => { if (say) toast("Discarded"); if (d.uid) load(); }).catch(e => toast(e.message, { err: true }));
 }
 form.addEventListener("input", e => {
   if (!D || e.target.type == "file") return;
@@ -134,6 +135,7 @@ form.ondragleave = e => { if (!form.contains(e.relatedTarget)) form.classList.re
 form.ondrop = e => { e.preventDefault(); form.classList.remove("drop"); addFiles(e.dataTransfer.files); };
 form.text.onpaste = e => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files); } };
 export async function editDraft(m, scheduled) {
+  if (D && D.mid && D.mid == m.mid) return form.text.focus(); // it's open already
   let b; try { b = await api(`/api/msg?${q$({ f: m.f, uid: m.uid })}`); } catch (e) { return toast(e.message, { err: true }); }
   const list = x => x.map(full).join(", ");
   write({

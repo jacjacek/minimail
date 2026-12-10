@@ -99,6 +99,12 @@ svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width:
 .subj { color: var(--dim); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .subj svg { width: 11px; height: 11px; margin-right: 4px; vertical-align: -1px; }
 /* one line, always there (empty when a message has no text), so a row keeps its height when its preview arrives */
+/* a reply you started, waiting in Drafts: marked in the list, and under the conversation, to go on with */
+.drm { display: inline-block; margin-left: 8px; padding: 0 6px; border-radius: 4px; background: var(--surface2); color: var(--text); font-size: 11px; font-weight: 600; line-height: 1.6; vertical-align: 1px; }
+.mrow .drm { margin: 0 8px 0 0; }
+.dm .mrow b { font-weight: 400; }
+.dtext { margin: -2px 0 0 44px; color: var(--muted); font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
+.dtext:empty { display: none; }
 .prev { color: var(--dim); font-size: 13px; line-height: 1.45; height: 1.45em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prev i { display: inline-block; height: 10px; border-radius: 5px; vertical-align: -1px; background: var(--surface); animation: ghost 1.6s ease-in-out infinite alternate; }
 .item.on .prev i, .item.checked .prev i { background: var(--surface2); }
