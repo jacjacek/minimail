@@ -39,7 +39,11 @@ self.addEventListener("push", e => e.waitUntil((async () => {
       if (self.navigator.setAppBadge) self.navigator.setAppBadge(d.count || 0).catch(() => {});
     }
   } catch {}
+  // One notification at a time, saying what's unread now: the ones shown before go once this one is up. The tag would
+  // do that, but iOS and iPadOS ignore it and pile up every push (WebKit bug 258922), even two for the same mail.
+  const before = await self.registration.getNotifications().catch(() => []);
   await self.registration.showNotification(title, { body, data, tag: "minimail", renotify: true, icon: "/icon-192.png" });
+  for (const n of before) n.close();
   for (const a of new Set((d?.latest || []).map(m => m.a || 0))) await inbox(a).catch(() => {});
 })()));
 

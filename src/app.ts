@@ -231,7 +231,8 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
       if (post && path == "/api/rules/remove") return json(await rules.remove(a, String((await jsonBody(req)).id || "")));
       if (path == "/api/push/key") return json({ key: (await push.keys()).publicKey, devices: await push.count() });
       if (post && path == "/api/push/subscribe") {
-        await push.subscribe(String((await jsonBody(req)).endpoint || ""), req.headers.get("user-agent") || "");
+        const b = await jsonBody(req);
+        await push.subscribe(String(b.endpoint || ""), req.headers.get("user-agent") || "", String(b.old || ""));
         await store.put("site:origin", url.origin);
         await soon();
         return json({ ok: true, devices: await push.count() });

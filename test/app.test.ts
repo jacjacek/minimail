@@ -100,6 +100,14 @@ test("gone subscriptions are removed", async () => {
   expect(await push.count()).toBe(0);
 });
 
+test("a device that comes back with a new endpoint is woken once, at the new one", async () => {
+  const { app } = setup();
+  await app.fetch(post("/push/subscribe", { endpoint: "https://push.example.net/first" }));
+  await app.fetch(post("/push/subscribe", { endpoint: "https://push.example.net/other-device" }));
+  const r = await app.fetch(post("/push/subscribe", { endpoint: "https://push.example.net/second", old: "https://push.example.net/first" }));
+  expect((await r.json()).devices).toBe(2);
+});
+
 test("the VAPID token verifies with the public key", async () => {
   const push = createPush(memoryStore());
   const header = await push.vapid("https://push.example.net/abc", "https://mail.example.com");
