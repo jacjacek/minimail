@@ -17,7 +17,7 @@ function fake() {
     snooze: async (items: any[]) => ({ folder: "Snoozed", moved: items.map(i => ({ uid: 3, mid: "<s1@x>" })) }),
     unsnooze: async (f: string, list: any[]) => { log.push(`unsnooze ${f} ${list.map(m => m.uid)}`); },
     unread: async (after: number) => ({ count: 2, fresh: unseenTop > after ? 1 : 0, top: unseenTop, latest: [] }),
-    rescue: async (r: any) => { log.push(`rescue ${r.top}`); return { top: 5 }; },
+    rescue: async (r: any, ours: string[]) => { log.push(`rescue ${r.top}${ours.length ? ` ours ${ours}` : ""}`); return { top: 5 }; },
     watch: () => () => {},
   } as unknown as Mailbox;
   return { mb, log, set: { failSend: (v: boolean) => (failSend = v), top: (v: number) => (unseenTop = v) } };
@@ -120,8 +120,12 @@ test("keeping mail out of Spam: a look every time, starting afresh each time it'
   await store.put("check:next", 0);
   await app.wake();
   expect(log).toEqual(["rescue undefined", "rescue 5"]);
+  await store.put("rescue:0:ours", ["<a@x>"]); // sent to Spam from minimail: it stays there
+  await store.put("check:next", 0);
+  await app.wake();
+  expect(log.at(-1)).toBe("rescue 5 ours <a@x>");
   await app.fetch(post("/spam", { keep: false }));
   expect(await store.list("rescue:")).toEqual(new Map());
   await app.wake();
-  expect(log.length).toBe(2);
+  expect(log.length).toBe(3);
 });

@@ -3,7 +3,8 @@ import { Buffer } from "node:buffer";
 import net from "node:net";
 import iconv from "iconv-lite";
 import {
-  ImapFlow, type FetchMessageObject, type FetchQueryObject, type ImapFlowOptions, type MailboxObject, type MessageStructureObject, type SearchObject,
+  ImapFlow, type FetchMessageObject, type FetchQueryObject, type ImapFlowOptions, type MailboxObject, type MessageEnvelopeObject,
+  type MessageStructureObject, type SearchObject,
 } from "imapflow";
 import { simpleParser, type AddressObject, type ParsedMail } from "mailparser";
 import nodemailer from "nodemailer";
@@ -61,12 +62,15 @@ function dropped(e: unknown) {
   return DROPPED.has(x?.code || "") || /connection (closed|not available)|socket (is )?closed/i.test(String(x?.message));
 }
 
-// Where rescue() got to in Spam: the highest UID it has seen, and the Message-IDs it brought back.
+// Where rescue() got to in Spam: the highest UID it has seen, and the messages it brought back (by spamKey).
 export type Rescue = { top?: number; done?: string[] };
-// Whether a message's header says the server's spam filter sent it to Spam: iCloud's "X-Apple-MoveToFolder: Junk" or
-// "X-Apple-Action: CLXJUNK/Junk", or SpamAssassin's "X-Spam-Flag: YES". Mail you moved there came to the Inbox first.
-export const filtered = (header: string) =>
-  /^x-apple-(movetofolder:\s*|action:\s*\S*\/)junk\s*$/im.test(header) || /^x-spam-flag:\s*yes\b/im.test(header);
+// How rescue() knows a message again after it moves: by its Message-ID, or by its date, sender and subject when it has
+// none (spam often hasn't). "" when it has none of them either: then it can't be known again.
+export function spamKey(e?: MessageEnvelopeObject) {
+  if (e?.messageId) return e.messageId;
+  const date = e?.date ? new Date(e.date).getTime() || String(e.date) : "", from = e?.from?.[0]?.address || "", subject = e?.subject || "";
+  return date || from || subject ? `${date}|${from.toLowerCase()}|${subject}` : "";
+}
 const ids = (s?: string) => s?.match(/<[^<>\s]+>/g) || [];
 const hasAttachment = (n?: MessageStructureObject): boolean => n?.disposition == "attachment" || (n?.childNodes || []).some(hasAttachment);
 const mb = (n: number) => `${(n / 1048576).toFixed(1).replace(/\.0$/, "")} MB`;
@@ -82,10 +86,10 @@ function byFolder(items: Item[]) {
 }
 // In the open folder: the UIDs of the messages with this Message-ID, oldest first.
 const uidsOf = async (c: ImapFlow, mid: string) => (await c.search({ header: { "message-id": mid } }, { uid: true })) || [];
-// In the open folder: each message's Message-ID, by UID.
-async function midsOf(c: ImapFlow, set: string) {
+// In the open folder: each message's Message-ID (or with spam, its spamKey), by UID.
+async function midsOf(c: ImapFlow, set: string, key = (e?: MessageEnvelopeObject) => e?.messageId || "") {
   const out = new Map<number, string>();
-  for await (const m of c.fetch(set, { envelope: true }, { uid: true })) out.set(m.uid, m.envelope?.messageId || "");
+  for await (const m of c.fetch(set, { envelope: true }, { uid: true })) out.set(m.uid, key(m.envelope));
   return out;
 }
 
@@ -180,9 +184,14 @@ const smtpLog = {
 export type Mark = { validity: string; uid: number; at: number };
 // backToInbox: these messages (by Message-ID) are about to go back to the Inbox (undo, not spam, a snooze ending),
 // so the rules leave them there. Mail brought back from Spam by rescue() comes in as new instead, for the rules to sort.
-type MailboxOptions = { idleMs?: number; cacheBytes?: number; keep?: PreviewStore; backToInbox?: (mids: string[]) => Promise<unknown> };
+// toSpam: these messages (by spamKey) are about to go to Spam because you or a rule sent them there, so rescue() leaves
+// them there.
+type MailboxOptions = {
+  idleMs?: number; cacheBytes?: number; keep?: PreviewStore;
+  backToInbox?: (mids: string[]) => Promise<unknown>; toSpam?: (keys: string[]) => Promise<unknown>;
+};
 
-export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 64 * 2 ** 20, keep, backToInbox }: MailboxOptions = {}) {
+export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 64 * 2 ** 20, keep, backToInbox, toSpam }: MailboxOptions = {}) {
   if (!cfg.EMAIL || !cfg.PASSWORD) throw fail(500, "EMAIL and PASSWORD must be set");
   const auth = { user: cfg.EMAIL, pass: cfg.PASSWORD };
   const imapPort = Number(cfg.IMAP_PORT || 993), smtpPort = Number(cfg.SMTP_PORT || 587);
@@ -533,12 +542,13 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
     return hit;
   }
   // Moves messages and says where each one went. Without UIDPLUS the server doesn't say, so remember their Message-IDs.
-  // asNew: to the Inbox as new mail, not put back (see backToInbox).
-  function move(f: string, uids: number[], dest: string, { mids = false, asNew = false } = {}) {
+  // asNew: to the Inbox as new mail, not put back (see backToInbox). spam: to Spam on purpose (see toSpam).
+  function move(f: string, uids: number[], dest: string, { mids = false, asNew = false, spam = false } = {}) {
     return box(f, async (c): Promise<Moved[]> => {
       const set = uids.join(","), back = dest == "INBOX" && !asNew && backToInbox;
       const known = mids || back || !c.capabilities.has("UIDPLUS") ? await midsOf(c, set) : new Map<number, string>();
       if (back) await back([...known.values()].filter(Boolean));
+      if (spam && toSpam) await toSpam([...(await midsOf(c, set, spamKey)).values()].filter(Boolean));
       const res = await c.messageMove(set, dest, { uid: true });
       return uids.map(uid => ({ uid: (res && res.uidMap?.get(uid)) || 0, mid: known.get(uid) || "" }));
     });
@@ -547,6 +557,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
   async function act(items: Item[], action: string, to?: string, { asNew = false } = {}) {
     contextCache.clear();
     const flag = FLAGS[action], dest = flag ? undefined : await destination(action, to);
+    const spam = !!(toSpam && dest) && dest == (await special("\\Junk"));
     const undo: { f: string; uids: number[]; to: string }[] = [];
     let gone = false;
     for (const [f, uids] of byFolder(items)) {
@@ -559,7 +570,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
         await box(f, c => c.messageDelete(set, { uid: true }));
         gone = true;
       } else {
-        const moved = await move(f, uids, dest, { asNew });
+        const moved = await move(f, uids, dest, { asNew, spam });
         let back = moved.map(m => m.uid).filter(u => u > 0);
         const mids = moved.map(m => m.mid).filter(Boolean);
         if (!back.length && mids.length) back = await box(dest, async c => (await Promise.all(mids.map(mid => uidsOf(c, mid)))).flat());
@@ -799,9 +810,11 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
     });
   }
 
-  // ---- keeping mail out of Spam: what the spam filter put there since the last look goes back to the Inbox ----
-  // The first look only notes where Spam is up to. A message brought back once stays if you put it back in Spam.
-  async function rescue({ top, done = [] }: Rescue): Promise<Rescue> {
+  // ---- keeping mail out of Spam: what came into Spam since the last look goes back to the Inbox ----
+  // Whoever put it there: iCloud's filter, another app's filter, or you in another app. Only mail you or a rule sent there
+  // from minimail stays (ours, by spamKey), and a message brought back once stays if it's put back in Spam.
+  // The first look only notes where Spam is up to.
+  async function rescue({ top, done = [] }: Rescue, ours: string[] = []): Promise<Rescue> {
     const junk = await special("\\Junk");
     if (!junk) return { top, done };
     const first = top === undefined, from = top || 0, back: Item[] = [];
@@ -809,11 +822,10 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
       // A search, not the folder's UIDNEXT, which is stale while the folder stays open. "n:*" always holds the newest message.
       const uids = ((await c.search({ uid: `${from + 1}:*` }, { uid: true })) || []).filter(u => u > from);
       top = Math.max(from, ...uids);
-      if (!first && uids.length) for await (const m of c.fetch(uids.join(","), { envelope: true, headers: true }, { uid: true })) {
-        const mid = m.envelope?.messageId || "";
-        if (!filtered(m.headers?.toString() || "") || (mid && done.includes(mid))) continue;
-        back.push({ f: junk, uid: m.uid });
-        if (mid) done = [...done, mid];
+      if (!first && uids.length) for (const [uid, key] of await midsOf(c, uids.join(","), spamKey)) {
+        if (key && (done.includes(key) || ours.includes(key))) continue;
+        back.push({ f: junk, uid });
+        if (key) done = [...done, key];
       }
     });
     if (back.length) await act(back, "notspam", undefined, { asNew: true }); // as if it had come to the Inbox: the rules sort it
