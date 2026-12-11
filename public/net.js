@@ -85,9 +85,10 @@ export async function pushOn() {
   let sub = await reg.pushManager.getSubscription();
   if (sub?.options.applicationServerKey && b64.enc(sub.options.applicationServerKey) != key) { await sub.unsubscribe(); sub = null; }
   sub ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64.dec(key) });
-  // The address this device had before, if it changed: minimail forgets it, so this device isn't woken twice.
+  // The address this device had before, if it changed: minimail forgets it, so this device isn't woken twice. The keys
+  // let a push say which subscription it was sent to (sw.js), so one this device left behind is forgotten too.
   const old = store.get("pushEndpoint");
-  await api("/api/push/subscribe", { endpoint: sub.endpoint, ...(old && old != sub.endpoint && { old }) });
+  await api("/api/push/subscribe", { endpoint: sub.endpoint, keys: sub.toJSON().keys, ...(old && old != sub.endpoint && { old }) });
   store.set("pushEndpoint", sub.endpoint);
 }
 export async function pushOff() {
