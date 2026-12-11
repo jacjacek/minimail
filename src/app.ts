@@ -234,7 +234,7 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
       if (path == "/api/push/key") return json({ key: (await push.keys()).publicKey, devices: await push.count() });
       if (post && path == "/api/push/subscribe") {
         const b = await jsonBody(req);
-        await push.subscribe(String(b.endpoint || ""), req.headers.get("user-agent") || "", String(b.old || ""));
+        await push.subscribe(String(b.endpoint || ""), req.headers.get("user-agent") || "", String(b.old || ""), b.keys);
         await store.put("site:origin", url.origin);
         await soon();
         return json({ ok: true, devices: await push.count() });
@@ -244,7 +244,11 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
         return json({ ok: true, devices: await push.count() });
       }
       if (post && path == "/api/push/test") return json({ ok: true, sent: await push.notify(url.origin) });
-      if (path == "/api/notify") { // what the service worker shows after a push
+      if (path == "/api/notify") { // what the service worker shows after a push. Posted: with which subscription it came (sw.js).
+        if (post) {
+          const b = await jsonBody(req);
+          await push.landed(String(b.got || ""), b.mine, req.headers.get("user-agent") || "").catch(e => console.error("push:", e.message));
+        }
         const all = await Promise.all(accounts.map(async (m, i) => ({ i, name: m.name, u: await m.unread(0, 3).catch(() => null) })));
         const count = all.reduce((n, x) => n + (x.u?.count || 0), 0);
         const latest = all.flatMap(x => (x.u?.latest || []).map(l => ({ ...l, account: accounts.length > 1 ? x.name : "", a: x.i })));

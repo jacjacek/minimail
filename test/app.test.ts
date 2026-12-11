@@ -2,6 +2,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { createApp } from "../src/app";
 import type { Mailbox } from "../src/core";
+import { hex, sha256 } from "../src/auth";
 import { createPush } from "../src/push";
 import { memoryStore } from "../src/store";
 
@@ -106,6 +107,86 @@ test("a device that comes back with a new endpoint is woken once, at the new one
   await app.fetch(post("/push/subscribe", { endpoint: "https://push.example.net/other-device" }));
   const r = await app.fetch(post("/push/subscribe", { endpoint: "https://push.example.net/second", old: "https://push.example.net/first" }));
   expect((await r.json()).devices).toBe(2);
+});
+
+// A browser's push keys, and how it reads what a push carries (RFC 8291), to check what minimail sends.
+async function browser() {
+  const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]) as CryptoKeyPair;
+  const pub = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey) as ArrayBuffer), auth = crypto.getRandomValues(new Uint8Array(16));
+  const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64url"), te = new TextEncoder();
+  const hkdf = async (salt: BufferSource, ikm: BufferSource, info: string | BufferSource, bytes: number) => new Uint8Array(await crypto.subtle.deriveBits(
+    { name: "HKDF", hash: "SHA-256", salt, info: typeof info == "string" ? te.encode(info) : info }, await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]), bytes * 8));
+  async function read(body: Uint8Array) {
+    const salt = body.slice(0, 16), n = body[20], them = body.slice(21, 21 + n);
+    const key = await crypto.subtle.importKey("raw", them, { name: "ECDH", namedCurve: "P-256" }, false, []);
+    const shared = await crypto.subtle.deriveBits({ name: "ECDH", public: key }, pair.privateKey, 256);
+    const ikm = await hkdf(auth, shared, new Uint8Array([...te.encode("WebPush: info\0"), ...pub, ...them]), 32);
+    const cek = await crypto.subtle.importKey("raw", await hkdf(salt, ikm, "Content-Encoding: aes128gcm\0", 16), "AES-GCM", false, ["decrypt"]);
+    const plain = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: await hkdf(salt, ikm, "Content-Encoding: nonce\0", 12) }, cek, body.slice(21 + n)));
+    return JSON.parse(new TextDecoder().decode(plain.slice(0, plain.lastIndexOf(2))));
+  }
+  return { keys: { p256dh: b64(pub), auth: b64(auth) }, read };
+}
+const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
+const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const from = (ua: string, path: string, body: unknown) => new Request("http://localhost/api" + path, {
+  method: "POST", headers: { "content-type": "application/json", "user-agent": ua }, body: JSON.stringify(body),
+});
+const idOf = async (endpoint: string) => hex(await sha256(endpoint)).slice(0, 24);
+const endpoints = async (store: ReturnType<typeof memoryStore>) => [...(await store.list<any>("push:")).values()].map(s => s.endpoint).sort();
+
+test("a push says, encrypted for that browser, which subscription it was sent to", async () => {
+  const { app, set } = setup(), phone = await browser();
+  const sent: Request[] = [];
+  globalThis.fetch = (async (input: any, init?: any) => { sent.push(new Request(input, init)); return new Response("", { status: 201 }); }) as any;
+  const subscribe = () => app.fetch(from(IPHONE, "/push/subscribe", { endpoint: "https://web.push.apple.com/now", keys: phone.keys }));
+  await subscribe();
+  await app.wake(); // first look: remembers where the Inbox is
+  set.top(11);
+  await subscribe(); // also asks for a look soon
+  await app.wake();
+  expect(sent.length).toBe(1);
+  expect(sent[0].headers.get("content-encoding")).toBe("aes128gcm");
+  expect(await phone.read(new Uint8Array(await sent[0].arrayBuffer()))).toEqual({ s: await idOf("https://web.push.apple.com/now") });
+});
+
+test("a push that reaches a device under another subscription: that one goes, so the device is woken once", async () => {
+  const { app, store } = setup(), phone = await browser(), mac = await browser();
+  const before = "https://web.push.apple.com/before", now = "https://web.push.apple.com/now", other = "https://fcm.googleapis.com/mac";
+  await app.fetch(from(IPHONE, "/push/subscribe", { endpoint: before, keys: phone.keys })); // the Home Screen app, added again since
+  await app.fetch(from(IPHONE, "/push/subscribe", { endpoint: now, keys: phone.keys }));
+  await app.fetch(from(MAC, "/push/subscribe", { endpoint: other, keys: mac.keys }));
+  const mine = { endpoint: now, keys: phone.keys };
+  const r = await app.fetch(from(IPHONE, "/notify", { got: await idOf(now), mine })); // its own: nothing changes
+  expect(r.status).toBe(200);
+  expect(await endpoints(store)).toEqual([other, before, now].sort());
+  await app.fetch(from(IPHONE, "/notify", { got: await idOf(before), mine }));
+  expect(await endpoints(store)).toEqual([other, now].sort());
+  // The device's own isn't known (its subscribe didn't get through): it's kept, so the device is still woken.
+  await app.fetch(post("/push/unsubscribe", { endpoint: now }));
+  await app.fetch(from(IPHONE, "/push/subscribe", { endpoint: before, keys: phone.keys }));
+  await app.fetch(from(IPHONE, "/notify", { got: await idOf(before), mine }));
+  expect(await endpoints(store)).toEqual([other, now].sort());
+});
+
+test("subscriptions from before keys were kept go once a push without any reaches a device that has keys", async () => {
+  const { app, store } = setup(), phone = await browser();
+  const old1 = "https://web.push.apple.com/old1", old2 = "https://web.push.apple.com/old2", now = "https://web.push.apple.com/now";
+  const mac = "https://fcm.googleapis.com/mac-old";
+  for (const endpoint of [old1, old2]) await app.fetch(from(IPHONE, "/push/subscribe", { endpoint }));
+  await app.fetch(from(MAC, "/push/subscribe", { endpoint: mac }));
+  // Not yet: the device's own has no keys either, so this push may well have been for it.
+  await app.fetch(from(IPHONE, "/notify", { got: "", mine: { endpoint: old2 } }));
+  expect((await endpoints(store)).length).toBe(3);
+  await app.fetch(from(IPHONE, "/push/subscribe", { endpoint: now, keys: phone.keys }));
+  await app.fetch(from(IPHONE, "/notify", { got: "", mine: { endpoint: now, keys: phone.keys } }));
+  expect(await endpoints(store)).toEqual([mac, now].sort()); // a Mac's isn't this kind of device: it stays
+});
+
+test("keys that aren't a browser's are not kept", async () => {
+  const { app, store } = setup();
+  await app.fetch(post("/push/subscribe", { endpoint: "https://push.example.net/a", keys: { p256dh: "abc", auth: "def" } }));
+  expect([...(await store.list<any>("push:")).values()][0].keys).toBeUndefined();
 });
 
 test("the VAPID token verifies with the public key", async () => {
