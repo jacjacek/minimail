@@ -1,6 +1,6 @@
 // The page's own logic (public/lib.js): quoting, replies, dates, matching. Dates are built in local time.
 import { describe, expect, test } from "bun:test";
-import { answer, b64, contrast, cycle, darkBg, day, esc, eventSpan, eventTime, fuzzy, linkify, others, quickTimes, readableOn, rgba, size, splitQuote, token, when } from "../public/lib.js";
+import { answer, b64, contrast, cycle, darkBg, day, esc, eventSpan, eventTime, fuzzy, linkify, others, quickTimes, readableOn, rgba, sinks, size, splitQuote, token, when } from "../public/lib.js";
 
 describe("reading", () => {
   test("quoted history at the end folds away, with its 'On …, someone wrote:'", () => {
@@ -106,6 +106,14 @@ describe("mail on the dark page", () => {
     expect(red[0]).toBeGreaterThan(red[1]); // still red
     expect(readableOn([224, 224, 224, 1], page)).toEqual([224, 224, 224, 1]);
     expect(readableOn([0, 0, 0, 1], [255, 204, 0, 1])).toEqual([0, 0, 0, 1]); // on a light background it's left alone
+  });
+  test("a logo whose ink would vanish on the dark is found; one that shows, or has its own backdrop, isn't", () => {
+    const px = (...cs: number[][]) => new Uint8ClampedArray(cs.flat());
+    const clear = [0, 0, 0, 0], black = [0, 0, 0, 255], white = [255, 255, 255, 255], orange = [255, 120, 0, 255];
+    expect(sinks(px(black, black, clear, clear), page)).toBe(true); // a black wordmark on see-through
+    expect(sinks(px(black, black, black, white), page)).toBe(false); // a picture with its own backdrop
+    expect(sinks(px(orange, orange, black, clear), page)).toBe(false); // mostly colour that shows
+    expect(sinks(px(clear, clear), page)).toBe(false);
   });
   test("computed colours are read", () => {
     expect(rgba("rgb(1, 2, 3)")).toEqual([1, 2, 3, 1]);
