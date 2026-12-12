@@ -167,6 +167,16 @@ export function darkBg(c) {
   if (lum(c) < 0.3 || (s >= 0.5 && l <= 0.65)) return c;
   return [...rgb([h, s * Math.min(1, (1 - l) * 4), 0.065 + (1 - l) * 0.45]), c[3]]; // a near-white tint stays a hint of its colour, not brown
 }
+// A picture with see-through parts (a logo) whose ink would all but vanish on the dark background it now sits on: a black
+// wordmark on white, say. Pixels are RGBA, as a canvas gives them. A picture with a backdrop of its own isn't one.
+export function sinks(px, bg) {
+  let clear = 0, ink = 0, lost = 0;
+  for (let i = 0; i < px.length; i += 4) {
+    if (px[i + 3] < 128) { clear++; continue; }
+    ink++; if (contrast([px[i], px[i + 1], px[i + 2]], bg) < 1.6) lost++;
+  }
+  return clear >= (clear + ink) * 0.05 && ink > 0 && lost >= ink * 0.6;
+}
 // Text that doesn't read on a dark background turns light, as dark as it was (black text is the page's own light grey),
 // then lighter still if it needs to; text that reads already, or sits on a light background, stays as it is.
 export function readableOn(c, bg) {

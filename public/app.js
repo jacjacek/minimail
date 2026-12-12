@@ -2,7 +2,7 @@
 // the server and this browser's storage in net.js, and everything that only computes in lib.js.
 import { closeCompose, editDraft, form, format, offerBackups, signature, write } from "./compose.js";
 import {
-  $, $$, answer, attRefs, css, cycle, darkBg, day, esc, eventSpan, fileName, full, fuzzy, linkify, LOCALE, localInput, morning, others, over, q$, quickTimes, readableOn, rgba, size, splitQuote, stamp, when, who,
+  $, $$, answer, attRefs, css, cycle, darkBg, day, esc, eventSpan, fileName, full, fuzzy, linkify, LOCALE, localInput, lum, morning, others, over, q$, quickTimes, readableOn, rgba, sinks, size, splitQuote, stamp, when, who,
 } from "./lib.js";
 import { acct, addPasskey, api, hooks, kept, passkeyLogin, pushable, pushed, pushOff, pushOn, setAcct, store } from "./net.js";
 
@@ -493,11 +493,12 @@ export function fitNames(root) {
   }
 }
 // ---- a mail on the dark page or on white paper ----
-// In dark mode every mail goes on the dark page. One with dark styles of its own gets to use them; any other, made for
-// white, has its colours turned (darkenMail). White paper is a switch away, on the mail itself, and kept for whoever sent it;
-// there the mail's dark styles must not apply (pale text on white): an unknown value never matches.
+// In dark mode every mail goes on the dark page. One with dark styles of its own gets to use them, and is turned
+// (darkenMail) all the same: many say they know dark (a color-scheme meta, a rule or two) and still leave black text
+// set inline, which no dark rule reaches; what their own styles already made dark and readable is left as it is.
+// White paper is a switch away, on the mail itself, and kept for whoever sent it; there the mail's dark styles must not
+// apply (pale text on white): an unknown value never matches.
 const darkMQ = matchMedia("(prefers-color-scheme: dark)");
-const knowsDark = html => /prefers-color-scheme\s*:\s*dark|color-scheme\s*:[^;}"'>]*\bdark|<meta[^>]*color-scheme[^>]*\bdark/i.test(html);
 const sender = b => (b.from?.address || "").toLowerCase();
 const onDark = b => !!b.html && darkMQ.matches && (store.get("paper") || {})[sender(b)] != "light";
 function swapPaper(t, b) {
@@ -507,29 +508,49 @@ function swapPaper(t, b) {
   for (const m of t.msgs) if (got[key(m)] && sender(got[key(m)]) == sender(b)) paint(t, m);
 }
 darkMQ.addEventListener("change", () => { const t = current(); if (t) t.msgs.forEach(m => paint(t, m)); });
-// A mail made for white, turned for the dark page before it shows, element by element: light backgrounds and borders go
-// dark, text that wouldn't read goes light (lib.js), pictures stay as they are, and so does whatever sits on a background
-// picture. Everything is read first, then written: reading after each write would have the styles worked out again each time.
+// The mail turned for the dark page before it shows, element by element: light backgrounds go dark, text that wouldn't
+// read goes light (lib.js), and so do borders drawn on a light background (on a dark one, the mail's own dark styles
+// drew them). Pictures stay as they are, but for a logo whose ink would vanish on the dark (a black wordmark on
+// see-through): that one is turned light (darkLogo). Whatever sits on a background picture stays as it is.
+// Everything is read first, then written: reading after each write would have the styles worked out again each time.
 function darkenMail(d) {
-  const win = d.defaultView, page = [17, 17, 17, 1], under = new Map(), writes = [];
+  const win = d.defaultView, page = [17, 17, 17, 1], paper = [255, 255, 255, 1], under = new Map(), writes = [], logos = [];
   const swap = (el, prop, c, n) => { if (n != c) writes.push([el, prop, css(n)]); };
   for (const el of [d.documentElement, d.body, ...d.body.querySelectorAll("*")]) {
     if (el instanceof win.SVGElement) continue;
-    const cs = win.getComputedStyle(el), p = el.parentElement, below = under.has(p) ? under.get(p) : page;
-    let bg = below; // what's behind its text, once turned; null where that's a picture
+    const cs = win.getComputedStyle(el), p = el.parentElement, [below, was] = under.get(p) || [page, paper]; // with no background of its own, a mail was made for white
+    let bg = below, orig = was; // what's behind its text, once turned and as the mail had it; null where that's a picture
     const c = rgba(cs.backgroundColor);
-    if (cs.backgroundImage != "none") bg = null;
-    else if (c && c[3] > 0 && (below || c[3] >= 1)) { const n = darkBg(c); swap(el, "background-color", c, n); bg = over(n, below || page); }
+    if (cs.backgroundImage != "none") bg = orig = null;
+    else if (c && c[3] > 0 && (below || c[3] >= 1)) { const n = darkBg(c); swap(el, "background-color", c, n); bg = over(n, below || page); orig = el == d.documentElement && css(c) == css(page) ? paper : over(c, was || paper); } // the page's own black isn't the mail's
     if (bg) {
       const t = rgba(cs.color); if (t) swap(el, "color", t, readableOn(t, bg));
-      for (const side of ["top", "right", "bottom", "left"]) {
+      if (orig && lum(orig) > 0.3) for (const side of ["top", "right", "bottom", "left"]) {
         if (cs[`border-${side}-style`] == "none" || cs[`border-${side}-width`] == "0px") continue;
         const bc = rgba(cs[`border-${side}-color`]); if (bc) swap(el, `border-${side}-color`, bc, darkBg(bc));
       }
+      if (el.localName == "img") logos.push([el, bg]);
     }
-    under.set(el, bg);
+    under.set(el, [bg, orig]);
   }
   for (const [el, prop, v] of writes) el.style.setProperty(prop, v, "important");
+  for (const [el, bg] of logos) darkLogo(el, bg);
+}
+// Its pixels can only be read where its server allows it (CORS); where it doesn't, the picture stays as it is.
+function darkLogo(img, bg) {
+  const look = () => {
+    const src = img.currentSrc || img.src; if (!src || /\.jpe?g(\?|#|$)/i.test(src)) return;
+    const probe = new Image(); probe.crossOrigin = "anonymous"; probe.referrerPolicy = "no-referrer";
+    probe.onload = () => {
+      const s = Math.min(1, 64 / Math.max(probe.naturalWidth, probe.naturalHeight, 1));
+      const w = Math.max(1, Math.round(probe.naturalWidth * s)), h = Math.max(1, Math.round(probe.naturalHeight * s));
+      const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+      const g = cv.getContext("2d", { willReadFrequently: true }); g.drawImage(probe, 0, 0, w, h);
+      try { if (sinks(g.getImageData(0, 0, w, h).data, bg)) img.style.setProperty("filter", "invert(1) hue-rotate(180deg)", "important"); } catch {}
+    };
+    probe.src = src;
+  };
+  if (img.complete) look(); else img.addEventListener("load", look, { once: true });
 }
 const lightOnly = html => html.replace(/prefers-color-scheme\s*:\s*dark/gi, "prefers-color-scheme: never");
 // Plain text: links, and the quoted history at the end folded behind "···".
@@ -543,7 +564,7 @@ function renderBody(el, b, inThread) {
   }
   // Mail HTML runs in a sandbox: no scripts, no referrer. Its images, styles and fonts come from wherever it says.
   const allow = " https: http:";
-  const hideQuotes = inThread && !quotes.has(k) && /gmail_quote|type="?cite/i.test(b.html), dark = onDark(b), turn = dark && !knowsDark(b.html);
+  const hideQuotes = inThread && !quotes.has(k) && /gmail_quote|type="?cite/i.test(b.html), dark = onDark(b);
   el.innerHTML = "";
   const frame = document.createElement("div"), sizer = document.createElement("div"), fr = document.createElement("iframe");
   frame.className = "frame" + (dark ? " dark" : ""); frame.append(sizer); sizer.append(fr);
@@ -577,8 +598,8 @@ function renderBody(el, b, inThread) {
     const doc = fr.contentDocument; // the empty page the frame starts with doesn't count
     if (!doc || doc.URL != "about:srcdoc" || doc.readyState == "loading" || !doc.body) return void requestAnimationFrame(start);
     // colours are turned once its own style sheets are in, if it links any (a moment at most: it shows anyway after that)
-    if (turn && performance.now() - asked < 1500 && [...doc.querySelectorAll('link[rel~="stylesheet" i]')].some(l => !l.sheet)) return void requestAnimationFrame(start);
-    d = doc; if (turn) darkenMail(d); fit(); fr.style.visibility = ""; noZoom(d); // fitted before the next paint
+    if (dark && performance.now() - asked < 1500 && [...doc.querySelectorAll('link[rel~="stylesheet" i]')].some(l => !l.sheet)) return void requestAnimationFrame(start);
+    d = doc; if (dark) darkenMail(d); fit(); fr.style.visibility = ""; noZoom(d); // fitted before the next paint
     new ResizeObserver(fit).observe(d.body); new ResizeObserver(fit).observe(frame);
   };
   fr.onload = () => { start(); if (d) { width = 0; fit(); } }; // pictures in: the mail may be wider now
