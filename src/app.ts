@@ -4,6 +4,7 @@ import { route } from "./api";
 import { createAuth, type Who } from "./auth";
 import { createMailbox, SNOOZED, type Config, type Item, type Mailbox, type Moved, type PreviewStore, type Rescue } from "./core";
 import { fail, json, jsonBody } from "./http";
+import { picture } from "./picture";
 import { createPush } from "./push";
 import { createRules } from "./rules";
 import type { Host } from "./store";
@@ -35,7 +36,7 @@ function later(at: unknown) {
   return t;
 }
 
-type Options = { idleMs?: number; cacheBytes?: number; trustLoopback?: boolean; keepPreviews?: boolean; mailboxes?: Mailbox[] };
+type Options = { lookup?: (host: string) => Promise<string[]>; idleMs?: number; cacheBytes?: number; trustLoopback?: boolean; keepPreviews?: boolean; mailboxes?: Mailbox[] };
 
 // keepPreviews: keep list previews in the store too (the Worker: its memory goes when the Durable Object sleeps).
 export function createApp(env: Env, host: Host, opts: Options = {}) {
@@ -173,6 +174,7 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
     try {
       const managed = await auth.manage(req, who);
       if (managed) return managed;
+      if (path == "/api/img") return await picture(url.searchParams.get("u") || "", { lookup: opts.lookup }); // a mail's picture, for its pixels
       const asked = Number(url.searchParams.get("a") ?? req.headers.get("x-account") ?? 0) || 0;
       const a = Math.min(accounts.length - 1, Math.max(0, asked)), mb = accounts[a];
 
