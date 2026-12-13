@@ -1,4 +1,5 @@
 // Local server: bun minimail.ts → http://localhost:8025 (reads .env next to this file).
+import { lookup } from "node:dns/promises";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createApp } from "./src/app";
 import { headersFor, parseHeaders } from "./src/headers";
@@ -30,7 +31,8 @@ const host: Host = {
     }, Math.min(Math.max(0, t - Date.now()), 2 ** 31 - 1));
   },
 };
-const app = createApp(env, host, { trustLoopback });
+// A mail's picture is fetched only from a public address, and a name may point into this computer's network.
+const app = createApp(env, host, { trustLoopback, lookup: h => lookup(h, { all: true }).then(a => a.map(x => x.address)) });
 
 // The page's headers come from public/_headers, the same file Cloudflare reads.
 const rules = parseHeaders(existsSync(`${pub}/_headers`) ? readFileSync(`${pub}/_headers`, "utf8") : "");

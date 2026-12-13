@@ -536,19 +536,31 @@ function darkenMail(d) {
   for (const [el, prop, v] of writes) el.style.setProperty(prop, v, "important");
   for (const [el, bg] of logos) darkLogo(el, bg);
 }
-// Its pixels can only be read where its server allows it (CORS); where it doesn't, the picture stays as it is.
+// Its pixels are read from a copy this server fetches (/api/img: the picture's own site seldom lets a page read them),
+// and what was found is kept for that picture, so each one is fetched once. The mail still shows it from where it is.
+const inks = new Map(Object.entries(store.get("ink") || {}));
+function keepInk(k, v) {
+  inks.set(k, v); while (inks.size > 300) inks.delete(inks.keys().next().value);
+  store.set("ink", Object.fromEntries(inks));
+}
 function darkLogo(img, bg) {
+  const turn = () => img.style.setProperty("filter", "invert(1) hue-rotate(180deg)", "important");
   const look = () => {
     const src = img.currentSrc || img.src; if (!src || /\.jpe?g(\?|#|$)/i.test(src)) return;
-    const probe = new Image(); probe.crossOrigin = "anonymous"; probe.referrerPolicy = "no-referrer";
+    const from = /^data:image\//i.test(src) ? src : /^https?:/i.test(src) ? "/api/img?u=" + encodeURIComponent(src) : null; if (!from) return;
+    const k = `${css(bg)} ${src}`; if (inks.has(k)) return void (inks.get(k) && turn());
+    const probe = new Image();
     probe.onload = () => {
       const s = Math.min(1, 64 / Math.max(probe.naturalWidth, probe.naturalHeight, 1));
       const w = Math.max(1, Math.round(probe.naturalWidth * s)), h = Math.max(1, Math.round(probe.naturalHeight * s));
       const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
       const g = cv.getContext("2d", { willReadFrequently: true }); g.drawImage(probe, 0, 0, w, h);
-      try { if (sinks(g.getImageData(0, 0, w, h).data, bg)) img.style.setProperty("filter", "invert(1) hue-rotate(180deg)", "important"); } catch {}
+      let lost; try { lost = sinks(g.getImageData(0, 0, w, h).data, bg); } catch { return; }
+      if (!from.startsWith("data:")) keepInk(k, lost);
+      if (lost) turn();
     };
-    probe.src = src;
+    probe.onerror = () => inks.set(k, false); // not kept: next time the page opens, it's asked again
+    probe.src = from;
   };
   if (img.complete) look(); else img.addEventListener("load", look, { once: true });
 }
