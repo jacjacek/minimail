@@ -124,7 +124,7 @@ Search looks in the subject, sender, recipients and body. Try `in:all from:anna 
 <details>
 <summary><a name="on-a-phone-or-tablet"></a>Phone gestures and notifications</summary>
 
-In the inbox, swipe left to archive or right to toggle read status, or choose what each way does under **Swipe actions…** in the list's menu. Hold a conversation to select it, then tap others to act on them together. Pull down to refresh. On the Home Screen, minimail doesn't zoom. The back gesture or Android back button takes you from the reader to the list, then to folders.
+In the inbox, swipe left to archive or right to toggle read status, or choose what each way does under **Swipe actions…** in the list's menu. Hold a conversation to select it, then tap others to act on them together. Pull down to refresh. Drag from the left edge of the list, or tap the folder name above it, and the list slides aside for your folders; drag it back or tap its edge to close them. On the Home Screen, minimail doesn't zoom. The back gesture or Android back button takes you from the reader to the list, and closes the folders.
 
 Turn on notifications in **Settings** to see new mail and the unread badge even when minimail is closed. On iPhone and iPad, add minimail to the Home Screen first (iOS or iPadOS 16.4 or newer).
 
@@ -141,7 +141,7 @@ Run `bun run check` for TypeScript checks, tests and a dry-run Worker build.
 <details>
 <summary><a name="how-it-fits-together"></a>Code and storage</summary>
 
-- <a name="design"></a>[public/](public/) holds the single-page interface, composer and service worker. The desktop layout has three columns for folders, conversations and the reader. On a phone you see one view at a time. Light and dark themes follow the system.
+- <a name="design"></a>[public/](public/) holds the single-page interface, composer and service worker. The desktop layout has three columns for folders, conversations and the reader. On a phone you see one view at a time, with the folders in a drawer under the list. Light and dark themes follow the system.
 - [src/core.ts](src/core.ts) talks to IMAP and SMTP. Saving a draft replaces the previous version in Drafts and keeps its message ID. The server copies existing attachments when you save.
 - [src/app.ts](src/app.ts) handles accounts, sign-in, live updates, snooze and scheduled sends. [src/rules.ts](src/rules.ts) keeps the rules and runs them when IMAP IDLE reports new mail, when a page opens, and every two minutes. They act only on mail that arrived since their last run. Mail you move back to the Inbox stays there. [minimail.ts](minimail.ts) runs it locally with Bun. On Cloudflare, [src/worker.ts](src/worker.ts) serves the page and routes the API to a Durable Object that manages the mail connection and scheduled jobs.
 - The browser remembers folder lists and up to 600 fetched messages for offline reading. If the server is unavailable while you write, the browser keeps a copy of the draft.
