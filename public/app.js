@@ -19,9 +19,18 @@ const I = {
   sun: svg("M10 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM10 2.5v1.5M10 16v1.5M2.5 10H4M16 10h1.5M4.7 4.7l1.1 1.1M14.2 14.2l1.1 1.1M4.7 15.3l1.1-1.1M14.2 5.8l1.1-1.1"),
   moon: svg("M16 12.2A6.5 6.5 0 0 1 7.8 4 6.5 6.5 0 1 0 16 12.2z"),
   link: svg("M8.5 11.5a3 3 0 0 0 4.2 0l2.8-2.8a3 3 0 0 0-4.2-4.2l-1 1M11.5 8.5a3 3 0 0 0-4.2 0l-2.8 2.8a3 3 0 0 0 4.2 4.2l1-1"),
+  // the sidebar: a folder for each kind of folder, the rules, the accounts, and the settings below them
+  inbox: svg("M3 11h4l1 2h4l1-2h4M5 4.5h10L17 11v4.5H3V11z"), clock: svg("M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM10 6v4l2.5 1.5"),
+  draft: svg("M15.5 9.5V17h-11V3H10M13.5 2.5l2.5 2.5-5 5H8.5V7.5z"), sent: svg("M17 3 3 8.5l5.5 2.5L11 16.5zM17 3l-8.5 8"),
+  spam: svg("M7.1 3h5.8L17 7.1v5.8L12.9 17H7.1L3 12.9V7.1zM10 6.5V11M10 13.5h.01"), folder: svg("M3 5.5A1.5 1.5 0 0 1 4.5 4H8l2 2h5.5A1.5 1.5 0 0 1 17 7.5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5z"),
+  rules: svg("M3 4h14l-5.5 6.5V16l-3-1.5v-4z"), at: svg("M13 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM13 10v1.2a2.3 2.3 0 0 0 4.5 0V10a7.5 7.5 0 1 0-3 6"),
+  signature: svg("M3 14.5c2-4 4-8 5.5-8s-1 7.5 1 7.5 2.5-3.5 4-3.5-.5 3.5 1 3.5 1.5-1 2.5-1.5M3 17.5h14"),
+  bell: svg("M5 13.5V9a5 5 0 0 1 10 0v4.5l1.5 2h-13zM8.5 17.5h3"), devices: svg("M3 12V5h11v2.5M1.5 15h10M14 9h4.5v8H14zM16.25 14.75h.01"),
+  out: svg("M8 3.5H4.5v13H8M12.5 6.5 16 10l-3.5 3.5M16 10H8"),
 };
 const NAMES = { "\\Inbox": "Inbox", "\\Snoozed": "Snoozed", "\\Drafts": "Drafts", "\\Sent": "Sent", "\\Archive": "Archive", "\\Junk": "Spam", "\\Trash": "Trash" };
 const ORDER = Object.keys(NAMES);
+const FICON = { "\\Inbox": "inbox", "\\Snoozed": "clock", "\\Drafts": "draft", "\\Sent": "sent", "\\Archive": "archive", "\\Junk": "spam", "\\Trash": "trash" };
 const phoneMQ = matchMedia("(max-width: 700px)"), narrowMQ = matchMedia("(max-width: 1100px)"), mouseMQ = matchMedia("(hover: hover) and (pointer: fine)");
 export const isPhone = () => phoneMQ.matches;
 // On the Home Screen, minimail is an app, and an app doesn't zoom: a stray pinch left it all enlarged. Safari ignores the
@@ -100,9 +109,9 @@ function reveal(el, box, top = 0) {
   if (y < box.scrollTop) box.scrollTop = y; else if (y + h > box.scrollTop + box.clientHeight) box.scrollTop = y + h - box.clientHeight;
 }
 
-// ---- views: on a phone one of folders / list / conversation, each step a page in the browser history ----
-let view = "list", rooted = false;
-const DEPTH = { folders: 0, list: 1, thread: 2 };
+// ---- views: on a phone the list or a conversation, each step a page in the browser history (and so is the folders' drawer) ----
+let view = "list";
+const DEPTH = { list: 1, thread: 2 };
 // still: the browser has already animated this step (Safari's swipe back), so the view doesn't slide in again.
 function setView(v, still = false) {
   if (v != view) document.body.dataset.dir = still ? "" : DEPTH[v] > DEPTH[view] ? "fwd" : "back"; // which side the view comes in from
@@ -113,12 +122,66 @@ function go(v, extra = {}) {
   setView(v);
 }
 function back() { if (history.state?.v == "thread") history.back(); else setView("list"); }
-function toFolders() {
-  if (history.state?.v == "list" && rooted) history.back();
-  else { history.replaceState({ v: "folders" }, ""); setView("folders"); }
+// The folders, on a narrow screen: a drawer. Closed at once, not when the browser has gone back a step, so a drawer let
+// go by the finger goes on from where it was.
+const drawn = () => document.body.classList.contains("drawer");
+function openDrawer() {
+  if (drawn()) return;
+  history.pushState({ v: "drawer" }, ""); document.body.classList.add("drawer"); show($("#scrim"));
+  const el = document.activeElement; // on a phone the page goes aside, and the keyboard of a field on it with it
+  if (isPhone() && el != document.body && $(".main").contains(el)) el.blur();
 }
-function openDrawer() { history.pushState({ v: "drawer" }, ""); document.body.classList.add("drawer"); show($("#scrim")); }
-function closeDrawer() { if (history.state?.v == "drawer") history.back(); else { document.body.classList.remove("drawer"); fadeOut($("#scrim")); } }
+function closeDrawer() {
+  document.body.classList.remove("drawer"); fadeOut($("#scrim"));
+  if (history.state?.v == "drawer") history.back();
+}
+// On a phone the page lies on the folders and goes aside for them; its edge is left in sight, and a tap there closes them.
+$(".main").addEventListener("click", e => { if (e.target == e.currentTarget && drawn() && isPhone()) closeDrawer(); });
+// A finger moves it: a drag from the list's left edge brings the folders out, and a drag to the left, on them or on the
+// page's edge, puts them away. Let go halfway, they go on the way the finger was going, or, if it had stopped, to the
+// nearer side. Only a deliberate drag with one finger, sideways, counts; the list's own swipes start past the edge.
+const EDGE = 32;
+(() => {
+  const body = document.body, side = $(".side");
+  let g = null;
+  const reset = () => { if (g?.active) { body.classList.remove("drawer-drag"); body.style.removeProperty("--p"); } g = null; };
+  const settle = open => (open ? openDrawer() : closeDrawer());
+  const zoomed = () => (window.visualViewport?.scale ?? 1) > 1.01;
+  addEventListener("touchstart", e => {
+    reset();
+    if (!isPhone() || e.touches.length != 1 || zoomed() || !$("#app").contains(e.target)) return;
+    const open = drawn(), t = e.touches[0];
+    if (!open && (view != "list" || t.clientX > EDGE || e.target.closest("input, textarea, select, [contenteditable]"))) return;
+    g = { id: t.identifier, x: t.clientX, y: t.clientY, open, active: false, w: side.offsetWidth || 300, lx: t.clientX, lt: e.timeStamp, v: 0, p: +open };
+  }, { capture: true, passive: true });
+  addEventListener("touchmove", e => {
+    if (!g) return;
+    const t = e.touches[0];
+    if (!isPhone() || e.touches.length != 1 || t.identifier != g.id || zoomed()) return reset();
+    let dx = t.clientX - g.x;
+    const dy = Math.abs(t.clientY - g.y);
+    if (!g.active) {
+      if ((g.open ? dx > 10 : dx < -10) || (dy > 10 && dy >= Math.abs(dx))) return reset();
+      if (Math.abs(dx) <= 10 || Math.abs(dx) <= dy * 1.5) return;
+      if (!e.cancelable) return reset(); // the page is already scrolling
+      g.active = true; g.x = t.clientX; dx = 0;
+      body.classList.add("drawer-drag");
+    } else e.stopPropagation(); // the list's pull to refresh doesn't go on under it
+    e.preventDefault();
+    const dt = e.timeStamp - g.lt;
+    if (dt > 0) g.v = 0.6 * ((t.clientX - g.lx) / dt) + 0.4 * g.v; // px/ms, smoothed
+    g.lx = t.clientX; g.lt = e.timeStamp;
+    g.p = Math.max(0, Math.min(1, +g.open + dx / g.w));
+    body.style.setProperty("--p", g.p.toFixed(4));
+  }, { capture: true, passive: false });
+  addEventListener("touchend", e => {
+    if (!g?.active) return void (g = null);
+    const v = e.timeStamp - g.lt > 120 ? 0 : g.v, open = Math.abs(v) > 0.3 ? v > 0 : g.p > 0.5;
+    reset(); settle(open);
+  }, { capture: true, passive: true });
+  addEventListener("touchcancel", () => { const was = g?.active ? g.open : null; reset(); if (was != null) settle(was); }, { capture: true, passive: true });
+  phoneMQ.addEventListener("change", reset);
+})();
 // A touch that began at the screen's edge and never ended here was most likely taken by the system's swipe back
 // or forward; browsers that know say so themselves (hasUAVisualTransition).
 let edge = 0;
@@ -131,10 +194,10 @@ addEventListener("popstate", e => {
   if (!$("#viewer").hidden && s.v != "viewer") $("#viewer").hidden = true;
   closeMenus();
   document.body.classList.toggle("drawer", s.v == "drawer"); s.v == "drawer" ? show($("#scrim")) : fadeOut($("#scrim"));
-  if (s.v == "folders" || s.v == "list") setView(s.v, still);
+  if (s.v == "list") setView("list", still);
   if (s.v == "thread") { if (s.id && byId(s.id)) { if (s.id != sel) open(s.id, { push: false }); setView("thread", still); } else setView("list", still); }
 });
-phoneMQ.addEventListener("change", () => { if (!isPhone() && view == "folders") setView("list"); if (isPhone() && view == "thread" && !sel) setView("list"); });
+phoneMQ.addEventListener("change", () => { if (isPhone() && view == "thread" && !sel) setView("list"); });
 
 // ---- folders ----
 function renderFolders() {
@@ -145,8 +208,8 @@ function renderFolders() {
     const gap = last && rank(last) < 99 && rank(x) == 99 ? '<div class="gap"></div>' : ""; last = x;
     const loud = x.unseen && !["\\Sent", "\\Drafts", "\\Trash", "\\Junk", "\\Snoozed"].includes(x.use);
     const on = x.path == f && !ruling;
-    return `${gap}<button class="folder ${on ? "on" : ""} ${loud ? "new" : ""}" data-f="${esc(x.path)}"${on ? ' aria-current="true"' : ""}>${esc(fname(x.path))}${loud ? `<span class="n">${x.unseen}</span>` : ""}</button>`;
-  }).join("") + `<div class="gap"></div><button class="folder${ruling ? " on" : ""}" data-cmd="rules"${ruling ? ' aria-current="true"' : ""}>Rules</button>`;
+    return `${gap}<button class="folder ${on ? "on" : ""} ${loud ? "new" : ""}" data-f="${esc(x.path)}"${on ? ' aria-current="true"' : ""}>${I[FICON[x.use] || "folder"]}<span>${esc(fname(x.path))}${loud ? `<span class="n">${x.unseen}</span>` : ""}</span></button>`;
+  }).join("") + `<div class="gap"></div><button class="folder${ruling ? " on" : ""}" data-cmd="rules"${ruling ? ' aria-current="true"' : ""}>${I.rules}<span>Rules</span></button>`;
   const here = folders.find(x => x.path == f);
   $(".fname .nm").textContent = ruling ? "Rules" : fname(f);
   $("#fcount").textContent = here?.unseen && !ruling && !["\\Sent", "\\Drafts", "\\Trash"].includes(here.use) ? here.unseen : "";
@@ -154,7 +217,7 @@ function renderFolders() {
   document.title = n ? `(${n}) minimail` : "minimail";
   if ("setAppBadge" in navigator) (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
   $("#logoutbtn").hidden = local; $("#devbtn").hidden = local;
-  $("#notifybtn").textContent = notifyOn() ? "Notifications on" : "Notifications";
+  $("#notifybtn .nl").textContent = notifyOn() ? "Notifications on" : "Notifications"; $("#notifybtn").classList.toggle("on", notifyOn());
 }
 export async function loadFolders() {
   const d = await api("/api/folders");
@@ -164,15 +227,13 @@ export async function loadFolders() {
   renderFolders();
 }
 function pickFolder(p) {
-  const fromFolders = view == "folders";
   f = p; q = $("#q").value = ""; want = 100; checked.clear(); ruling = false;
   $(".listpane").classList.remove("searching", "rules");
   const cached = store.get("threads:" + f);
   threads = cached?.list || []; more = !!cached?.more; ready = !!cached; filling = false;
   clear(); renderFolders();
   const loading = load();
-  if (document.body.classList.contains("drawer")) closeDrawer();
-  if (isPhone() && fromFolders) { history.pushState({ v: "list" }, ""); rooted = true; setView("list"); }
+  if (drawn()) closeDrawer();
   $("#list").scrollTop = 0;
   return loading;
 }
@@ -1123,8 +1184,7 @@ function likeThis(t) {
 }
 const searchRule = () => q.replace(/(^|\s)in:("[^"]*"|\S+)/gi, " ").replace(/\s+/g, " ").trim(); // a rule looks only at the Inbox
 async function showRules(text = "") {
-  if (document.body.classList.contains("drawer")) closeDrawer();
-  if (isPhone() && view == "folders") { history.pushState({ v: "list" }, ""); rooted = true; setView("list"); }
+  if (drawn()) closeDrawer();
   ruling = true; opened = picking = null; checked.clear(); clear(); // on a phone, from a conversation: back to the list
   $(".listpane").classList.remove("searching"); $(".listpane").classList.add("rules");
   renderFolders(); $("#list").scrollTop = 0;
@@ -1250,7 +1310,7 @@ let swallowClick = false;
       if (Math.hypot(x, y) < 8) return;
       clearTimeout(timer);
       a = { left: swipeAct("left"), right: swipeAct("right") };
-      mode = it && !checked.size && sx > 24 && Math.abs(x) > Math.abs(y) * 1.3 && (x < 0 ? a.left : a.right) ? "swipe"
+      mode = it && !checked.size && sx > EDGE && Math.abs(x) > Math.abs(y) * 1.3 && (x < 0 ? a.left : a.right) ? "swipe"
         : y > 0 && list.scrollTop <= 0 ? "pull" : "scroll";
       if (mode == "swipe") {
         const label = n => n ? esc(ACTIONS[n].label([it.dataset.id])) : "";
@@ -1303,7 +1363,7 @@ let swallowClick = false;
 
 // ---- clicks ----
 const CMD = {
-  new: () => write(), folders: () => (isPhone() ? toFolders() : openDrawer()), search: openSearch, cancelsearch: cancelSearch,
+  new: () => write(), folders: openDrawer, search: openSearch, cancelsearch: cancelSearch,
   listmenu: el => listMenu(el), threadmenu: el => threadMenu(el), selmenu: el => selMenu(el), more: showMore, back,
   selclear: () => { checked.clear(); render(); }, signature: editSignature, rules: () => showRules(), notify: toggleNotify, logout,
   sigcancel: closeMenus, sigsave: () => { store.set("signature", $("#sigdlg textarea").value.replace(/\s+$/, "")); closeMenus(); toast("Signature saved"); },
@@ -1408,7 +1468,7 @@ document.onkeydown = e => {
     b: () => sel && snooze(sel), x: () => sel && toggleCheck(sel), z: undo,
     r: () => reply("reply"), a: () => reply("all"), f: () => reply("fwd"), c: () => write(),
     "/": openSearch, "?": showHelp, g: () => { gWait = true; setTimeout(() => (gWait = false), 1500); },
-    Escape: () => ruling ? pickFolder(f) : checked.size ? (checked.clear(), render()) : $(".listpane").classList.contains("searching") || q ? cancelSearch() : isPhone() && view == "thread" ? back() : clear(),
+    Escape: () => drawn() ? closeDrawer() : ruling ? pickFolder(f) : checked.size ? (checked.clear(), render()) : $(".listpane").classList.contains("searching") || q ? cancelSearch() : isPhone() && view == "thread" ? back() : clear(),
   };
   if (keys[e.key]) { e.preventDefault(); keys[e.key](); }
 };
@@ -1460,7 +1520,7 @@ async function loadAccounts() {
   try { const r = await api("/api/accounts"); accounts = r.list; keepOutOfSpam = !!r.keepOutOfSpam; } catch { return; }
   const el = $("#accounts");
   el.hidden = accounts.length < 2;
-  el.innerHTML = accounts.length < 2 ? "" : accounts.map(x => `<button class="folder ${x.a == acct ? "on" : ""} ${x.unseen && x.a != acct ? "new" : ""}" data-acct="${x.a}" title="${esc(x.email)}">${esc(x.name)}${x.unseen && x.a != acct ? `<span class="n">${x.unseen}</span>` : ""}</button>`).join("");
+  el.innerHTML = accounts.length < 2 ? "" : accounts.map(x => `<button class="folder ${x.a == acct ? "on" : ""} ${x.unseen && x.a != acct ? "new" : ""}" data-acct="${x.a}" title="${esc(x.email)}">${I.at}<span>${esc(x.name)}${x.unseen && x.a != acct ? `<span class="n">${x.unseen}</span>` : ""}</span></button>`).join("");
 }
 $("#accounts").onclick = e => {
   const b = e.target.closest("[data-acct]"); if (!b || Number(b.dataset.acct) == acct) return;
@@ -1596,8 +1656,7 @@ if (asked.has("uid")) {
   if (notice.a != acct) setAcct(notice.a);
   history.replaceState(null, "", location.pathname);
 }
-if (isPhone()) { history.replaceState({ v: "folders" }, ""); history.pushState({ v: "list" }, ""); rooted = true; }
-else history.replaceState({ v: "list" }, "");
+history.replaceState({ v: "list" }, "");
 setView("list");
 const cachedF = store.get("folders"), cachedT = store.get("threads:" + f);
 if (cachedF) { ({ identities, limit, local } = cachedF); folders = cachedF.list; renderFolders(); }

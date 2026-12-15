@@ -47,18 +47,24 @@ svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width:
 .grow { flex: 1; min-width: 0; }
 
 .app { display: grid; grid-template-columns: 200px 340px minmax(0,1fr); height: 100dvh; padding: var(--sat) var(--sar) 0 var(--sal); }
+.main { display: contents; } /* the list and the reader; one sheet only on a phone, where it slides aside for the folders */
 .side, .listpane { display: flex; flex-direction: column; min-height: 0; padding: 0 8px; }
 .brand { height: var(--bar); flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 2px 0 9px; font-size: 15px; font-weight: 600; letter-spacing: -.3px; }
 #folders { flex: 1; }
-.folder { display: block; width: 100%; text-align: left; padding: 6px 9px; border-radius: var(--r); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* folders and the settings under them: an icon, then the word */
+.folder, .sidefoot button { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 6px 9px; border-radius: var(--r); white-space: nowrap; }
+.folder { color: var(--muted); }
+.folder > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.folder svg, .sidefoot svg { display: block; width: 16px; height: 16px; } /* block, or it sits on the text's baseline, above its middle */
 .folder.on, .folder.new { color: var(--text); }
 @media (hover: hover) { .folder:hover { color: var(--text); } }
 .folder.on { background: var(--surface); }
 .folder.new { font-weight: 600; }
 .n { color: var(--dim); font-weight: 400; margin-left: 6px; }
 .gap { height: 14px; }
-.sidefoot { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 12px 9px calc(14px + var(--sab)); font-size: 13px; }
-.sidefoot button { min-height: var(--tap); }
+.sidefoot { padding: 10px 0 calc(12px + var(--sab)); font-size: 13px; }
+.sidefoot button { min-height: var(--tap); padding-block: 3px; }
+#notifybtn.on svg { fill: currentColor; }
 
 /* the list: a header (narrow screens), the search field, the conversations */
 .lhead, #selbar { height: var(--bar); flex-shrink: 0; display: flex; align-items: center; gap: 2px; }
@@ -67,7 +73,6 @@ svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width:
 .fname .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fname .n { font-size: 15px; }
 .fname svg { display: block; width: 18px; height: 18px; color: var(--dim); } /* block, or it sits on the text's baseline, above its middle */
-.fname .ico-back { display: none; }
 .search { height: var(--bar); flex-shrink: 0; display: flex; align-items: center; gap: 6px; }
 #q { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border-radius: var(--r); background: var(--surface); }
 #q::-webkit-search-cancel-button { display: none; }
@@ -328,7 +333,9 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; borde
 @media (pointer: coarse) {
   input, textarea, select, #compose textarea { font-size: 16px !important; }
   #q, #rq { height: 38px; }
-  .folder { padding: 11px 12px; font-size: 16px; }
+  .folder, .sidefoot button { gap: 12px; padding: 11px 12px; font-size: 16px; }
+  .sidefoot button { padding-block: 0; font-size: 15px; }
+  .folder svg, .sidefoot svg { width: 20px; height: 20px; }
   #compose label { min-height: 44px; }
   #compose label span { font-size: 14px; }
   #menu button, #plist button { padding: 11px 14px; }
@@ -348,15 +355,27 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; borde
 }
 @media (max-width: 860px) { .app { grid-template-columns: 300px minmax(0,1fr); } }
 
-/* phone: one view at a time (folders, list, conversation); hidden views keep their scroll position */
+/* phone: one view at a time (list, conversation); hidden views keep their scroll position. The folders lie under the page:
+   it slides right and blurs, and they come out from under it, a little smaller at first, growing to full size. The page's
+   edge stays in sight, and a tap on it puts them away. Dragged with a finger (app.js), they follow it (--p, 0 to 1). */
 @media (max-width: 700px) {
-  .app { display: block; position: relative; padding: 0; }
-  .side, .listpane, #reader { position: absolute; top: var(--sat); bottom: 0; left: var(--sal); right: var(--sar); }
-  .side { z-index: auto; width: auto; padding: 0 8px; background: var(--bg); box-shadow: none; transform: none; transition: none; }
-  body[data-view=folders] .side, body[data-view=list] .listpane, body[data-view=thread] #reader { visibility: visible; }
-  body:not([data-view=folders]) .side, body:not([data-view=list]) .listpane, body:not([data-view=thread]) #reader { visibility: hidden; }
-  .fname .ico-back { display: block; }
-  .fname .ico-side { display: none; }
+  .app { display: block; position: relative; padding: 0; --drawer: min(calc(100vw - 56px), 360px); --drawer-ease: cubic-bezier(.32, .72, 0, 1); }
+  .main { display: block; position: absolute; inset: 0; z-index: 1; background: var(--bg); transition: transform 360ms var(--drawer-ease), box-shadow 360ms var(--drawer-ease); }
+  body.drawer .main { transform: translateX(var(--drawer)); box-shadow: 0 0 32px #0004; }
+  .main::after { content: ""; position: absolute; inset: 0; z-index: 200; -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px);
+    opacity: 0; visibility: hidden; transition: opacity 360ms var(--drawer-ease), visibility 0s 360ms; }
+  body.drawer .main::after { opacity: 1; visibility: visible; transition: opacity 360ms var(--drawer-ease), visibility 0s; }
+  .side { position: absolute; z-index: 0; top: var(--sat); bottom: 0; left: 0; width: var(--drawer); padding: 0 8px 0 calc(8px + var(--sal)); background: var(--bg); box-shadow: none;
+    transform: translateX(calc(var(--drawer) * -.3)) scale(.94); transform-origin: 0 50%; transition: transform 360ms var(--drawer-ease), visibility 0s 360ms; }
+  body.drawer .side { visibility: visible; transform: none; transition: transform 360ms var(--drawer-ease), visibility 0s; }
+  body.drawer-drag :is(.side, .main), body.drawer-drag .main::after { visibility: visible; transition: none; }
+  body.drawer-drag .side { transform: translateX(calc(var(--drawer) * (var(--p) - 1) * .3)) scale(calc(.94 + .06 * var(--p))); }
+  body.drawer-drag .main { transform: translateX(calc(var(--drawer) * var(--p))); box-shadow: 0 0 32px rgb(0 0 0 / calc(.27 * var(--p))); }
+  body.drawer-drag .main::after { opacity: var(--p); }
+  #scrim { display: none !important; } /* the blurred page is the scrim */
+  .listpane, #reader { position: absolute; top: var(--sat); bottom: 0; left: var(--sal); right: var(--sar); }
+  body[data-view=list] .listpane, body[data-view=thread] #reader { visibility: visible; }
+  body:not([data-view=list]) .listpane, body:not([data-view=thread]) #reader { visibility: hidden; }
   .conv { padding: 0 16px calc(80px + var(--bar) + var(--sab)); }
   h1 { font-size: 22px; margin: 10px 0 18px; }
   .bar > :not(.back) { display: none !important; }
@@ -412,8 +431,9 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; borde
 /* phone: the next view comes in from the right, going back from the left */
 @media (prefers-reduced-motion: no-preference) and (max-width: 700px) {
   body[data-dir=fwd][data-view=list] .listpane, body[data-dir=fwd][data-view=thread] #reader { animation: from-r 220ms var(--ease); }
-  body[data-dir=back][data-view=folders] .side, body[data-dir=back][data-view=list] .listpane { animation: from-l 220ms var(--ease); }
+  body[data-dir=back][data-view=list] .listpane { animation: from-l 220ms var(--ease); }
 }
+@media (prefers-reduced-motion: reduce) and (max-width: 700px) { .side, .main, .main::after { transition: none !important; } }
 </style>
 </head>
 <body data-view="list">
@@ -433,11 +453,17 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; borde
     <div class="brand">minimail</div>
     <nav id="accounts" hidden></nav>
     <nav id="folders"></nav>
-    <div class="sidefoot"><button data-cmd="signature">Signature</button><button data-cmd="notify" id="notifybtn">Notifications</button><button data-cmd="devices" id="devbtn">Devices</button><button data-cmd="logout" id="logoutbtn">Sign out</button></div>
+    <div class="sidefoot">
+      <button data-cmd="signature"><span data-icon="signature"></span><span>Signature</span></button>
+      <button data-cmd="notify" id="notifybtn"><span data-icon="bell"></span><span class="nl">Notifications</span></button>
+      <button data-cmd="devices" id="devbtn"><span data-icon="devices"></span><span>Devices</span></button>
+      <button data-cmd="logout" id="logoutbtn"><span data-icon="out"></span><span>Sign out</span></button>
+    </div>
   </aside>
+  <div class="main">
   <section class="listpane" aria-label="Conversations">
     <header class="lhead">
-      <button class="fname" data-cmd="folders" aria-label="Folders"><span class="ico-back" data-icon="back"></span><span class="ico-side" data-icon="side"></span><span class="nm">Inbox</span><span class="n" id="fcount"></span></button>
+      <button class="fname" data-cmd="folders" aria-label="Folders"><span data-icon="side"></span><span class="nm">Inbox</span><span class="n" id="fcount"></span></button>
       <span class="grow"></span>
       <button class="icon" data-cmd="search" data-icon="search" data-label="Search" data-key="/"></button>
       <button class="icon" data-cmd="listmenu" data-icon="more" data-label="More"></button>
@@ -459,6 +485,7 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; borde
     <button id="fab" data-cmd="new"><span data-icon="pen"></span>New message</button>
   </section>
   <main id="reader"></main>
+  </div>
 </div>
 <div id="scrim" hidden></div>
 
