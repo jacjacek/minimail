@@ -63,11 +63,14 @@ const MAIL = "minimail-mail";
 export const pushed = () => globalThis.caches?.match(`/inbox?a=${acct}`, { cacheName: MAIL }).then(r => r?.json()).catch(() => null);
 
 // GET without a body; POST with JSON, or FormData as it is. Errors carry the server's message.
+// A phone that brings the app back from the background often fails its first requests: the connection it kept died
+// while the app slept. A GET (it changes nothing) asks once more a moment later before it says there's no connection.
 export async function api(path, body, { acct: a = acct } = {}) {
   const init = body instanceof FormData ? { method: "POST", body }
     : body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {};
+  const ask = () => fetch(path, { ...init, headers: { "X-Account": String(a), ...init.headers } });
   let r;
-  try { r = await fetch(path, { ...init, headers: { "X-Account": String(a), ...init.headers } }); }
+  try { r = await ask().catch(e => { if (body) throw e; return new Promise(ok => setTimeout(ok, 400)).then(ask); }); }
   catch { hooks.offline(true); throw Object.assign(new Error("No connection"), { offline: true }); }
   hooks.offline(false);
   const d = await r.json().catch(() => ({}));

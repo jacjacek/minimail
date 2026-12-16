@@ -219,8 +219,36 @@ function renderFolders() {
   $("#logoutbtn").hidden = local; $("#devbtn").hidden = local;
   $("#notifybtn .nl").textContent = notifyOn() ? "Notifications on" : "Notifications"; $("#notifybtn").classList.toggle("on", notifyOn());
 }
+// Unread counts change here at once (reading, marking, deleting, moving), not when the server is done. Each change is
+// kept as a shift: folders asked for before the server had done it still show the old count, so the shift is laid over
+// them, as moves are over the list (overlay); once folders asked for after it come back, the server's count is right.
+const shifts = new Set(); // { d: folder → change in its count, done: the ticket when the server had it }
+const shiftBy = (list, d, sign = 1) => { for (const x of list) if (d[x.path]) x.unseen = Math.max(0, x.unseen + sign * d[x.path]); };
+function shift(d) {
+  const s = { d, done: 0 };
+  if (Object.values(d).some(Boolean)) { shifts.add(s); shiftBy(folders, d); renderFolders(); }
+  return s;
+}
+// ok: the server has done it; otherwise it didn't happen, and the count goes back.
+function shifted(s, ok) {
+  if (!shifts.has(s)) return;
+  if (ok) return void (s.done = ++ticket);
+  shifts.delete(s); shiftBy(folders, s.d, -1); renderFolders();
+}
+// What marking these messages read ("seen"), unread ("unseen") or moving them to a folder ("move", to: nothing when
+// they're deleted for good) does to unread counts: d[folder] = the change. Other actions change none.
+function unreadChange(msgs, a, to) {
+  const d = {}, add = (p, n) => { if (p) d[p] = (d[p] || 0) + n; };
+  for (const m of msgs) {
+    if (a == "seen" && !m.seen) add(m.f, -1);
+    else if (a == "unseen" && m.seen) add(m.f, 1);
+    else if (a == "move" && !m.seen && to != m.f) { add(m.f, -1); add(to, 1); }
+  }
+  return d;
+}
 export async function loadFolders() {
-  const d = await api("/api/folders");
+  const asked = ++ticket, d = await api("/api/folders");
+  for (const s of shifts) if (s.done && asked > s.done) shifts.delete(s); else shiftBy(d.list, s.d);
   identities = d.identities || []; limit = d.limit || limit; local = !!d.local; folders = d.list;
   for (const x of folders) if (x.path == "Snoozed" && !x.use) x.use = "\\Snoozed";
   store.set("folders", { identities, limit, local, list: folders });
@@ -528,8 +556,9 @@ async function paint(t, m) {
   if (!here()) return;
   if (!m.seen) setTimeout(() => { // reading changes nothing on the server by itself; mark it read here, once it's been on screen a moment (not on the way past with j/k)
     if (m.seen || !here()) return;
+    const counts = shift(unreadChange([m], "seen"));
     m.seen = true; t.unread = t.msgs.filter(x => !x.seen).length; render();
-    api("/api/act", { items: [{ f: m.f, uid: m.uid }], act: "seen" }).then(() => loadFolders(), () => {});
+    api("/api/act", { items: [{ f: m.f, uid: m.uid }], act: "seen" }).then(() => { shifted(counts, true); loadFolders(); }, () => shifted(counts, false));
   }, 300);
   const to = [...b.to, ...b.cc].map((a, i) => `<button class="who" data-who="${i}">${esc(a.me ? "me" : who(a))}</button>`).join(", ");
   const imgs = b.attachments.filter(a => a.view && a.type.startsWith("image/"));
@@ -855,16 +884,18 @@ async function act(ids, a, to, { say = false } = {}) {
   let ts = ids.filter(id => !leaving.has(id)).map(byId).filter(Boolean); if (!ts.length) return;
   if (a == "archive" && f == path("\\Archive")) return;
   const move = ["archive", "trash", "spam", "notspam", "move"].includes(a), n = ts.length > 1 ? ` (${ts.length})` : "";
+  const forGood = a == "trash" && (f == path("\\Trash") || !path("\\Trash"));
+  const dest = { archive: path("\\Archive"), trash: forGood ? null : path("\\Trash"), spam: path("\\Junk"), notspam: "INBOX", move: to }[a];
+  const counts = shift(unreadChange(itemsOf(ts, a), move ? "move" : a, dest)); // the unread counts change now, as the rows do
   // A move says so (with Undo) at once, not once the server has done it: undo puts them back here straight away
   // and moves them back on the server when it can.
-  const job = move && { cancelled: false, removed: null, res: null };
+  const job = move && { cancelled: false, removed: null, res: null, counts };
   if (move) {
-    const forGood = a == "trash" && (f == path("\\Trash") || !path("\\Trash"));
     offerUndo((a == "move" ? `Moved to ${fname(to)}` : forGood ? "Deleted for good" : DONE[a]) + n, forGood ? null : () => undoMove(job));
     const ids = ts.map(t => t.id);
     await leave(ids);
-    if (job.cancelled) { for (const id of ids) moving.delete(id); render(); moveRows(ids, true); return; } // undone while closing up
-    ts = ts.map(t => byId(t.id)).filter(Boolean); if (!ts.length) return; // the list may have been loaded again meanwhile
+    if (job.cancelled) { shifted(counts, false); for (const id of ids) moving.delete(id); render(); moveRows(ids, true); return; } // undone while closing up
+    ts = ts.map(t => byId(t.id)).filter(Boolean); if (!ts.length) return shifted(counts, false); // the list may have been loaded again meanwhile
   }
   const items = itemsOf(ts, a), wait = ts.map(t => settling.get(t.id)).filter(Boolean);
   const removed = move ? remove(ts) : [], gone = expect(removed, { gone: true });
@@ -889,13 +920,13 @@ async function act(ids, a, to, { say = false } = {}) {
   if (move) job.res = req;
   try {
     await req;
-    settle(gone, true);
+    settle(gone, true); shifted(counts, true);
     if (!move && say) {
       const opposite = { seen: "unseen", unseen: "seen", star: "unstar", unstar: "star" }[a];
       offerUndo({ seen: "Marked as read", unseen: "Marked as unread", star: "Starred", unstar: "Unstarred" }[a] + n, () => act(ids, opposite));
     }
     loadFolders().catch(() => {});
-  } catch (e) { settle(gone, false); toast(e.message, { err: true }); load(); }
+  } catch (e) { settle(gone, false); shifted(counts, false); toast(e.message, { err: true }); load(); }
 }
 // Undo of a move: the conversations open up again where they were (if they're still off the list: one that came back
 // meanwhile stays put), and go back on the server once it has said where the move put them.
@@ -904,15 +935,16 @@ function undoMove(job) {
   const back = job.removed.filter(([, t]) => !byId(t.id)).sort((x, y) => x[0] - y[0]); if (!back.length) return;
   for (const [i, t] of back) threads.splice(Math.min(i, threads.length), 0, t);
   const es = expect(back, {}), o = job.removed.open;
+  const counts = shift(Object.fromEntries(Object.entries(job.counts.d).map(([p, n]) => [p, -n]))); // back as they were
   if (o && sel == o.then && back.some(([, t]) => t.id == o.id)) open(o.id); else render(); // the one you had open, open again
   moveRows(back.map(([, t]) => t.id), true); keep();
   const done = (async () => {
     let r;
-    try { r = await job.res; } catch { settle(es, false); return; } // the move didn't happen (act says so and loads the list)
+    try { r = await job.res; } catch { settle(es, false); shifted(counts, false); return; } // the move didn't happen (act says so and loads the list)
     let ok = !!r.undo?.length;
     try { await putBack(r.undo || []); } catch (e) { ok = false; toast(e.message, { err: true }); }
     if (!r.undo?.length) toast("Couldn't undo that", { err: true });
-    settle(es, ok); const sent = await load(); loadFolders().catch(() => {});
+    settle(es, ok); shifted(counts, ok); const sent = await load(); loadFolders().catch(() => {});
     return sent;
   })();
   for (const [, t] of back) settling.set(t.id, done);
@@ -929,10 +961,11 @@ function toggle(kind, ids = targets(), say = false) {
   else act(ids, ts.some(t => !t.flagged) ? "star" : "unstar", null, { say });
 }
 async function readAll() {
+  const counts = shift({ [f]: -(folders.find(x => x.path == f)?.unseen || 0) });
   for (const t of threads) { t.msgs.forEach(m => (m.seen = true)); t.unread = 0; }
   render();
-  try { await api("/api/readall", { f }); toast(`Everything in ${fname(f)} is read`); loadFolders().catch(() => {}); }
-  catch (e) { toast(e.message, { err: true }); load(); }
+  try { await api("/api/readall", { f }); shifted(counts, true); toast(`Everything in ${fname(f)} is read`); loadFolders().catch(() => {}); }
+  catch (e) { shifted(counts, false); toast(e.message, { err: true }); load(); }
 }
 const plain = b => b.text || new DOMParser().parseFromString(b.html || "", "text/html").body.textContent || "";
 // The message a reply from the bar (or r / a) answers: the last one someone else sent; forward takes the last one.
@@ -1293,15 +1326,28 @@ function swipeMenu(at) {
 let swallowClick = false;
 (() => {
   const list = $("#list"), ptr = $("#ptr");
-  let sx = 0, sy = 0, mode = null, it = null, dx = 0, pull = 0, timer = 0, a = {};
+  let sx = 0, sy = 0, mode = null, it = null, dx = 0, pull = 0, timer = 0, a = {}, held = false, scrolled = 0;
   const reset = (el, animate) => { const b = el?.querySelector(".ib"); if (!b) return; b.style.transition = animate ? "transform 180ms" : ""; b.style.transform = ""; el.classList.remove("armed"); setTimeout(() => el.querySelector(".swipe")?.remove(), animate ? 180 : 0); };
   const press = id => { clearTimeout(timer); mode = "press"; swallowClick = true; navigator.vibrate?.(10); toggleCheck(id); };
+  // Holding a conversation still for a good moment selects it; a touch that lands while the list is still moving
+  // doesn't (the finger that stops a flick often rests there a while, and selected what was under it). iPhone has no
+  // buzz to say a hold took, so it asks for longer than a system's usual half second.
+  const HOLD = 750;
+  list.addEventListener("scroll", () => (scrolled = performance.now()), { passive: true });
+  // The finger lifting goes to what it touched, even after that left the page, and then the list never hears it:
+  // selecting redraws the list under the finger, and the next tap was taken for the end of the hold. So the end is
+  // heard where the touch began.
+  let ends = null;
   list.addEventListener("touchstart", e => {
     clearTimeout(timer); mode = null; dx = 0; pull = 0;
+    ends?.abort(); ends = new AbortController();
+    e.target.addEventListener("touchend", ev => { if (mode == "press") ev.preventDefault(); end(false); }, { signal: ends.signal, passive: false });
+    e.target.addEventListener("touchcancel", () => end(true), { signal: ends.signal });
     if (e.touches.length != 1) return (mode = "none");
     sx = e.touches[0].clientX; sy = e.touches[0].clientY;
     it = e.target.closest(".item");
-    if (it) timer = setTimeout(() => mode || press(it.dataset.id), 500);
+    held = !!it && performance.now() - scrolled > 150;
+    if (held) timer = setTimeout(() => mode || press(it.dataset.id), HOLD);
   }, { passive: true });
   list.addEventListener("touchmove", e => {
     if (mode == "none" || mode == "press" || mode == "scroll") return;
@@ -1348,15 +1394,13 @@ let swallowClick = false;
       else ptr.style.height = "0px";
     }
     if (mode == "press") setTimeout(() => (swallowClick = false), 400);
-    mode = null;
+    mode = null; ends?.abort(); ends = null;
   };
-  list.addEventListener("touchend", e => { if (mode == "press") e.preventDefault(); end(false); }, { passive: false });
-  list.addEventListener("touchcancel", () => end(true));
   list.addEventListener("contextmenu", e => {
     const el = e.target.closest(".item"); if (!el) return;
     e.preventDefault();
     if (mode == "press") return; // the long press already selected it
-    if (e.pointerType == "touch" || mode !== null) return press(el.dataset.id); // Android says a long press this way
+    if (e.pointerType == "touch" || mode !== null) return void (held && press(el.dataset.id)); // Android says a long press this way
     itemMenu(el.dataset.id, { x: e.clientX, y: e.clientY });
   });
 })();
@@ -1502,17 +1546,20 @@ async function snooze(id, at) {
   if (f == path("\\Snoozed")) return unsnooze(id);
   const until = await pickTime(at || $("#reader [data-cmd=threadmenu]"), "Snooze until");
   if (!until) return;
-  const items = t.msgs.filter(m => m.here).map(({ f, uid }) => ({ f, uid }));
+  const here = t.msgs.filter(m => m.here), items = here.map(({ f, uid }) => ({ f, uid }));
+  const counts = shift(unreadChange(here, "move", path("\\Snoozed")));
   remove([t]); render();
-  try { await api("/api/snooze", { items, until }); toast(`Snoozed until ${when(until)}`); loadFolders().catch(() => {}); }
-  catch (e) { toast(e.message, { err: true }); load(); }
+  try { await api("/api/snooze", { items, until }); shifted(counts, true); toast(`Snoozed until ${when(until)}`); loadFolders().catch(() => {}); }
+  catch (e) { shifted(counts, false); toast(e.message, { err: true }); load(); }
 }
+// Back in the Inbox, every message unread.
 async function unsnooze(id) {
   const t = byId(id); if (!t) return;
-  const items = t.msgs.filter(m => m.here).map(({ f, uid }) => ({ f, uid }));
+  const here = t.msgs.filter(m => m.here), items = here.map(({ f, uid }) => ({ f, uid }));
+  const counts = shift({ ...unreadChange(here, "move", "INBOX"), INBOX: here.length });
   remove([t]); render();
-  try { await api("/api/unsnooze", { items }); toast("Back in Inbox"); loadFolders().catch(() => {}); }
-  catch (e) { toast(e.message, { err: true }); load(); }
+  try { await api("/api/unsnooze", { items }); shifted(counts, true); toast("Back in Inbox"); loadFolders().catch(() => {}); }
+  catch (e) { shifted(counts, false); toast(e.message, { err: true }); load(); }
 }
 
 // ---- accounts: shown above the folders when there's more than one ----
@@ -1530,7 +1577,7 @@ function switchAcct(a) {
   setAcct(a); rules = null;
   for (const k in bodies) delete bodies[k];
   for (const k in got) delete got[k];
-  unfolded.clear(); folders = []; renderFolders();
+  unfolded.clear(); shifts.clear(); folders = []; renderFolders();
   loadAccounts(); loadFolders().catch(() => {});
   return pickFolder("INBOX");
 }
@@ -1673,6 +1720,7 @@ fromPush();
   loadFolders().then(load).then(() => { notice = null; live(); offerBackups(); renewPush(); }).catch(e => {
     if (e.message == "Sign in") return;
     if (!threads.length && !ruling) $("#list").innerHTML = `<p class="quiet err">${e.offline ? "No connection" : `Can't reach the mailbox<br>${esc(e.message)}`}</p>`;
+    if (e.offline) lookAgain();
     offerBackups();
   });
 });
@@ -1681,10 +1729,15 @@ fromPush();
 const pageNotify = () => notifyOn() && !store.get("push");
 // The push address a browser gives can change; told it at each start, the server keeps only this device's current one.
 const renewPush = () => { if (notifyOn() && store.get("push") && pushable()) pushOn().catch(e => console.warn("push:", e.message)); };
+// A look that found no connection looks again soon, while the page shows: a phone's first requests after it wakes the
+// app can fail, and nothing else would ask before the next minute, so the list stayed as it was until you pulled it.
+let again = 0, againT = 0;
+function lookAgain() { clearTimeout(againT); if (!document.hidden) againT = setTimeout(poll, Math.min(30_000, 1000 * 2 ** again++)); }
 async function poll() {
   if (!started || (document.hidden && !pageNotify()) || q || !$("#login").hidden) return;
   const before = folders.find(x => x.path == "INBOX")?.unseen ?? 0;
-  try { await loadFolders(); } catch { return; }
+  try { await loadFolders(); } catch (e) { if (e.offline) lookAgain(); return; }
+  again = 0; clearTimeout(againT); live(); // connected again: live updates too, if they aren't on (a start that found no connection)
   await load();
   seenNotices();
   const after = folders.find(x => x.path == "INBOX")?.unseen ?? 0;
