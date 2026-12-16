@@ -1329,10 +1329,9 @@ let swallowClick = false;
   let sx = 0, sy = 0, mode = null, it = null, dx = 0, pull = 0, timer = 0, a = {}, held = false, scrolled = 0;
   const reset = (el, animate) => { const b = el?.querySelector(".ib"); if (!b) return; b.style.transition = animate ? "transform 180ms" : ""; b.style.transform = ""; el.classList.remove("armed"); setTimeout(() => el.querySelector(".swipe")?.remove(), animate ? 180 : 0); };
   const press = id => { clearTimeout(timer); mode = "press"; swallowClick = true; navigator.vibrate?.(10); toggleCheck(id); };
-  // Holding a conversation still for a good moment selects it; a touch that lands while the list is still moving
-  // doesn't (the finger that stops a flick often rests there a while, and selected what was under it). iPhone has no
-  // buzz to say a hold took, so it asks for longer than a system's usual half second.
-  const HOLD = 750;
+  // Holding a conversation still for half a second selects it; a touch that lands while the list is still moving
+  // doesn't (the finger that stops a flick often rests there a while, and selected what was under it).
+  const HOLD = 500;
   list.addEventListener("scroll", () => (scrolled = performance.now()), { passive: true });
   // The finger lifting goes to what it touched, even after that left the page, and then the list never hears it:
   // selecting redraws the list under the finger, and the next tap was taken for the end of the hold. So the end is

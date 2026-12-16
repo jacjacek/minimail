@@ -97,6 +97,9 @@ svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width:
 .item { position: relative; border-radius: var(--r); color: var(--muted); cursor: default; overflow: hidden; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .ib { position: relative; padding: 7px 9px; border-radius: var(--r); background: var(--bg); }
 .item.on .ib { background: linear-gradient(var(--surface), var(--surface)) var(--bg); }
+/* on a phone the open conversation covers the list, so back on the list nothing marks it: it looked just like a
+   selected one, and a conversation you deselected seemed to stay selected */
+@media (max-width: 700px) { .item.on:not(.checked) .ib { background: var(--bg); } }
 .item.checked .ib { background: linear-gradient(var(--surface2), var(--surface2)) var(--bg); }
 .top { display: flex; gap: 10px; }
 .top b { flex: 1; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
