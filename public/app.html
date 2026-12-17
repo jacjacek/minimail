@@ -359,7 +359,7 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; borde
 @media (max-width: 860px) { .app { grid-template-columns: 300px minmax(0,1fr); } }
 
 /* phone: one view at a time (list, conversation); hidden views keep their scroll position. The folders lie under the page:
-   it slides right and blurs, and they come out from under it, a little smaller at first, growing to full size. The page's
+   it slides right and blurs, and they rise a little into place under it, without moving sideways. The page's
    edge stays in sight, and a tap on it puts them away. Dragged with a finger (app.js), they follow it (--p, 0 to 1). */
 @media (max-width: 700px) {
   .app { display: block; position: relative; padding: 0; --drawer: min(calc(100vw - 56px), 360px); --drawer-ease: cubic-bezier(.32, .72, 0, 1); }
@@ -369,10 +369,10 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; borde
     opacity: 0; visibility: hidden; transition: opacity 360ms var(--drawer-ease), visibility 0s 360ms; }
   body.drawer .main::after { opacity: 1; visibility: visible; transition: opacity 360ms var(--drawer-ease), visibility 0s; }
   .side { position: absolute; z-index: 0; top: var(--sat); bottom: 0; left: 0; width: var(--drawer); padding: 0 8px 0 calc(8px + var(--sal)); background: var(--bg); box-shadow: none;
-    transform: translateX(calc(var(--drawer) * -.3)) scale(.94); transform-origin: 0 50%; transition: transform 360ms var(--drawer-ease), visibility 0s 360ms; }
+    --rise: 20px; transform: translateY(var(--rise)); transition: transform 360ms var(--drawer-ease), visibility 0s 360ms; }
   body.drawer .side { visibility: visible; transform: none; transition: transform 360ms var(--drawer-ease), visibility 0s; }
   body.drawer-drag :is(.side, .main), body.drawer-drag .main::after { visibility: visible; transition: none; }
-  body.drawer-drag .side { transform: translateX(calc(var(--drawer) * (var(--p) - 1) * .3)) scale(calc(.94 + .06 * var(--p))); }
+  body.drawer-drag .side { transform: translateY(calc(var(--rise) * (1 - var(--p)))); }
   body.drawer-drag .main { transform: translateX(calc(var(--drawer) * var(--p))); box-shadow: 0 0 32px rgb(0 0 0 / calc(.27 * var(--p))); }
   body.drawer-drag .main::after { opacity: var(--p); }
   #scrim { display: none !important; } /* the blurred page is the scrim */
