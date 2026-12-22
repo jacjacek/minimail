@@ -4,7 +4,7 @@ import { closeCompose, editDraft, form, format, offerBackups, signature, write }
 import {
   $, $$, answer, attRefs, css, cycle, darkBg, day, esc, eventSpan, fileName, full, fuzzy, linkify, LOCALE, localInput, lum, morning, others, over, q$, quickTimes, readableOn, rgba, sinks, size, splitQuote, stamp, when, who,
 } from "./lib.js";
-import { acct, addPasskey, api, hooks, kept, passkeyLogin, pushable, pushed, pushOff, pushOn, setAcct, store } from "./net.js";
+import { acct, addPasskey, api, hooks, kept, lastRead, passkeyLogin, pushable, pushed, pushOff, pushOn, setAcct, store } from "./net.js";
 
 const svg = (d, w) => `<svg viewBox="0 0 20 20"${w ? ` style="stroke-width:${w}"` : ""}><path d="${d}"/></svg>`;
 const I = {
@@ -254,6 +254,12 @@ export async function loadFolders() {
   store.set("folders", { identities, limit, local, list: folders });
   renderFolders();
 }
+// The folders as they were last time, until the server answers; false if there are none kept.
+function keptFolders() {
+  const d = store.get("folders"); folders = d?.list || [];
+  if (d) ({ identities, limit, local } = d);
+  return !!d;
+}
 function pickFolder(p) {
   f = p; q = $("#q").value = ""; want = 100; checked.clear(); ruling = false;
   $(".listpane").classList.remove("searching", "rules");
@@ -261,28 +267,30 @@ function pickFolder(p) {
   threads = cached?.list || []; more = !!cached?.more; ready = !!cached; filling = false;
   clear(); renderFolders();
   const loading = load();
+  if (p == "INBOX") sooner();
   if (drawn()) closeDrawer();
   $("#list").scrollTop = 0;
   return loading;
 }
 
 // ---- the list of conversations ----
-export async function load({ round = 0 } = {}) {
-  const at = f + "\n" + q, asked = ++ticket;
+// quiet: a look of its own accord (poll), which doesn't say so when it fails.
+export async function load({ round = 0, quiet = false } = {}) {
+  const at = f + "\n" + q, asked = ++ticket, now = Date.now();
   try {
     // The list comes at once; previews the server hasn't fetched yet follow, the top of the list first, as it's asked again.
     const d = await api(`/api/threads?${q$({ f, q, n: want, wait: 0 })}`);
     if (at != f + "\n" + q) return;
     const sent = new Map(d.list.map(t => [t.id, t])); // as the server has them, before moves on their way change the list
     filling = !!d.pending && round < 3;
-    if (filling) setTimeout(() => at == f + "\n" + q && load({ round: round + 1 }));
-    showList(d, at, asked);
+    if (filling) setTimeout(() => at == f + "\n" + q && load({ round: round + 1, quiet }));
+    showList({ ...d, at: now }, at, asked);
     return sent;
   } catch (e) {
     if (at != f + "\n" + q) return;
     if (filling) { filling = false; render(); } // no placeholders for previews that won't come now
     if (e.offline || e.message == "Sign in") return; // "No connection" is shown above the list
-    if (!threads.length && !ruling) $("#list").innerHTML = `<p class="quiet err">${esc(e.message)}</p>`; else toast(e.message, { err: true });
+    if (!threads.length && !ruling) $("#list").innerHTML = `<p class="quiet err">${esc(e.message)}</p>`; else if (!quiet) toast(e.message, { err: true });
   }
 }
 // A list from the server on screen. asked: the ticket when it was asked for (0: earlier than anything done here).
@@ -297,7 +305,7 @@ function showList(d, at, asked) {
   // New mail: conversations above the first one that was already here open up at the top of the list.
   const top = shown.size ? d.list.findIndex(t => shown.has(t.id)) : -1, fresh = top > 0 ? d.list.slice(0, top).map(t => t.id) : [];
   threads = d.list; more = d.more; ready = true;
-  keep();
+  keep(d.at);
   for (const id of checked) if (!byId(id)) checked.delete(id);
   render(); moveRows(fresh, true); warmList();
   const now = current();
@@ -305,12 +313,17 @@ function showList(d, at, asked) {
   if (was && now && parts(now) != parts(was) && !inDrafts()) showThread(now); // a new message arrived in the open conversation, or a draft for it
   toNotice();
 }
-// The Inbox a notification brought (net.js: pushed), if it's newer than the list here: shown before the server answers.
-async function fromPush() {
-  const a = acct, d = await pushed();
-  if (d && a == acct && f == "INBOX" && !q && want == 100 && d.at > (store.get("threads:INBOX")?.at || 0)) showList(d, f + "\n", 0);
+// The Inbox without waiting for the mailbox, which can take seconds to answer: the one a notification brought, and the
+// one the server read last (net.js), each shown if it's newer than the list here. A fresh one (load) follows.
+function sooner() { early(pushed()); early(lastRead()); }
+async function early(asked) {
+  const a = acct, d = await asked;
+  if (!d || a != acct || f != "INBOX" || q || want != 100 || ruling || d.at <= (store.get("threads:INBOX")?.at || 0)) return;
+  const inbox = d.unseen != null && folders.find(x => x.path == "INBOX");
+  if (inbox) { inbox.unseen = d.unseen; for (const s of shifts) shiftBy([inbox], s.d); renderFolders(); }
+  showList(d, f + "\n", 0);
 }
-const keep = () => { if (!q && want == 100) store.set("threads:" + f, { list: threads, more, at: Date.now() }); };
+const keep = (at = Date.now()) => { if (!q && want == 100) store.set("threads:" + f, { list: threads, more, at }); };
 // Moves this page made that a list from the server may not show yet: one asked for before the server had done the move
 // (a reload from live updates, previews coming in) would put an archived conversation back, or take an undone one away.
 // id → { at: the list it was in, gone, or back at i as t; done: the ticket when the server had it }. A list asked for
@@ -383,7 +396,8 @@ function replay() {
 }
 const ghosts = '<div class="ghosts" aria-hidden="true">' + [62, 48, 70, 55, 66, 44, 58].map(w => `<div class="ghost"><i></i><i style="width:${w}%"></i><i style="width:${w + 20}%"></i></div>`).join("") + "</div>";
 function showMore() { want += 100; $("[data-cmd=more]") && ($("[data-cmd=more]").textContent = "Loading…"); load(); }
-function refresh() { return loadFolders().then(load).catch(() => {}); }
+// The list first, then the counts: a server can take a round trip for each folder's, and the list would wait for them.
+function refresh() { const list = load(); list.then(loadFolders).catch(() => {}); return list; }
 
 // ---- selecting several conversations (x, shift-click, ⌘-click; on touch: hold one, then tap more) ----
 function renderSel() {
@@ -1576,9 +1590,10 @@ function switchAcct(a) {
   setAcct(a); rules = null;
   for (const k in bodies) delete bodies[k];
   for (const k in got) delete got[k];
-  unfolded.clear(); shifts.clear(); folders = []; renderFolders();
-  loadAccounts(); loadFolders().catch(() => {});
-  return pickFolder("INBOX");
+  unfolded.clear(); shifts.clear(); keptFolders();
+  loadAccounts();
+  const list = pickFolder("INBOX"); list.then(loadFolders).catch(() => {});
+  return list;
 }
 
 // ---- opening a notification: the conversation it's about, open ----
@@ -1601,10 +1616,17 @@ async function openNotice({ a = acct, uid } = {}) {
   const loading = a != acct ? switchAcct(a) : f != "INBOX" || q || ruling ? pickFolder("INBOX") : null;
   if (toNotice()) return;
   if (!notice && isPhone() && view == "thread") back(); // a notification about several: the Inbox
+  if (!loading) sooner(); // it came with the notification
   await (loading || load());
   notice = null;
 }
-navigator.serviceWorker?.addEventListener?.("message", e => { if (e.data?.type == "open") openNotice(e.data); });
+// From the service worker: a notification was opened, one brought a newer Inbox, or a new version of minimail is here.
+navigator.serviceWorker?.addEventListener?.("message", e => {
+  const type = e.data?.type;
+  if (type == "open") openNotice(e.data);
+  if (type == "inbox" && started && !document.hidden) early(pushed());
+  if (type == "version") toast("New version", { action: { label: "Reload", run: () => location.reload() }, ms: 10_000 });
+});
 navigator.serviceWorker?.startMessages?.();
 
 // ---- live: the server watches the Inbox (IMAP IDLE) and tells this page when something changes ----
@@ -1630,7 +1652,7 @@ function live() {
 // changed meanwhile came to no one, so look again at once, first at what a notification brought.
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) { sock?.close(); sock = null; }
-  else if ($("#login").hidden) { fromPush(); live(); poll(); seenNotices(); }
+  else if (started && $("#login").hidden) { sooner(); live(); poll(); seenNotices(); lookForVersion(); }
 });
 addEventListener("focus", () => seenNotices());
 
@@ -1704,11 +1726,11 @@ if (asked.has("uid")) {
 }
 history.replaceState({ v: "list" }, "");
 setView("list");
-const cachedF = store.get("folders"), cachedT = store.get("threads:" + f);
-if (cachedF) { ({ identities, limit, local } = cachedF); folders = cachedF.list; renderFolders(); }
+const cachedF = keptFolders(), cachedT = store.get("threads:" + f);
+if (cachedF) renderFolders();
 clear();
 if (cachedT) { threads = cachedT.list; more = cachedT.more; ready = true; render(); warmList(); toNotice(); }
-fromPush();
+early(pushed());
 // Nothing kept from last time (signing out clears it): ask first, so a signed-out start shows the sign-in screen
 // without requests that fail. Signed in, the cached folders are there and nothing waits for this.
 (cachedF ? Promise.resolve({}) : signedIn().catch(() => ({}))).then(auth => {
@@ -1716,7 +1738,8 @@ fromPush();
   started = true;
   loadAccounts().then(() => { if (acct >= Math.max(1, accounts.length)) setAcct(0); });
   seenNotices();
-  loadFolders().then(load).then(() => { notice = null; live(); offerBackups(); renewPush(); }).catch(e => {
+  early(lastRead());
+  load().then(sent => { if (sent) { notice = null; live(); } return loadFolders(); }).then(() => { live(); offerBackups(); renewPush(); }).catch(e => {
     if (e.message == "Sign in") return;
     if (!threads.length && !ruling) $("#list").innerHTML = `<p class="quiet err">${e.offline ? "No connection" : `Can't reach the mailbox<br>${esc(e.message)}`}</p>`;
     if (e.offline) lookAgain();
@@ -1735,9 +1758,9 @@ function lookAgain() { clearTimeout(againT); if (!document.hidden) againT = setT
 async function poll() {
   if (!started || (document.hidden && !pageNotify()) || q || !$("#login").hidden) return;
   const before = folders.find(x => x.path == "INBOX")?.unseen ?? 0;
+  await load({ quiet: true });
   try { await loadFolders(); } catch (e) { if (e.offline) lookAgain(); return; }
   again = 0; clearTimeout(againT); live(); // connected again: live updates too, if they aren't on (a start that found no connection)
-  await load();
   seenNotices();
   const after = folders.find(x => x.path == "INBOX")?.unseen ?? 0;
   if (pageNotify() && after > before && (document.hidden || !document.hasFocus())) {
@@ -1750,5 +1773,13 @@ let ticks = 0;
 setInterval(() => { if (sock?.readyState == 1 && ++ticks % 5) return; poll(); }, 60_000); // live updates cover the Inbox; look around every 5 minutes anyway
 addEventListener("online", refresh);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+// This page came from the copy kept in this browser (sw.js). Now that all of it has loaded, and when you come back to it
+// later, the service worker looks whether there's a newer one, and says so ("version", above).
+let lookedAt = 0;
+function lookForVersion() {
+  if (Date.now() - lookedAt < 10 * 60_000) return;
+  lookedAt = Date.now(); navigator.serviceWorker?.controller?.postMessage({ type: "loaded" });
+}
+lookForVersion();
 // A Home Screen app on iPhone or iPad (navigator.standalone is Apple's): its launches at / come straight here (sw.js).
 if (navigator.standalone && location.pathname == "/app") caches.open("minimail-page").then(c => c.put("/home-screen", new Response(""))).catch(() => {});

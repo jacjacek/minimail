@@ -58,9 +58,14 @@ export const kept = {
     const d = await idb(); try { d && await done(d.transaction("msgs", "readwrite").objectStore("msgs").clear()); } catch {}
   },
 };
-// The Inbox as the service worker fetched it when a notification came (sw.js), with when it did (at).
+// The Inbox without waiting for the mailbox, with when it was read (at, by this device's clock): as it came with a
+// notification (sw.js), and as the server last read it (src/app.ts: lastInbox). Null if there's none.
 const MAIL = "minimail-mail";
 export const pushed = () => globalThis.caches?.match(`/inbox?a=${acct}`, { cacheName: MAIL }).then(r => r?.json()).catch(() => null);
+export async function lastRead() {
+  const asked = Date.now(), d = await api("/api/inbox").catch(() => null);
+  return d?.list ? { ...d, at: asked - d.age } : null;
+}
 
 // GET without a body; POST with JSON, or FormData as it is. Errors carry the server's message.
 // A phone that brings the app back from the background often fails its first requests: the connection it kept died

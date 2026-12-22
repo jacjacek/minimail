@@ -235,6 +235,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
     const p: Promise<ImapFlow> = (async () => {
       const c = imap();
       c.on("error", (e: Error) => console.error("imap:", e.message));
+      c.on("mailboxOpen", () => openedAt.set(c, Date.now()));
       c.on("close", () => { if (conn === p) conn = undefined; });
       await c.connect();
       return c;
@@ -252,25 +253,39 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
       return await fn(await client());
     }
   }
-  function box<T>(path: string, fn: (c: ImapFlow) => Promise<T>) {
+  // latest: with the mail that came until now. A folder that's still open from before may show what it held then: a
+  // server tells of new messages when it's asked something, after the answer, so it's asked nothing first (NOOP).
+  const openedAt = new WeakMap<ImapFlow, number>();
+  function box<T>(path: string, fn: (c: ImapFlow) => Promise<T>, { latest = false } = {}) {
     return withClient(async c => {
-      const lock = await c.getMailboxLock(path);
-      try { return await fn(c); } finally { lock.release(); }
+      const asked = Date.now(), lock = await c.getMailboxLock(path);
+      try {
+        if (latest && (openedAt.get(c) || 0) < asked) await c.noop();
+        return await fn(c);
+      } finally { lock.release(); }
     });
   }
 
   // ---- folders ----
-  let folderCache: Folder[] = [];
-  async function folders(): Promise<Folder[]> {
-    const list = await withClient(c => c.list({ statusQuery: { unseen: true } }));
+  let folderCache: Folder[] = [], finding: Promise<Folder[]> | undefined;
+  // With unread counts. A server without LIST-STATUS is asked for them folder by folder, a round trip each.
+  async function folders(counts = true): Promise<Folder[]> {
+    const list = await withClient(c => c.list(counts ? { statusQuery: { unseen: true } } : {}));
     return (folderCache = list
       .filter(f => !f.flags.has("\\Noselect") && f.path != "Notes") // Notes = iCloud notes, not mail
       .map(f => ({ path: f.path, name: f.name, use: f.path == "INBOX" ? "\\Inbox" : f.specialUse || null, unseen: f.status?.unseen || 0 })));
   }
-  const knownFolders = async () => (folderCache.length ? folderCache : folders());
+  // Which folders there are: without the counts, and asked once however many want to know at the same time (a list of
+  // conversations looks up five), because after a restart everything else waits for it.
+  async function knownFolders() {
+    if (folderCache.length) return folderCache;
+    const run = (finding ??= folders(false));
+    try { return await run; } finally { if (finding === run) finding = undefined; }
+  }
+  const unseen = () => withClient(c => c.status("INBOX", { unseen: true })).then(s => (s && s.unseen) || 0);
   async function createFolder(path: string) {
     await withClient(c => c.mailboxCreate(path)).catch(() => {});
-    folderCache = [];
+    folderCache = []; finding = undefined;
     return path;
   }
   // The folder for a special use (\Sent, \Archive, …); with `create`, made under that name if there is none.
@@ -309,7 +324,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
     if (range.length) for await (const m of c.fetch(range, query, { uid: !!q.criteria })) list.push(summary(f, m));
     if (q.att) list = list.filter(m => m.att).sort((a, b) => b.uid - a.uid).slice(0, n);
     return { list, more: q.criteria ? found.length > wide : open.exists > n };
-  });
+  }, { latest: true });
 
   // wait = false: answer at once, with the previews fetched so far, and fetch the rest in the background (pending: true).
   // Previews take most of a cold list's time (a fetch per text part, ~50 ms a message on iCloud).
@@ -790,7 +805,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
       if (open.exists) for await (const m of c.fetch(`${since.uid + 1}:*`, { envelope: true, internalDate: true }, { uid: true }))
         if (m.uid > since.uid) list.push({ uid: m.uid, mid: m.envelope?.messageId || "", date: +new Date(m.internalDate || at) });
       return { mark: { validity, uid: Math.max(since.uid, ...list.map(m => m.uid)), at }, list };
-    });
+    }, { latest: true });
   }
   // The UIDs a search (src/search.ts) finds in a folder, among `uids` if given. One with no criteria, or with in:, finds none.
   async function find(f: string, q: string, uids?: number[]) {
@@ -813,7 +828,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
       if (last.length) for await (const m of c.fetch(last.join(","), { envelope: true }, { uid: true }))
         latest.push({ uid: m.uid, from: m.envelope?.from?.[0], subject: m.envelope?.subject || "" });
       return { count: uids.length, fresh: uids.filter(u => u > after).length, top: uids.at(-1) || 0, latest: latest.reverse() };
-    });
+    }, { latest: true });
   }
 
   // ---- keeping mail out of Spam: what came into Spam since the last look goes back to the Inbox ----
@@ -833,7 +848,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
         back.push({ f: junk, uid });
         if (key) done = [...done, key];
       }
-    });
+    }, { latest: true });
     if (back.length) await act(back, "notspam", undefined, { asNew: true }); // as if it had come to the Inbox: the rules sort it
     return { top, done: done.slice(-500) };
   }
@@ -874,7 +889,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
 
   return {
     identities, limit, name: cfg.NAME || cfg.EMAIL, email: cfg.EMAIL,
-    folders, threads, message, messages, attachment, raw, act, readAll, unsubscribe, contacts, person, saveDraft, discard, send, rsvp,
+    folders: () => folders(), unseen, threads, message, messages, attachment, raw, act, readAll, unsubscribe, contacts, person, saveDraft, discard, send, rsvp,
     draftByMid, snooze, unsnooze, arrivals, find, unread, rescue, watch,
   };
 }

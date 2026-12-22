@@ -218,3 +218,58 @@ test("keeping mail out of Spam: a look every time, starting afresh each time it'
   await app.wake();
   expect(log.length).toBe(3);
 });
+
+const get = async (app: ReturnType<typeof setup>["app"], path: string) => (await app.fetch(new Request("http://localhost/api" + path))).json();
+
+test("the Inbox as last read is answered at once, until something is done to the mail", async () => {
+  const { app, mb } = setup();
+  Object.assign(mb, { act: async () => ({ ok: true, undo: [], gone: false }), messages: async () => [] });
+  expect(await get(app, "/inbox")).toEqual({});
+  await get(app, "/threads?f=Sent");
+  await get(app, "/threads?f=INBOX&q=anna");
+  expect(await get(app, "/inbox")).toEqual({}); // only the Inbox itself
+  const { list } = await get(app, "/threads?f=INBOX&wait=0");
+  const last = await get(app, "/inbox");
+  expect(last.list).toEqual(list);
+  expect(last.age).toBeWithin(0, 1000);
+  await app.fetch(post("/msgs", { items: [] })); // reading ahead changes nothing
+  expect((await get(app, "/inbox")).list).toEqual(list);
+  await app.fetch(post("/act", { items: [{ f: "INBOX", uid: 1 }], act: "archive" }));
+  expect(await get(app, "/inbox")).toEqual({});
+});
+
+test("a list read while something was being done to the mail isn't kept, nor one whose previews are still coming", async () => {
+  const { app, mb } = setup();
+  let go = () => {};
+  const list: any[] = [];
+  Object.assign(mb, { act: async () => ({ ok: true }), threads: () => new Promise(ok => { go = () => ok({ list, more: false }); }) });
+  const reading = get(app, "/threads?f=INBOX");
+  await Bun.sleep(5);
+  await app.fetch(post("/act", { items: [], act: "archive" }));
+  go();
+  await reading;
+  expect(await get(app, "/inbox")).toEqual({});
+  Object.assign(mb, { threads: async () => ({ list, more: false, pending: true }) });
+  await get(app, "/threads?f=INBOX&wait=0");
+  expect(await get(app, "/inbox")).toEqual({});
+});
+
+test("a push comes once the Inbox with the new mail is read, and brings it without asking the mailbox again", async () => {
+  const { app, set, mb, log } = setup();
+  const list = [{ id: "t11", msgs: [{ f: "INBOX", uid: 11, mid: "<n@x>" }] }], latest = [{ uid: 11, from: { address: "anna@x" }, subject: "Hi" }];
+  const unread = mb.unread;
+  Object.assign(mb, {
+    unread: async (after: number, n?: number) => { log.push("unread"); return { ...(await unread(after, n)), latest }; },
+    threads: async () => { log.push("inbox"); return { list, more: false }; },
+  });
+  globalThis.fetch = (async () => { log.push("push"); return new Response("", { status: 201 }); }) as any;
+  await app.fetch(post("/push/subscribe", { endpoint: "https://push.example.net/abc" }));
+  await app.wake(); // first look: remembers where the Inbox is
+  set.top(11);
+  await app.fetch(post("/push/subscribe", { endpoint: "https://push.example.net/abc" })); // also asks for a look soon
+  await app.wake();
+  expect(log).toEqual(["unread", "unread", "inbox", "push"]);
+  const d = await (await app.fetch(post("/notify", {}))).json();
+  expect(d).toMatchObject({ count: 2, latest: [{ uid: 11, a: 0 }], inbox: [{ a: 0, unseen: 2, list, more: false }] });
+  expect(log.length).toBe(4);
+});

@@ -44,3 +44,73 @@ test("minimail hears which subscription each push was sent to, and which this br
   const mine = { endpoint: "https://web.push.apple.com/now", keys: { p256dh: "k", auth: "a" } };
   expect(sw.asked).toEqual([{ got: "aaa", mine }, { got: "", mine }]);
 });
+
+// A cache and pages that keep what they're given, for what the worker keeps.
+function browser(serve: (path: string) => string | object) {
+  const on: Record<string, (e: any) => void> = {}, log: string[] = [], told: any[] = [], cached = new Map<string, Response>();
+  const cache = {
+    match: async (k: string) => cached.get(k)?.clone(),
+    put: async (k: string, r: Response) => { cached.set(k, r); log.push(`keep ${k}`); },
+  };
+  const page = { url: "https://mail.example.com/app", postMessage: (m: any) => told.push(m) };
+  const self = {
+    addEventListener: (type: string, fn: (e: any) => void) => (on[type] = fn), navigator: {}, skipWaiting: async () => {},
+    clients: { matchAll: async () => [page], get: async (id: string) => ({ url: `https://mail.example.com/${id}` }) },
+    registration: {
+      pushManager: { getSubscription: async () => null }, getNotifications: async () => [],
+      showNotification: async (title: string) => { log.push(`show ${title}`); },
+    },
+  };
+  const fetch = async (r: any) => {
+    const path = typeof r == "string" ? r : new URL(r.url).pathname, a = serve(path);
+    log.push(`ask ${path}`);
+    return typeof a == "string" ? new Response(a, { headers: { "Content-Security-Policy": "script-src 'self' 'nonce-abc'" } }) : Response.json(a);
+  };
+  new Function("self", "caches", "fetch", "location", code)(self, { open: async () => cache, match: cache.match }, fetch, { origin: "https://mail.example.com" });
+  const send = async (type: string, e: object = {}) => {
+    let done: Promise<unknown> = Promise.resolve();
+    on[type]({ ...e, waitUntil: (p: Promise<unknown>) => (done = p) });
+    await done;
+  };
+  const load = async (path: string, clientId = "app") => {
+    let answer: Promise<Response> | undefined;
+    on.fetch({ request: { url: "https://mail.example.com" + path, method: "GET", mode: "cors" }, clientId, respondWith: (p: Promise<Response>) => (answer = p), waitUntil() {} });
+    return (await answer)!;
+  };
+  return { send, load, log, told, cached };
+}
+
+test("the Inbox a push brings is kept before the notification shows, with when it was read", async () => {
+  const list = [{ id: "t", msgs: [{ f: "INBOX", uid: 41, size: 900_000 }] }];
+  const b = browser(() => ({ ...mail, inbox: [{ a: 0, age: 5000, unseen: 1, list, more: false }] }));
+  await b.send("push", { data: null });
+  expect(b.log).toEqual(["ask /api/notify", "keep /inbox?a=0", "show Anna"]); // the message is large: it waits to be opened
+  const kept = await b.cached.get("/inbox?a=0")!.json();
+  expect(kept).toMatchObject({ list, unseen: 1, more: false });
+  expect(Date.now() - kept.at).toBeWithin(5000, 6000);
+  expect(b.told).toEqual([{ type: "inbox" }]);
+});
+
+test("the page starts from the copy kept here; a new version is kept whole, and the page hears of it", async () => {
+  let version = 1, asked = 0, late = false;
+  const app = (v: number) => `<h1>${v}</h1><script type="module" src="/app.js"></script>`;
+  // late: a deploy that reaches the page's own file first and the scripts only later
+  const b = browser(path => { asked++; return path == "/app" ? `${app(version)}<script nonce="${asked}">added(${asked})</script>` : `${path} ${late && asked <= 5 ? version - 1 : version}`; });
+  await b.send("install");
+  expect(b.told).toEqual([]); // the first copy is no news
+  const page = await b.load("/app");
+  expect(await page.text()).toBe(app(1)); // without what was added for one visit
+  expect(page.headers.get("content-security-policy")).toBe("script-src 'self'");
+  b.log.length = 0;
+  expect(await (await b.load("/app.js")).text()).toBe("/app.js 1");
+  expect(b.log).toEqual([]); // no network
+  await b.load("/app.js", "demo");
+  expect(b.log).toEqual(["ask /app.js"]); // the sample's page isn't kept, so neither are its scripts
+  await b.send("message", { data: { type: "loaded" } });
+  expect(b.told).toEqual([]); // nothing new
+  version = 2; late = true; asked = 0;
+  await b.send("message", { data: { type: "loaded" } });
+  expect(b.told).toEqual([{ type: "version" }]);
+  expect(await (await b.load("/app")).text()).toBe(app(2));
+  for (const f of ["/app.js", "/compose.js", "/lib.js", "/net.js"]) expect(await (await b.load(f)).text()).toBe(`${f} 2`);
+});

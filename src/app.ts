@@ -10,6 +10,9 @@ import { createRules } from "./rules";
 import type { Host } from "./store";
 
 export type Env = Record<string, string | undefined>;
+/** The Inbox as it was last read (see lastInbox below); `at`: when. */
+type Last = { at: number; list: { msgs: Item[] }[]; more: boolean };
+type Unread = Awaited<ReturnType<Mailbox["unread"]>>;
 type Job = { id: string; at: number; a: number; tries?: number; error?: string }
   & ({ kind: "send"; mid: string } | { kind: "unsnooze"; folder: string; moved: Moved[] });
 
@@ -64,6 +67,27 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
   const pages = new Set<(msg: string) => void>(); // open pages, for live updates
   const tell = (msg: object) => { const s = JSON.stringify(msg); pages.forEach(p => p(s)); };
 
+  // ---- the Inbox as last read, per account ----
+  // Reading it takes seconds when the mail connection has to open first. So the last one is kept: a page shows it at
+  // once and then asks for a fresh one, and a push brings it along (sw.js), so the mail a notification is about is in
+  // the list before you see the notification. Anything done to the mail here (touched) drops it: what's kept is never
+  // behind what you did.
+  const lastKey = (a: number) => `last:${accounts[a].email}`;
+  const touches = accounts.map(() => 0);
+  const news = new Map<number, Unread & { at: number }>(); // what the look for new mail (check) just found, for the push it sends
+  async function touched(a: number) {
+    touches[a]++; news.delete(a);
+    await store.delete(lastKey(a));
+  }
+  const lastInbox = async (a: number) => {
+    const last = await store.get<Last>(lastKey(a));
+    return last && { age: Date.now() - last.at, list: last.list, more: last.more }; // its age: a phone's clock may differ
+  };
+  async function keepInbox(a: number, last: Last, touch: number) {
+    const was = await store.get<Last>(lastKey(a));
+    if (touch == touches[a] && (was?.at || 0) <= last.at) await store.put(lastKey(a), last); // else it's behind already
+  }
+
   // ---- jobs: send later and snooze, run when due. A job is kept under job:<id>. ----
   const jobs = async () => [...(await store.list<Job>("job:")).entries()].map(([k, j]) => ({ ...j, id: k.slice(4) }));
   const saveJob = (j: Job) => store.put(`job:${j.id}`, j);
@@ -94,6 +118,7 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
         const d = await mb.draftByMid(j.mid);
         if (d) await mb.send(d); // a draft that's gone was sent or deleted by hand: nothing to do
       } else await mb.unsnooze(j.folder, j.moved);
+      await touched(j.a);
       await dropJob(j);
       tell({ type: "changed", a: j.a, kind: j.kind });
       if (j.kind == "unsnooze") await store.put("check:next", 0); // let push devices know it's back
@@ -120,9 +145,13 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
       await sort(a);
       if (!devices) continue;
       try {
-        const last = await store.get<number>(`check:top:${a}`);
+        const last = await store.get<number>(`check:top:${a}`), touch = touches[a];
         const u = await mb.unread(last ?? Number.MAX_SAFE_INTEGER);
-        if (last !== undefined) fresh += u.fresh;
+        if (last !== undefined && u.fresh) {
+          fresh += u.fresh;
+          await noted(mb, a).threads("INBOX").catch(e => console.error("inbox:", e.message)); // kept, for the push to bring
+          if (touch == touches[a]) news.set(a, { ...u, at: Date.now() });
+        }
         if (u.top != last) await store.put(`check:top:${a}`, u.top);
       } catch (e: any) { console.error("check:", e.message); }
     }
@@ -143,12 +172,13 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
   }
   const soon = async () => { await store.put("check:next", 0); await host.wakeAt(Date.now() + 2000); };
 
-  // Conversations carry when a draft goes out (scheduled) or a snoozed one comes back (until).
+  // Conversations carry when a draft goes out (scheduled) or a snoozed one comes back (until). The Inbox is kept (above).
   function noted(mb: Mailbox, a: number): Mailbox {
     return {
       ...mb,
-      async threads(...args) {
-        const res = await mb.threads(...args);
+      async threads(f, q = "", n = 100, how) {
+        const at = Date.now(), touch = touches[a];
+        const res = await mb.threads(f, q, n, how);
         const scheduled = new Map<string, number>(), until = new Map<string, number>();
         for (const j of await jobs()) {
           if (j.a != a) continue;
@@ -164,6 +194,8 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
             if (u) t.until = u;
           }
         }
+        if (f == "INBOX" && !q && n == 100 && !("pending" in res))
+          await keepInbox(a, { at, list: res.list, more: res.more }, touch).catch(e => console.error("inbox:", e.message));
         return res;
       },
     };
@@ -179,12 +211,12 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
       const a = Math.min(accounts.length - 1, Math.max(0, asked)), mb = accounts[a];
 
       if (path == "/api/accounts") {
-        const list = await Promise.all(accounts.map(async (m, i) => {
-          const inbox = (await m.folders().catch(() => [])).find(x => x.use == "\\Inbox");
-          return { a: i, name: m.name, email: m.email, unseen: inbox?.unseen || 0 };
-        }));
+        // The counts tell several accounts apart; with one, the page has it from its folders.
+        const list = await Promise.all(accounts.map(async (m, i) => (
+          { a: i, name: m.name, email: m.email, unseen: accounts.length > 1 ? await m.unseen().catch(() => 0) : 0 })));
         return json({ list, keepOutOfSpam: await rescuing() });
       }
+      if (path == "/api/inbox") return json((await lastInbox(a)) || {}); // as last read, at once
       if (post && path == "/api/spam") { // { keep }. Turned on, it starts from what's in Spam then.
         const keep = !!(await jsonBody(req)).keep;
         await store.put("spam:keep", keep);
@@ -207,6 +239,7 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
       if (post && path == "/api/snooze") { // { items, until }
         const b = await jsonBody(req), at = later(b.until);
         const { folder, moved } = await mb.snooze(b.items as Item[]);
+        await touched(a);
         if (moved.length) await saveJob({ id: crypto.randomUUID(), kind: "unsnooze", a, folder, moved, at });
         await plan();
         return json({ ok: true, until: at });
@@ -215,6 +248,7 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
         const items = ((await jsonBody(req)).items || []) as Item[];
         const uids = new Set(items.map(i => Number(i.uid)));
         await mb.unsnooze(items[0]?.f || SNOOZED, items.map(i => ({ uid: Number(i.uid), mid: "" })));
+        await touched(a);
         for (const j of await jobs()) {
           if (j.kind != "unsnooze" || j.a != a) continue;
           const left = j.moved.filter(m => !uids.has(m.uid));
@@ -227,6 +261,7 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
         if (!post) return json({ list: await rules.list(a) });
         const b = await jsonBody(req), saved = await rules.save(a, b.rule, typeof b.at == "number" ? b.at : undefined);
         const done = b.existing ? await rules.sortAll(a, saved.rule) : undefined; // "Also to mail in the Inbox now"
+        if (done) await touched(a);
         await sort(a); // from now on (a first rule: from here)
         await plan();
         return json({ ...saved, ...done });
@@ -251,12 +286,21 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
           const b = await jsonBody(req);
           await push.landed(String(b.got || ""), b.mine, req.headers.get("user-agent") || "").catch(e => console.error("push:", e.message));
         }
-        const all = await Promise.all(accounts.map(async (m, i) => ({ i, name: m.name, u: await m.unread(0, 3).catch(() => null) })));
+        const all = await Promise.all(accounts.map(async (m, i) => {
+          const found = news.get(i); // by the look that sent this push, a moment ago: nothing to ask the mailbox
+          return { i, name: m.name, u: found && Date.now() - found.at < 60_000 ? found : await m.unread(0, 3).catch(() => null) };
+        }));
         const count = all.reduce((n, x) => n + (x.u?.count || 0), 0);
         const latest = all.flatMap(x => (x.u?.latest || []).map(l => ({ ...l, account: accounts.length > 1 ? x.name : "", a: x.i })));
-        return json({ count, latest });
+        const inbox = []; // the lists that show the newest of these, for the page to open with
+        for (const { i, u } of all) {
+          const uid = u?.latest[0]?.uid, last = uid && (await lastInbox(i));
+          if (last && last.list.some(t => t.msgs.some(m => m.f == "INBOX" && m.uid == uid))) inbox.push({ a: i, unseen: u.count, ...last });
+        }
+        return json({ count, latest, inbox });
       }
-      return await route(req, noted(mb, a), { local: !!who.local });
+      try { return await route(req, noted(mb, a), { local: !!who.local }); }
+      finally { if (post && path != "/api/msgs" && path != "/api/logout") await touched(a); } // done, or perhaps in part
     } catch (e: any) {
       console.error(path, e.message);
       return json({ error: e.responseText || e.message, ...(e.trace && { trace: e.trace }) }, e.status || 500);

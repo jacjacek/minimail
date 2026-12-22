@@ -144,7 +144,8 @@ Run `bun run check` for TypeScript checks, tests and a dry-run Worker build.
 - <a name="design"></a>[public/](public/) holds the single-page interface, composer and service worker. The desktop layout has three columns for folders, conversations and the reader. On a phone you see one view at a time, with the folders in a drawer under the list. Light and dark themes follow the system.
 - [src/core.ts](src/core.ts) talks to IMAP and SMTP. Saving a draft replaces the previous version in Drafts and keeps its message ID. The server copies existing attachments when you save.
 - [src/app.ts](src/app.ts) handles accounts, sign-in, live updates, snooze and scheduled sends. [src/rules.ts](src/rules.ts) keeps the rules and runs them when IMAP IDLE reports new mail, when a page opens, and every two minutes. They act only on mail that arrived since their last run. Mail you move back to the Inbox stays there. [minimail.ts](minimail.ts) runs it locally with Bun. On Cloudflare, [src/worker.ts](src/worker.ts) serves the page and routes the API to a Durable Object that manages the mail connection and scheduled jobs.
-- The browser remembers folder lists and up to 600 fetched messages for offline reading. If the server is unavailable while you write, the browser keeps a copy of the draft.
+- The server keeps each account's Inbox list as it last read it. A page shows that list at once and then asks the mailbox for a fresh one. A notification brings the list along, so the new mail is there when you open minimail.
+- The browser opens minimail from its own copy of the page, then looks for a newer version and offers to reload when there is one. It also remembers folder lists and up to 600 fetched messages for offline reading. If the server is unavailable while you write, the browser keeps a copy of the draft.
 
 </details>
 
@@ -152,7 +153,8 @@ Run `bun run check` for TypeScript checks, tests and a dry-run Worker build.
 <summary><a name="security-notes"></a>Security and privacy</summary>
 
 - Mailbox credentials stay on the server in `.env` or Cloudflare secrets. Both `.env` and `.dev.vars` are git-ignored.
-- Sign in with a password or register a passkey. Sessions last a year and can be revoked individually in **Settings**. The server stores only token hashes and limits repeated password attempts. HTTPS session cookies use `HttpOnly`, `Secure` and `SameSite=Strict`.
+- Sign in with a password or register a passkey. Sessions last a year and can be revoked individually in **Settings**. For sign-in, the server stores only token hashes, and it limits repeated password attempts. HTTPS session cookies use `HttpOnly`, `Secure` and `SameSite=Strict`.
+- Besides your settings, the server stores the senders, subjects and previews of your Inbox list, so it can show the list at once. The messages themselves stay in your mailbox.
 - HTML mail renders in a sandbox. Scripts and forms are blocked. Remote images load as they would in most mail apps.
 - Each sender's picture comes from Gravatar, which is asked by a hash of their address. Without one, their initials show.
 - Push notifications carry no message content. Your device fetches the sender and subject directly from minimail.

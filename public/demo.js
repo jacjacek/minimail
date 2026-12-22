@@ -22,6 +22,7 @@ memory.setItem("mm:signature", JSON.stringify("Sam"));
 const replace = (obj, name, value) => Object.defineProperty(obj, name, { value, configurable: true, writable: true });
 replace(window, "localStorage", memory);
 replace(window, "sessionStorage", new Memory());
+replace(window, "caches", undefined); // what a notification brought (net.js: pushed) is the real mailbox's too
 replace(window, "indexedDB", { open() { throw new Error("Not kept in the sample"); } });
 replace(navigator, "setAppBadge", () => Promise.resolve());
 replace(navigator, "clearAppBadge", () => Promise.resolve());
@@ -441,6 +442,7 @@ async function route(url, init) {
   if (path == "/api/spam") return { ok: true, keep: (keepOutOfSpam = !!body.keep) };
   if (path == "/api/folders") return { identities: IDS, limit: 20 * 1048576, local: true, list: folders.map(x => ({ ...x, unseen: unseen(x.path) })) };
   if (path == "/api/threads") return threads(p.get("f") || IN, p.get("q") || "", Number(p.get("n")) || 100);
+  if (path == "/api/inbox") return {};
   if (path == "/api/msg") return message(p.get("f"), p.get("uid"));
   if (path == "/api/msgs") return { list: (body.items || []).map(i => find(i.f, i.uid)).filter(Boolean).map(shape) };
   if (path == "/api/person") return person(p.get("address") || "");

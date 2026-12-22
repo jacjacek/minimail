@@ -1,15 +1,57 @@
-// Service worker: makes minimail installable, keeps the page and its scripts for starts without a connection, and
-// shows notifications. A push carries nothing about your mail (see src/push.ts), so the worker asks minimail what's new
-// and shows that.
-// Then it fetches the Inbox, so opening the notification shows the new mail at once: the conversation it names, open.
+// Service worker: makes minimail installable, keeps the page and its scripts so it opens at once (without a connection
+// too), and shows notifications. A push carries nothing about your mail (see src/push.ts), so the worker asks minimail
+// what's new and shows that. The answer brings the Inbox along, which is kept before the notification shows: whenever
+// you open minimail after it, the new mail is there.
 const PAGE = "minimail-page", MAIL = "minimail-mail", HOME = "/home-screen", FILES = ["/app", "/app.js", "/compose.js", "/lib.js", "/net.js"];
-self.addEventListener("install", e => e.waitUntil((async () => {
-  const cache = await caches.open(PAGE);
-  await cache.addAll(FILES);
-  await self.skipWaiting();
-})()));
+self.addEventListener("install", e => e.waitUntil(renew().then(() => self.skipWaiting())));
 self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
-// The network first, so they're always fresh; the copy from last time only without a connection.
+
+// The page without the scripts Cloudflare adds to it (analytics, bot detection): they're made for one visit, and would
+// make every copy look new.
+const plain = html => html.replace(/<script\b(?![^>]*\bsrc="\/app\.js")[^>]*>[\s\S]*?<\/script>/gi, "");
+// The page and its scripts as the server has them now.
+const read = () => Promise.all(FILES.map(async at => {
+  const r = await fetch(at, { cache: "no-cache" }); if (!r.ok) throw new Error(`${at}: ${r.status}`);
+  const headers = new Headers(r.headers), csp = headers.get("content-security-policy"), text = await r.text();
+  headers.delete("content-encoding"); headers.delete("content-length");
+  if (csp) headers.set("content-security-policy", csp.replace(/ 'nonce-[^']*'/g, "")); // it was for those scripts
+  return { at, headers, text: at == "/app" ? plain(text) : text };
+}));
+// Keeps the newest version, and tells the pages open with an older one. All the files must be of one version, or the
+// page might not even start: something new is read until two readings agree, as a deploy may land in the middle of one.
+async function renew() {
+  const cache = await caches.open(PAGE), had = await Promise.all(FILES.map(async at => (await cache.match(at))?.text()));
+  let now = await read();
+  if (now.every((x, i) => x.text == had[i])) return;
+  for (let tries = 0; tries < 4; tries++) {
+    const before = now; now = await read();
+    if (now.every((x, i) => x.text == before[i].text)) break;
+  }
+  await Promise.all(now.map(x => cache.put(x.at, new Response(x.text, { headers: x.headers }))));
+  if (had.includes(undefined) || now.every((x, i) => x.text == plain(had[i]))) return; // the first copy, or the same version
+  for (const c of await self.clients.matchAll({ type: "window", includeUncontrolled: true }))
+    if (new URL(c.url).pathname == "/app") c.postMessage({ type: "version" });
+}
+// The page says when all of it has loaded (app.js: lookForVersion). Only then is a new version looked for, so its files
+// never change halfway through a start. A page that says nothing for a while may be broken: that's looked at too, so the
+// next start gets the repaired one.
+let loaded = 0;
+self.addEventListener("message", e => {
+  if (e.data?.type != "loaded") return;
+  loaded = Date.now();
+  e.waitUntil(renew().catch(() => {}));
+});
+async function unheard(since) {
+  await new Promise(ok => setTimeout(ok, 8000));
+  if (loaded < since) await renew().catch(() => {});
+}
+// The copy kept here, at once. The sample mailbox (/demo) uses the same scripts, but its page isn't kept, so it gets
+// them from the network, all from the same version.
+async function file(e, at) {
+  const asks = at != "/app" && await self.clients.get(e.clientId).catch(() => null);
+  const kept = asks && new URL(asks.url).pathname == "/demo" ? null : await caches.match(at, { cacheName: PAGE });
+  return kept || fetch(e.request);
+}
 self.addEventListener("fetch", e => {
   const url = new URL(e.request.url), at = url.pathname;
   // Older Home Screen installations launch at /. Where the mailbox marked this as an iPhone or iPad Home Screen app
@@ -20,10 +62,8 @@ self.addEventListener("fetch", e => {
     return;
   }
   if (e.request.method != "GET" || url.origin != location.origin || !FILES.includes(at)) return;
-  e.respondWith(fetch(e.request).then(res => {
-    if (res.ok) { const copy = res.clone(); caches.open(PAGE).then(c => c.put(at, copy)); }
-    return res;
-  }).catch(() => caches.match(at).then(r => r || Response.error())));
+  e.respondWith(file(e, at));
+  if (at == "/app" && e.request.mode == "navigate") e.waitUntil(unheard(Date.now()));
 });
 
 // Pushes that come together (a mail can wake a device more than once, see src/push.ts) ask minimail side by side, then
@@ -33,19 +73,24 @@ let shown = Promise.resolve();
 self.addEventListener("push", e => {
   const asked = news(e.data), turn = shown.then(() => asked).then(show);
   shown = turn.catch(() => {});
-  e.waitUntil(turn.then(async d => { for (const a of new Set((d?.latest || []).map(m => m.a || 0))) await inbox(a).catch(() => {}); }));
+  e.waitUntil(turn.then(ahead));
 });
 
 // What's new. minimail is also told which of its subscriptions the push was sent to and which this browser holds now,
-// so it forgets one this device left behind (src/push.ts: landed).
+// so it forgets one this device left behind (src/push.ts: landed). The Inbox it brings is kept right away: a phone may
+// stop this worker as soon as the notification shows.
 async function news(push) {
   try {
+    const asked = Date.now();
     let got = ""; try { got = push?.json()?.s || ""; } catch {}
     const mine = await self.registration.pushManager.getSubscription().catch(() => null);
     const r = await fetch("/api/notify", {
       method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ got, mine: mine?.toJSON() }),
     });
-    if (r.ok) return await r.json();
+    if (!r.ok) return;
+    const d = await r.json();
+    await Promise.all((d.inbox || []).map(({ a, age, ...inbox }) => keep(a, { ...inbox, at: asked - age }))).catch(() => {});
+    return d;
   } catch {}
 }
 
@@ -66,10 +111,41 @@ async function show(d) {
   return d;
 }
 
-// The Inbox as the page asks for it (app.js: load), kept for when the notification is opened (net.js: pushed).
-async function inbox(a) {
-  const r = await fetch("/api/threads?f=INBOX&n=100", { headers: { "X-Account": String(a) } });
-  if (r.ok) await (await caches.open(MAIL)).put(`/inbox?a=${a}`, new Response(JSON.stringify({ ...(await r.json()), at: Date.now() })));
+// An account's Inbox, kept for the page to open with (net.js: pushed). A page already open shows it now.
+async function keep(a, inbox) {
+  await (await caches.open(MAIL)).put(`/inbox?a=${a}`, new Response(JSON.stringify(inbox)));
+  for (const c of await self.clients.matchAll({ type: "window" })) c.postMessage({ type: "inbox" });
+}
+// With the notification up: the Inbox, if minimail had none at hand to bring, and the new messages themselves, so they
+// open at once too. Large ones wait to be opened, as in the page (app.js: warm).
+async function ahead(d) {
+  for (const a of new Set((d?.latest || []).map(m => m.a || 0))) try {
+    let list = d.inbox?.find(x => x.a == a)?.list;
+    if (!list) {
+      const at = Date.now(), r = await fetch("/api/threads?f=INBOX&n=100&wait=0", { headers: { "X-Account": String(a) } }); if (!r.ok) continue;
+      const inbox = await r.json(); list = inbox.list;
+      await keep(a, { ...inbox, at });
+    }
+    const uids = new Set(d.latest.filter(m => (m.a || 0) == a).map(m => m.uid));
+    const items = list.flatMap(t => t.msgs || []).filter(m => m.f == "INBOX" && uids.has(m.uid) && !(m.size > 400_000)).map(({ f, uid }) => ({ f, uid }));
+    if (!items.length) continue;
+    const r = await fetch("/api/msgs", {
+      method: "POST", headers: { "Content-Type": "application/json", "X-Account": String(a) }, body: JSON.stringify({ items }),
+    });
+    if (r.ok) await keepMsgs(a, (await r.json()).list);
+  } catch {}
+}
+// Among the messages the page keeps, as it keeps them (net.js: kept).
+async function keepMsgs(a, list) {
+  const db = await new Promise((ok, no) => {
+    const r = indexedDB.open("minimail", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("msgs", { keyPath: "k" }).createIndex("at", "at");
+    r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+  });
+  const t = db.transaction("msgs", "readwrite"), at = Date.now();
+  for (const b of list) t.objectStore("msgs").put({ k: `a${a}:${b.f}:${b.uid}`, at, b });
+  await new Promise((ok, no) => { t.oncomplete = ok; t.onerror = t.onabort = () => no(t.error); });
+  db.close();
 }
 
 // Opened: the mail it names, in the mailbox already open (told so, app.js: openNotice) or in a new one (/app?a=…&uid=…).
