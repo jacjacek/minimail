@@ -252,6 +252,11 @@ let events = [
   event("/sam/", "Water June's plants", ...hour(next7(3) - 14, 18, 0, 30), { every: 7, notes: "The spare keys are in the blue bowl by the door. The fern by the window likes a little extra." }),
   event("/studio/", "Studio breakfast", ...hour(next7(1) - 14, 9, 30, 45), { every: 7, location: "Studio, second floor", people: [P.priya, P.mia].map(p => ({ name: p.name, status: "accepted" })) }),
   event("/studio/", "Proofs back to the printer", ...hour(0, 16, 0, 30), { notes: "Page eight: check the shadows in the harbour photo." }),
+  event("/studio/", "Last pass on the layout", ...hour(0, 10, 30, 90), { location: "Studio, second floor" }),
+  event("/studio/", "Call with Leo", ...hour(0, 11, 0, 45), { notes: "The invoice, and what comes after the November pieces." }),
+  event("/sam/", "Dentist", ...hour(-1, 8, 30, 45)),
+  event("/studio/", "Paper samples", ...hour(-2, 13, 0, 60), { location: "At the mill" }),
+  event("/sam/", "Oskar comes for the bike", ...hour(2, 17, 30, 30)),
   event("/sam/", "Lisbon", ...whole(next7(5) + 7, 4), { notes: "The boarding pass is in the Archive: “Your trip to Lisbon”." }),
 ];
 function between(from, to) {
@@ -615,7 +620,7 @@ async function typeInto(el, text, me) {
   el.focus({ preventScroll: true });
   for (const ch of text) { if (me != run) return; el.value += ch; el.dispatchEvent(new Event("input", { bubbles: true })); await wait(38 + Math.random() * 40); }
 }
-const floating = () => ["#menu", "#palette", "#help", "#card", "#when", "#sigdlg", "#evdlg", "#ruledlg", "#viewer", "#settings"].some(s => !$(s).hidden);
+const floating = () => !!$(":is(#menu, #card, #when, #viewer, #settings, .dialog):not([hidden])");
 let ownDraft = false;
 async function calm() {
   if (!$("#compose").hidden) { ownDraft ? $("#discard").click() : press("Escape", {}, document.body); ownDraft = false; await wait(80); }

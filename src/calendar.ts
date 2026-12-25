@@ -59,13 +59,20 @@ function time(w: Pick<When, "at">, zone?: ICAL.Timezone) {
 
 // ---- events in a file ----
 const MOST = 20_000; // repeats looked through, at most (50 years of days): a rule can say every second
+const zones = new Map<string, ICAL.Timezone>(); // by how they're written: each file brings its own copy, and working one out takes longer than all the rest
 const parse = (ics: string) => {
   const vcal = new ICAL.Component(ICAL.parse(ics) as any);
   if (vcal.name != "vcalendar") throw fail(400, "That isn't a calendar event");
+  vcal.getTimeZoneByID = (id: string) => {
+    const z = vcal.getAllSubcomponents("vtimezone").find(z => z.getFirstPropertyValue("tzid") == id), k = String(z);
+    if (z && !zones.has(k)) zones.set(k, new ICAL.Timezone(z));
+    return zones.get(k) ?? null as any;
+  };
   return vcal;
 };
 const eventsIn = (vcal: ICAL.Component) => vcal.getAllSubcomponents("vevent").map(c => new ICAL.Event(c, { exceptions: [] } as any));
 const isOne = (e: ICAL.Event) => e.isRecurrenceException(); // a day of a repeating event that was changed on its own
+const ridOf = (e: ICAL.Event) => (isOne(e) ? when(e.recurrenceId).at : ""); // which day that is
 type Found = { ev: ICAL.Event; start: ICAL.Time; end: ICAL.Time; rid?: ICAL.Time };
 /** What happens between two moments, each day of a repeating event by itself. */
 export function between(vcal: ICAL.Component, from: number, to: number): Found[] {
@@ -74,9 +81,9 @@ export function between(vcal: ICAL.Component, from: number, to: number): Found[]
   for (const ev of events) {
     if (!ev.startDate) continue;
     if (isOne(ev) || !ev.isRecurring()) { add({ ev, start: ev.startDate, end: ev.endDate, rid: isOne(ev) ? ev.recurrenceId : undefined }); continue; }
-    const long = ev.duration, first = new Date(from - long.toSeconds() * 1000).getUTCFullYear() - 1, days = ev.iterator();
+    const long = ev.duration, first = from - long.toSeconds() * 1000 - 2 * 864e5, days = ev.iterator(); // two days: in any time zone
     for (let i = 0, t; i < MOST && (t = days.next()); i++) {
-      if (t.year < first) continue; // years of it, passed quickly: working out the moment takes a while
+      if (Date.UTC(t.year, t.month - 1, t.day) < first) continue; // years of it, passed quickly: working out the moment takes a while
       const start = t.clone(), end = t.clone(), at = ms(start);
       if (at >= to) break;
       end.addDuration(long);
@@ -121,7 +128,7 @@ function write(ev: ICAL.Event, e: Edit) {
 }
 // One day of a repeating event as an event of its own beside it, to change by itself.
 function single(vcal: ICAL.Component, rid: string) {
-  const events = eventsIn(vcal), had = events.find(e => isOne(e) && when(e.recurrenceId).at == rid), whole = events.find(e => !isOne(e));
+  const events = eventsIn(vcal), had = events.find(e => ridOf(e) == rid), whole = events.find(e => !isOne(e));
   if (had || !whole) return had;
   const c = new ICAL.Component(structuredClone(whole.component.toJSON()) as any);
   for (const p of ["rrule", "rdate", "exdate", "exrule"]) c.removeAllProperties(p);
@@ -134,7 +141,7 @@ function single(vcal: ICAL.Component, rid: string) {
 // A repeating event without one of its days.
 function skip(vcal: ICAL.Component, rid: string) {
   const events = eventsIn(vcal), whole = events.find(e => !isOne(e))!, t = time({ at: rid }, whole.startDate.zone);
-  for (const e of events) if (isOne(e) && when(e.recurrenceId).at == rid) vcal.removeSubcomponent(e.component);
+  for (const e of events) if (ridOf(e) == rid) vcal.removeSubcomponent(e.component);
   const p = new ICAL.Property("exdate"), tzid = whole.component.getFirstProperty("dtstart")!.getFirstParameter("tzid");
   if (t.isDate) p.resetType("date");
   if (tzid) p.setParameter("tzid", tzid);
@@ -301,7 +308,7 @@ export function createCalendar(cfg: Config, mine: Me) {
     const old = had && eventsIn(had.vcal), days = events.every(isOne); // days: it's about single days of a repeating event
     if (old?.some(e => e.component.hasProperty("organizer"))) return true;
     if (!accept) {
-      if (days && old?.some(e => !isOne(e))) { for (const e of events) skip(had!.vcal, when(e.recurrenceId).at); await put(url, had!.vcal.toString(), same(had!.etag)); }
+      if (days && old?.some(e => !isOne(e))) { for (const e of events) skip(had!.vcal, ridOf(e)); await put(url, had!.vcal.toString(), same(had!.etag)); }
       else if (had) await drop(url);
       return false;
     }
@@ -311,8 +318,7 @@ export function createCalendar(cfg: Config, mine: Me) {
     if (into != vcal) {
       for (const z of vcal.getAllSubcomponents("vtimezone")) if (!into.getTimeZoneByID(String(z.getFirstPropertyValue("tzid")))) into.addSubcomponent(z);
       for (const e of events) {
-        const rid = when(e.recurrenceId).at;
-        for (const o of old!) if (isOne(o) && when(o.recurrenceId).at == rid) into.removeSubcomponent(o.component);
+        for (const o of old!) if (ridOf(o) == ridOf(e)) into.removeSubcomponent(o.component);
         into.addSubcomponent(e.component);
       }
     }
@@ -331,10 +337,8 @@ export async function calendarRoute(req: Request, cal: Calendar | undefined): Pr
   const url = new URL(req.url), p = url.searchParams, path = url.pathname.slice("/api/calendar".length);
   if (req.method == "GET" && !path) return json(await cal.events(+new Date(p.get("from") || ""), +new Date(p.get("to") || "")));
   if (req.method == "POST") {
-    const b = await jsonBody(req);
-    if (path == "/save") return json(await cal.save(b));
-    if (path == "/remove") return json(await cal.remove(b));
-    if (path == "/restore") return json(await cal.restore(b));
+    const change = { "/save": cal.save, "/remove": cal.remove, "/restore": cal.restore }[path];
+    if (change) return json(await change(await jsonBody(req)));
   }
   throw fail(404, "Not found");
 }

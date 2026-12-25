@@ -1,6 +1,6 @@
 // The page's own logic (public/lib.js): quoting, replies, dates, matching. Dates are built in local time.
 import { describe, expect, test } from "bun:test";
-import { addDays, addMonths, answer, b64, contrast, cycle, darkBg, day, dayAt, dayKey, dayName, esc, eventDays, eventHours, eventSpan, eventTime, eventWhen, fuzzy, linkify, monthDays, onDay, others, quickTimes, readableOn, rgba, ruleFields, ruleName, ruleQuery, sinks, size, splitQuote, token, when } from "../public/lib.js";
+import { addDays, addMonths, answer, b64, contrast, cycle, darkBg, day, dayAt, dayBars, dayBlocks, dayKey, dayName, daysFrom, daysName, esc, eventDays, eventHours, eventSpan, eventTime, eventWhen, fuzzy, linkify, monthDays, onDay, others, quickTimes, readableOn, rgba, ruleFields, ruleName, ruleQuery, sinks, size, splitQuote, token, when } from "../public/lib.js";
 
 describe("reading", () => {
   test("quoted history at the end folds away, with its 'On …, someone wrote:'", () => {
@@ -166,6 +166,33 @@ describe("the calendar", () => {
   test("a day: what lasts all of it first, then by the hour", () => {
     const list = [e("late", { start: at("2026-12-28T18:00"), end: at("2026-12-28T19:00") }), e("early", { start: at("2026-12-28T09:00"), end: at("2026-12-28T10:00") }), e("trip", days("2026-12-27", "2026-12-30")), e("other", days("2026-12-29", "2026-12-30"))];
     expect(onDay(list, "2026-12-28").map((x: any) => x.summary)).toEqual(["trip", "early", "late"]);
+  });
+
+  test("the days side by side: a week from its Monday, or so many from the day picked", () => {
+    expect(daysFrom("2026-12-27", 7)).toEqual(["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24", "2026-12-25", "2026-12-26", "2026-12-27"]);
+    expect(daysFrom("2026-12-31", 3)).toEqual(["2026-12-31", "2027-01-01", "2027-01-02"]);
+    expect([daysName(daysFrom("2026-12-25", 7)), daysName(daysFrom("2026-12-31", 7)), daysName(["2026-12-25"])]).toEqual(["21–27 grudnia 2026", "28 grudnia 2026 – 3 stycznia 2027", "piątek, 25 grudnia 2026"]);
+  });
+
+  test("by the clock: what's on at the same time shares the width, and only that", () => {
+    const list = [["a", "09:00", "11:00"], ["b", "10:00", "10:30"], ["c", "10:30", "12:00"], ["d", "12:00", "13:00"], ["e", "12:50", "14:00"], ["f", "12:55", "13:30"]].map(([s, a, b]) => e(s, { start: at(`2026-12-28T${a}`), end: at(`2026-12-28T${b}`) }));
+    expect(dayBlocks(list, "2026-12-28").map((x: any) => [x.e.summary, x.from, x.to, x.lane, x.of])).toEqual([
+      ["a", 540, 660, 0, 2], ["b", 600, 630, 1, 2], ["c", 630, 720, 1, 2], ["d", 720, 780, 0, 3], ["e", 770, 840, 1, 3], ["f", 775, 810, 2, 3]]);
+  });
+
+  test("something short has room for its name, up to midnight too; a night is on both days", () => {
+    const one = (a: string, b: string) => [e("x", { start: at(a), end: at(b) })], where = (list: any, k: string) => dayBlocks(list, k).map((x: any) => [x.from, x.to]);
+    expect(where(one("2026-12-28T09:00", "2026-12-28T09:05"), "2026-12-28")).toEqual([[540, 570]]);
+    expect(where(one("2026-12-28T23:55", "2026-12-28T23:58"), "2026-12-28")).toEqual([[1410, 1440]]);
+    const night = one("2026-12-28T22:00", "2026-12-29T02:00");
+    expect([where(night, "2026-12-28"), where(night, "2026-12-29"), where(night, "2026-12-30")]).toEqual([[[1320, 1440]], [[0, 120]], []]);
+    expect(where(one("2026-12-28T22:00", "2026-12-29T00:00"), "2026-12-29")).toEqual([]);
+  });
+
+  test("what lasts days is a bar over them, in as few rows as it takes", () => {
+    const week = daysFrom("2026-12-28", 7), list = [e("late", days("2027-01-01", "2027-01-20")), e("one", days("2026-12-29", "2026-12-30")), e("before", days("2026-12-20", "2026-12-30")), e("gone", days("2026-12-20", "2026-12-28")), e("day and night", { start: at("2026-12-30T10:00"), end: at("2026-12-31T12:00") })];
+    expect(dayBars(list, week).map((x: any) => [x.e.summary, x.from, x.to, x.row])).toEqual([["before", 0, 1, 0], ["one", 1, 1, 1], ["day and night", 2, 3, 0], ["late", 4, 6, 0]]);
+    expect(dayBlocks(list, "2026-12-30")).toEqual([]);
   });
 
   test("when it is, in the list and in full", () => {

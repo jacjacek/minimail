@@ -37,26 +37,28 @@ export const cycle = (i, d, n) => (i + d + n) % Math.max(1, n);
 export const attRefs = b => b.attachments.map(a => ({ f: b.f, uid: b.uid, i: a.i, name: a.name, size: a.size }));
 
 // ---- dates ----
-const hm = d => d.toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" });
+const formats = {}; // making one takes far longer than using it
+export const say = (d, how) => (formats[JSON.stringify(how)] ??= new Intl.DateTimeFormat(LOCALE, how)).format(d);
+const hm = d => say(d, { hour: "2-digit", minute: "2-digit" });
 const daysBetween = (a, b) => Math.round((new Date(b.toDateString()) - new Date(a.toDateString())) / 864e5);
 // In the list: the time today, the weekday this week, then the date.
 export function day(iso, now = new Date()) {
   const d = new Date(iso), days = daysBetween(d, now);
   if (days < 1) return hm(d);
-  if (days < 7) return d.toLocaleDateString(LOCALE, { weekday: "short" });
+  if (days < 7) return say(d, { weekday: "short" });
   const thisYear = d.getFullYear() == now.getFullYear();
-  return d.toLocaleDateString(LOCALE, thisYear ? { day: "numeric", month: "short" } : { day: "numeric", month: "numeric", year: "numeric" });
+  return say(d, thisYear ? { day: "numeric", month: "short" } : { day: "numeric", month: "numeric", year: "numeric" });
 }
-export const long = iso => new Date(iso).toLocaleString(LOCALE, { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
+export const long = iso => say(new Date(iso), { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
 // Over an open message: the date and time in numbers, "10.12.2026 14:32".
-export const stamp = iso => { const d = new Date(iso); return `${d.toLocaleDateString(LOCALE, { day: "2-digit", month: "2-digit", year: "numeric" })} ${hm(d)}`; };
+export const stamp = iso => { const d = new Date(iso); return `${say(d, { day: "2-digit", month: "2-digit", year: "numeric" })} ${hm(d)}`; };
 // A time to come (send later, snooze): "today 14:00", "tomorrow 08:00", "pon. 08:00", "3 gru 08:00".
 export function when(ts, now = new Date()) {
   const d = new Date(ts), days = daysBetween(now, d), time = hm(d);
   if (days == 0) return `today ${time}`;
   if (days == 1) return `tomorrow ${time}`;
-  if (days > 1 && days < 7) return `${d.toLocaleDateString(LOCALE, { weekday: "short" })} ${time}`;
-  return `${d.toLocaleDateString(LOCALE, { day: "numeric", month: "short" })} ${time}`;
+  if (days > 1 && days < 7) return `${say(d, { weekday: "short" })} ${time}`;
+  return `${say(d, { day: "numeric", month: "short" })} ${time}`;
 }
 // 8:00, n days from now.
 export function morning(n, now = new Date()) {
@@ -74,7 +76,7 @@ export function quickTimes(now = new Date()) {
 export const localInput = t => new Date(t - new Date(t).getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
 // An event's start or end in a calendar invitation ({ at, tz, allDay }), with its time zone when it isn't ours.
 export function eventTime(w, timeOnly = false, tz = Intl.DateTimeFormat().resolvedOptions().timeZone) {
-  const d = new Date(w.at), date = d.toLocaleDateString(LOCALE, { weekday: "short", day: "numeric", month: "long" });
+  const d = new Date(w.at), date = say(d, { weekday: "short", day: "numeric", month: "long" });
   if (w.allDay) return date;
   return (timeOnly ? hm(d) : `${date}, ${hm(d)}`) + (w.tz && !w.at.endsWith("Z") && w.tz != tz ? ` (${w.tz})` : "");
 }
@@ -85,15 +87,16 @@ export function eventSpan(v) {
 }
 
 // ---- the calendar: days as "2026-12-25", events as the server gives them ({ start, end } as above; a day's end is the day after) ----
-export const dayKey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+export const dayKey = d => localInput(d).slice(0, 10);
 export const dayAt = k => new Date(`${k}T00:00`);
 export const addDays = (k, n) => { const d = dayAt(k); d.setDate(d.getDate() + n); return dayKey(d); };
 // The first day of the month n months away.
 export const addMonths = (k, n) => { const d = dayAt(k); return dayKey(new Date(d.getFullYear(), d.getMonth() + n, 1)); };
+const monday = k => addDays(k, -((dayAt(k).getDay() + 6) % 7));
 // The weeks a month is on, Monday to Sunday, with the days around it that fill them.
 export function monthDays(k) {
-  const first = addMonths(k, 0), next = addMonths(k, 1), out = [];
-  for (let d = addDays(first, -((dayAt(first).getDay() + 6) % 7)); d < next || out.length % 7; d = addDays(d, 1)) out.push(d);
+  const next = addMonths(k, 1), out = [];
+  for (let d = monday(addMonths(k, 0)); d < next || out.length % 7; d = addDays(d, 1)) out.push(d);
   return out;
 }
 // The first and the last day an event is on. One that ends at midnight isn't on the day that starts then.
@@ -105,7 +108,7 @@ export function eventDays({ start, end }) {
 // What's on a day: all day first, then by the hour.
 export const onDay = (list, k) => list.filter(e => { const [a, b] = eventDays(e); return a <= k && k <= b; })
   .sort((x, y) => y.start.allDay - x.start.allDay || new Date(x.start.at) - new Date(y.start.at) || x.summary.localeCompare(y.summary, LOCALE));
-const short = k => dayAt(k).toLocaleDateString(LOCALE, { day: "numeric", month: "short" });
+const short = k => say(dayAt(k), { day: "numeric", month: "short" });
 const hours = ({ start, end }) => hm(new Date(start.at)) + (end.at == start.at ? "" : "–" + hm(new Date(end.at)));
 // When it is, beside its name in the list: the hours, or the days when there are several.
 export function eventHours(e) {
@@ -114,14 +117,44 @@ export function eventHours(e) {
 }
 // The same in full, over an open event.
 export function eventWhen(e) {
-  const [a, b] = eventDays(e), date = k => dayAt(k).toLocaleDateString(LOCALE, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  const [a, b] = eventDays(e), date = k => say(dayAt(k), { weekday: "long", day: "numeric", month: "long", year: "numeric" });
   if (a == b) return date(a) + (e.start.allDay ? "" : `, ${hours(e)}`);
   return e.start.allDay ? `${date(a)} – ${date(b)}` : `${date(a)}, ${hm(new Date(e.start.at))} – ${date(dayKey(new Date(e.end.at)))}, ${hm(new Date(e.end.at))}`;
 }
+// The days shown side by side: the whole week the day is in, or so many from it on.
+export const daysFrom = (k, n) => Array.from({ length: n }, (_, i) => addDays(n == 7 ? monday(k) : k, i));
+// What they're called together: "21–27 grudnia 2026"; one by itself, "piątek, 25 grudnia 2026".
+export function daysName(days) {
+  return new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "long", year: "numeric", ...(days.length == 1 && { weekday: "long" }) })
+    .formatRange(dayAt(days[0]), dayAt(days.at(-1)));
+}
+// What lasts a day or longer goes over them, each in a bar from its first day to its last one here, in as few rows as it takes.
+const lasts = e => e.start.allDay || new Date(e.end.at) - new Date(e.start.at) >= 864e5;
+const free = (ends, from) => { const i = ends.findIndex(end => end <= from); return i < 0 ? ends.length : i; }; // the first row with room from there on, or a new one
+export function dayBars(list, days) {
+  const rows = [], last = days.at(-1);
+  return list.filter(lasts).map(e => [e, ...eventDays(e)]).filter(([, a, b]) => b >= days[0] && a <= last)
+    .sort((x, y) => x[1].localeCompare(y[1]) || y[2].localeCompare(x[2]))
+    .map(([e, a, b]) => {
+      const from = Math.max(0, days.indexOf(a)), to = days.indexOf(b > last ? last : b), row = free(rows, from);
+      rows[row] = to + 1; return { e, from, to, row };
+    });
+}
+// The rest goes in a day by the clock: from and to in minutes since midnight, and what's on at the same time shares the
+// width (of: how many, lane: which one). Something short takes the room of half an hour, or there'd be nothing to read.
+const ROOM = 30;
+export function dayBlocks(list, k) {
+  const mins = (w, other) => { const d = new Date(w.at), on = dayKey(d); return on == k ? d.getHours() * 60 + d.getMinutes() : on < k ? 0 : other; };
+  let ends = []; // of the ones that touch each other, one way or another
+  return onDay(list, k).filter(e => !lasts(e)).map(e => { const from = Math.min(mins(e.start, 0), 1440 - ROOM); return { e, from, to: Math.max(from + ROOM, mins(e.end, 1440)) }; })
+    .sort((x, y) => x.from - y.from || y.to - x.to)
+    .map(x => { if (x.from >= Math.max(...ends)) ends = []; const lane = free(ends, x.from); ends[lane] = x.to; return { ...x, lane, ends }; })
+    .map(({ ends, ...x }) => ({ ...x, of: ends.length }));
+}
 // Over a day's events: "today, 25 grudnia", "poniedziałek, 28 grudnia".
 export function dayName(k, now = new Date()) {
-  const n = daysBetween(now, dayAt(k)), d = dayAt(k), date = d.toLocaleDateString(LOCALE, { day: "numeric", month: "long" });
-  return `${n == 0 ? "today" : n == 1 ? "tomorrow" : d.toLocaleDateString(LOCALE, { weekday: "long" })}, ${date}`;
+  const n = daysBetween(now, dayAt(k)), d = dayAt(k), date = say(d, { day: "numeric", month: "long" });
+  return `${n == 0 ? "today" : n == 1 ? "tomorrow" : say(d, { weekday: "long" })}, ${date}`;
 }
 
 // ---- reading and answering ----
