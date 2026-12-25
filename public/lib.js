@@ -74,7 +74,7 @@ export function quickTimes(now = new Date()) {
 }
 // A time as <input type="datetime-local"> wants it.
 export const localInput = t => new Date(t - new Date(t).getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
-// An event's start or end in a calendar invitation ({ at, tz, allDay }), with its time zone when it isn't ours.
+// An event's start or end in a calendar invitation ({ at, tz, allDay }), with its time zone when it isn't ours and the server couldn't tell the moment (src/ics.ts).
 export function eventTime(w, timeOnly = false, tz = Intl.DateTimeFormat().resolvedOptions().timeZone) {
   const d = new Date(w.at), date = say(d, { weekday: "short", day: "numeric", month: "long" });
   if (w.allDay) return date;
@@ -82,7 +82,7 @@ export function eventTime(w, timeOnly = false, tz = Intl.DateTimeFormat().resolv
 }
 // When an invitation's event happens, on one line: the end gets a date only when it's on another day.
 export function eventSpan(v) {
-  const sameDay = v.end && !v.start.allDay && v.end.at.slice(0, 10) == v.start.at.slice(0, 10);
+  const sameDay = v.end && !v.start.allDay && dayKey(new Date(v.end.at)) == dayKey(new Date(v.start.at));
   return eventTime(v.start) + (v.end && !v.start.allDay ? "–" + eventTime(v.end, sameDay) : "");
 }
 

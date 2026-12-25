@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { createApp } from "../src/app";
 import { calendarUrl, createCalendar, xml, type Edit } from "../src/calendar";
 import type { Config, Mailbox } from "../src/core";
+import { readInvite } from "../src/ics";
 import { memoryStore } from "../src/store";
 
 const CFG: Config = { EMAIL: "sam@icloud.com", PASSWORD: "secret" }, HOME = "/123/calendars/";
@@ -226,6 +227,24 @@ describe("invitations answered in the mail", () => {
     expect([...files.values()][0]).not.toMatch(/ORGANIZER|ATTENDEE|METHOD|VALARM/); // or the calendar server would answer Ann too
     expect(await cal.answered(invite("11"), false)).toBe(false); expect(files.size).toBe(0);
     expect(await cal.answered(invite("11"), false)).toBe(false);
+  });
+
+  test("in the mail, too, its time is the moment it happens, whatever zone it was written in", async () => {
+    const at = (start: string, zone = "") => readInvite(ics(["UID:z", "SUMMARY:z", `DTSTART${start}`, "DTEND:20270105T230000Z"]).replace("BEGIN:VEVENT", `${zone}${zone && "\r\n"}BEGIN:VEVENT`))!.start!.at;
+    const outlook = WARSAW.replace("TZID:Europe/Warsaw", "TZID:(UTC+01:00) Sarajevo\\, Warsaw").replace("19810329", "16010325").replace("19961027", "16011028");
+    expect(at(";TZID=Europe/Warsaw:20270104T100000", WARSAW)).toBe("2027-01-04T09:00:00.000Z"); expect(at(";TZID=Europe/Warsaw:20270704T100000", WARSAW)).toBe("2027-07-04T08:00:00.000Z");
+    expect(at(';TZID="(UTC+01:00) Sarajevo, Warsaw":20270704T100000', outlook)).toBe("2027-07-04T08:00:00.000Z");
+    expect(at(";TZID=America/New_York:20270104T220000")).toBe("2027-01-05T03:00:00.000Z"); expect(at(";TZID=America/New_York:20270704T220000")).toBe("2027-07-05T02:00:00.000Z"); // named, but not written out
+    expect(at(";TZID=Asia/Kolkata:20270104T220000", WARSAW)).toBe("2027-01-04T16:30:00.000Z");
+    // A zone nobody can tell, or written wrong: as it's written, and the page says which zone.
+    expect(at(";TZID=Home:20270104T100000")).toBe("2027-01-04T10:00:00"); expect(at(";TZID=Home:20270104T100000", "BEGIN:VTIMEZONE\r\nTZID:Home\r\nEND:VTIMEZONE")).toBe("2027-01-04T10:00:00");
+    expect(at(";TZID=Home:20270104T100000", WARSAW.replace("Europe/Warsaw", "Home").replaceAll("RRULE:FREQ=YEARLY", "RRULE:nonsense"))).toBe("2027-01-04T10:00:00");
+    // Rules clocks don't have, which would take forever: by the zone's name instead, here and in the calendar.
+    const endless = WARSAW.replace("FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU", "FREQ=SECONDLY"), began = Date.now();
+    expect(at(";TZID=Europe/Warsaw:20270104T100000", endless)).toBe("2027-01-04T09:00:00.000Z"); expect(at(";TZID=Home:20270104T100000", endless.replace("Europe/Warsaw", "Home"))).toBe("2027-01-04T10:00:00");
+    put("endless", ics(["UID:e", "SUMMARY:e", "DTSTART;TZID=Europe/Warsaw:20270104T100000"]).replace("BEGIN:VEVENT", `${endless}\r\nBEGIN:VEVENT`));
+    expect((await list()).length).toBe(1); expect(Date.now() - began).toBeLessThan(2000);
+    expect(at(":20270104T100000Z")).toBe("2027-01-04T10:00:00Z"); expect(at(":20270104T100000")).toBe("2027-01-04T10:00:00"); expect(at(";VALUE=DATE:20270104")).toBe("2027-01-04");
   });
 
   test("one day of a series goes into the series that's there", async () => {

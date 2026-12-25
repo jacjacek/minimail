@@ -5,7 +5,7 @@ import { Buffer } from "node:buffer";
 import ICAL from "ical.js";
 import { imapHost, type Config } from "./core";
 import { fail, json, jsonBody } from "./http";
-import type { When } from "./ics";
+import { zoneIn, type When } from "./ics";
 
 type Cal = { id: string; url: string; name: string; write: boolean };
 /** One event as the page shows it; each day of a repeating one is an event of its own. */
@@ -59,15 +59,10 @@ function time(w: Pick<When, "at">, zone?: ICAL.Timezone) {
 
 // ---- events in a file ----
 const MOST = 20_000; // repeats looked through, at most (50 years of days): a rule can say every second
-const zones = new Map<string, ICAL.Timezone>(); // by how they're written: each file brings its own copy, and working one out takes longer than all the rest
 const parse = (ics: string) => {
   const vcal = new ICAL.Component(ICAL.parse(ics) as any);
   if (vcal.name != "vcalendar") throw fail(400, "That isn't a calendar event");
-  vcal.getTimeZoneByID = (id: string) => {
-    const z = vcal.getAllSubcomponents("vtimezone").find(z => z.getFirstPropertyValue("tzid") == id), k = String(z);
-    if (z && !zones.has(k)) zones.set(k, new ICAL.Timezone(z));
-    return zones.get(k) ?? null as any;
-  };
+  vcal.getTimeZoneByID = (id: string) => zoneIn(vcal, id) ?? null as any;
   return vcal;
 };
 const eventsIn = (vcal: ICAL.Component) => vcal.getAllSubcomponents("vevent").map(c => new ICAL.Event(c, { exceptions: [] } as any));

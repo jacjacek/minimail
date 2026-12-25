@@ -215,6 +215,7 @@ export function goTo(p) {
   if (drawn()) closeDrawer();
 }
 function renderFolders() {
+  document.body.classList.toggle("cal", hasCalendar); // an invitation may be open already: its "See the day"
   const rank = x => (ORDER.indexOf(x.use) + 1 || 99);
   folders.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
   let last;
@@ -755,7 +756,7 @@ function inviteCard(b) {
   return `<div class="invite"><b>${esc(v.summary || "Invitation")}</b><div class="when">${esc(span)}${v.location ? " · " + esc(v.location) : ""}</div>
     ${v.organizer ? `<div class="when">from ${esc(who(v.organizer))}</div>` : ""}
     ${v.method == "CANCEL" ? '<div class="when">This event was cancelled</div>' : answer
-      ? `<div class="iacts">${done ? `<span>${done == "accept" ? "You accepted" : "You declined"}</span>` : ""}<button data-rsvp="accept">Accept</button><button data-rsvp="decline">Decline</button>${hasCalendar ? `<button data-day="${v.start.allDay ? v.start.at : dayKey(new Date(v.start.at))}">See the day</button>` : ""}</div>` : ""}</div>`;
+      ? `<div class="iacts">${done ? `<span>${done == "accept" ? "You accepted" : "You declined"}</span>` : ""}<button data-rsvp="accept">Accept</button><button data-rsvp="decline">Decline</button><button data-day="${v.start.allDay ? v.start.at : dayKey(new Date(v.start.at))}">See the day</button></div>` : ""}</div>`;
 }
 async function rsvp(b, accept) {
   try {
