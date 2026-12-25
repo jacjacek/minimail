@@ -28,9 +28,9 @@ const I = {
   bell: svg("M5 13.5V9a5 5 0 0 1 10 0v4.5l1.5 2h-13zM8.5 17.5h3"), devices: svg("M3 12V5h11v2.5M1.5 15h10M14 9h4.5v8H14zM16.25 14.75h.01"),
   out: svg("M8 3.5H4.5v13H8M12.5 6.5 16 10l-3.5 3.5M16 10H8"),
 };
-const NAMES = { "\\Inbox": "Inbox", "\\Snoozed": "Snoozed", "\\Drafts": "Drafts", "\\Sent": "Sent", "\\Archive": "Archive", "\\Junk": "Spam", "\\Trash": "Trash" };
+const NAMES = { "\\Inbox": "Inbox", "\\Snoozed": "Snoozed", "\\Drafts": "Drafts", "\\Sent": "Sent", "\\Archive": "Archive", "\\Junk": "Spam", "\\Trash": "Trash", "\\Flagged": "Starred", "\\Important": "Important" };
 const ORDER = Object.keys(NAMES);
-const FICON = { "\\Inbox": "inbox", "\\Snoozed": "clock", "\\Drafts": "draft", "\\Sent": "sent", "\\Archive": "archive", "\\Junk": "spam", "\\Trash": "trash" };
+const FICON = { "\\Inbox": "inbox", "\\Snoozed": "clock", "\\Drafts": "draft", "\\Sent": "sent", "\\Archive": "archive", "\\Junk": "spam", "\\Trash": "trash", "\\Flagged": "star" };
 const phoneMQ = matchMedia("(max-width: 700px)"), narrowMQ = matchMedia("(max-width: 1100px)"), mouseMQ = matchMedia("(hover: hover) and (pointer: fine)");
 export const isPhone = () => phoneMQ.matches;
 // On the Home Screen, minimail is an app, and an app doesn't zoom: a stray pinch left it all enlarged. Safari ignores the
@@ -97,7 +97,8 @@ function fadeOut(el) {
 }
 function show(el) { el.classList.remove("out"); el.hidden = false; }
 const path = use => folders.find(x => x.use == use)?.path;
-const fname = p => { const x = folders.find(y => y.path == p); return x ? NAMES[x.use] || x.name : p == "INBOX" ? "Inbox" : p; };
+// view: a Gmail folder that shows mail from the others too; the one that takes archived mail is All Mail.
+const fname = p => { const x = folders.find(y => y.path == p); return x ? (x.view && x.use == "\\Archive" ? "All Mail" : NAMES[x.use] || x.name) : p == "INBOX" ? "Inbox" : p; };
 export const inDrafts = () => f == path("\\Drafts");
 const key = m => `${m.f}:${m.uid}`;
 const byId = id => threads.find(t => t.id == id);
@@ -223,7 +224,7 @@ function renderFolders() {
 // kept as a shift: folders asked for before the server had done it still show the old count, so the shift is laid over
 // them, as moves are over the list (overlay); once folders asked for after it come back, the server's count is right.
 const shifts = new Set(); // { d: folder → change in its count, done: the ticket when the server had it }
-const shiftBy = (list, d, sign = 1) => { for (const x of list) if (d[x.path]) x.unseen = Math.max(0, x.unseen + sign * d[x.path]); };
+const shiftBy = (list, d, sign = 1) => { for (const x of list) if (d[x.path] && !x.view) x.unseen = Math.max(0, x.unseen + sign * d[x.path]); };
 function shift(d) {
   const s = { d, done: 0 };
   if (Object.values(d).some(Boolean)) { shifts.add(s); shiftBy(folders, d); renderFolders(); }

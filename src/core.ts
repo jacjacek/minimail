@@ -3,7 +3,7 @@ import { Buffer } from "node:buffer";
 import net from "node:net";
 import iconv from "iconv-lite";
 import {
-  ImapFlow, type FetchMessageObject, type FetchQueryObject, type ImapFlowOptions, type MailboxObject, type MessageEnvelopeObject,
+  ImapFlow, type FetchMessageObject, type FetchQueryObject, type ImapFlowOptions, type ListResponse, type MailboxObject, type MessageEnvelopeObject,
   type MessageStructureObject, type SearchObject,
 } from "imapflow";
 import { simpleParser, type AddressObject, type ParsedMail } from "mailparser";
@@ -31,7 +31,8 @@ export type Draft = {
 export type Addr = { name?: string; address?: string };
 export type Moved = { uid: number; mid: string }; // where a moved message went: its new UID (0 if unknown), and its Message-ID
 type Identity = { name: string; address: string };
-type Folder = { path: string; name: string; use: string | null; unseen: number };
+// view: Gmail's All Mail, Starred and Important, which show mail that is in other folders too.
+type Folder = { path: string; name: string; use: string | null; unseen: number; view?: boolean };
 type TextPart = { part: string; type: string; enc: string; charset: string };
 export type Summary = Item & {
   mid: string; irt: string; refs: string[]; from?: Addr; to: Addr[]; cc: Addr[]; tp?: TextPart;
@@ -45,6 +46,8 @@ const PREFIX = /^\s*((re|fwd?|aw|wg|sv|vs|odp|tr|r)(\[\d+\])?\s*:\s*)+/i;
 // Images and PDFs may open in the browser; anything else is always a download.
 export const VIEWABLE = ["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf"];
 export const SNOOZED = "Snoozed";
+// Gmail works its own way (see "Gmail" in createMailbox). Known by its address, or by its server for a domain of your own there.
+const GMAIL = /(^|[@.])(gmail|googlemail)\.com$/i;
 // Folder names you can type in "in:…", by what the folder is for.
 const NAMED: Record<string, string> = {
   inbox: "\\Inbox", sent: "\\Sent", drafts: "\\Drafts", archive: "\\Archive", trash: "\\Trash", spam: "\\Junk", junk: "\\Junk",
@@ -187,13 +190,44 @@ export type Mark = { validity: string; uid: number; at: number };
 // toSpam: these messages (by spamKey) are about to go to Spam because you or a rule sent them there, so rescue() leaves
 // them there.
 type MailboxOptions = {
-  idleMs?: number; cacheBytes?: number; keep?: PreviewStore;
+  idleMs?: number; cache?: MessageCache; keep?: PreviewStore;
   backToInbox?: (mids: string[]) => Promise<unknown>; toSpam?: (keys: string[]) => Promise<unknown>;
 };
 
-export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 64 * 2 ** 20, keep, backToInbox, toSpam }: MailboxOptions = {}) {
+// The last few opened messages, attachments included, for every account together. Bounded by size, not count: a Durable
+// Object has 128 MB in all.
+export function messageCache(max = 64 * 2 ** 20) {
+  const kept = new Map<string, { mail: ParsedMail; bytes: number }>();
+  let total = 0;
+  const drop = (k: string) => { const hit = kept.get(k); if (hit) { total -= hit.bytes; kept.delete(k); } };
+  return {
+    drop,
+    get(k: string) {
+      const hit = kept.get(k);
+      if (hit) { kept.delete(k); kept.set(k, hit); } // most recently used goes last
+      return hit?.mail;
+    },
+    put(k: string, mail: ParsedMail, bytes: number) {
+      if (bytes > max / 2) return;
+      drop(k);
+      kept.set(k, { mail, bytes });
+      total += bytes;
+      while (total > max) drop(kept.keys().next().value!);
+    },
+  };
+}
+type MessageCache = ReturnType<typeof messageCache>;
+
+export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cache = messageCache(), keep, backToInbox, toSpam }: MailboxOptions = {}) {
   if (!cfg.EMAIL || !cfg.PASSWORD) throw fail(500, "EMAIL and PASSWORD must be set");
-  const auth = { user: cfg.EMAIL, pass: cfg.PASSWORD };
+  // Gmail: a folder is a label, and a message is kept once, whatever labels it has. So archiving is a move to All Mail,
+  // which holds everything but Spam and Trash (folders); a message in another folder may be in the Inbox too (fromInbox);
+  // deleting is done in Trash (erase); one Message-ID is one message, so a draft saved again or sent takes a new one
+  // (build); and what goes out through its SMTP server is already in Sent (deliver).
+  const gmail = GMAIL.test(cfg.IMAP_HOST || "") || GMAIL.test(cfg.EMAIL);
+  const snoozeFolder = gmail ? "Snoozed in minimail" : SNOOZED; // Gmail has a Snoozed of its own, which IMAP doesn't show
+  // Google shows an app password in groups of four, with spaces that aren't part of it.
+  const auth = { user: cfg.EMAIL, pass: gmail ? cfg.PASSWORD.replace(/\s+/g, "") : cfg.PASSWORD };
   const imapPort = Number(cfg.IMAP_PORT || 993), smtpPort = Number(cfg.SMTP_PORT || 587);
   const limit = Number(cfg.MAX_ATTACHMENTS_MB || 20) * 1048576;
   // The addresses you send from: FROM first, then ALIASES (which take FROM's name unless they bring their own).
@@ -208,7 +242,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
   const mine = (a?: Addr) => !!a?.address && isMe(a.address);
   const identity = (address?: string) => identities.find(a => a.address.toLowerCase() == (address || "").toLowerCase());
   const domainOf = (address: string) => (address.match(/@([^>\s]+)/)?.[1] || "minimail.local").toLowerCase();
-  const smtpHost = cfg.SMTP_HOST || "smtp.mail.me.com";
+  const smtpHost = cfg.SMTP_HOST || (gmail ? "smtp.gmail.com" : "smtp.mail.me.com");
   const smtp = nodemailer.createTransport({
     host: smtpHost, port: smtpPort, secure: smtpPort == 465, auth,
     name: domainOf(identities[0].address), // the EHLO greeting; a real domain looks better to spam filters than a bare word
@@ -225,7 +259,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
 
   // One IMAP connection, reused across requests and closed after a quiet period.
   const imap = (more: Partial<ImapFlowOptions> = {}) => new ImapFlow({
-    host: cfg.IMAP_HOST || "imap.mail.me.com", port: imapPort, secure: imapPort == 993, auth, logger: false, disableCompression: true, ...more,
+    host: cfg.IMAP_HOST || (gmail ? "imap.gmail.com" : "imap.mail.me.com"), port: imapPort, secure: imapPort == 993, auth, logger: false, disableCompression: true, ...more,
   });
   let conn: Promise<ImapFlow> | undefined, idle: ReturnType<typeof setTimeout> | undefined;
   function client() {
@@ -273,8 +307,21 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
     const list = await withClient(c => c.list(counts ? { statusQuery: { unseen: true } } : {}));
     return (folderCache = list
       .filter(f => !f.flags.has("\\Noselect") && f.path != "Notes") // Notes = iCloud notes, not mail
-      .map(f => ({ path: f.path, name: f.name, use: f.path == "INBOX" ? "\\Inbox" : f.specialUse || null, unseen: f.status?.unseen || 0 })));
+      .map(f => ({
+        path: f.path, name: f.name, use: f.path == "INBOX" ? "\\Inbox" : f.specialUse || null, unseen: f.status?.unseen || 0,
+        ...(gmail && ofGmail(f, list)),
+      })));
   }
+  // What a Gmail folder is for, where that isn't what its special use says. All Mail is the archive, and a label that is
+  // only called Archive isn't. The unread mail in a view is counted where it is.
+  function ofGmail(f: ListResponse, list: ListResponse[]): Partial<Folder> {
+    if (f.specialUse == "\\All") return { use: "\\Archive", view: true, unseen: 0 };
+    if (f.specialUse == "\\Flagged") return { view: true, unseen: 0 };
+    if (f.flags.has("\\Important")) return { use: "\\Important", view: true, unseen: 0 };
+    if (f.path == snoozeFolder) return { use: "\\Snoozed" };
+    return f.specialUse == "\\Archive" && list.some(x => x.specialUse == "\\All") ? { use: null } : {};
+  }
+  const allMail = async () => (await knownFolders()).find(f => f.view && f.use == "\\Archive")?.path;
   // Which folders there are: without the counts, and asked once however many want to know at the same time (a list of
   // conversations looks up five), because after a restart everything else waits for it.
   async function knownFolders() {
@@ -314,17 +361,21 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
   }
   // The newest n messages in a folder, or the newest n that match a search (src/search.ts); `more` says whether older ones exist.
   type Filter = Pick<Query, "criteria" | "att">;
-  const recent = (f: string, n: number, q: Filter = { criteria: null, att: false }, query = QUERY) => box(f, async c => {
-    const open = c.mailbox as MailboxObject;
-    validity.set(f, String(open.uidValidity));
-    const wide = q.att ? 4 * n : n; // with attachments only: look further back
-    const found = q.criteria ? (await c.search(q.criteria, { uid: true })) || [] : [];
-    const range = q.criteria ? found.slice(-wide) : open.exists ? `${Math.max(1, open.exists - n + 1)}:*` : [];
-    let list: Summary[] = [];
-    if (range.length) for await (const m of c.fetch(range, query, { uid: !!q.criteria })) list.push(summary(f, m));
-    if (q.att) list = list.filter(m => m.att).sort((a, b) => b.uid - a.uid).slice(0, n);
-    return { list, more: q.criteria ? found.length > wide : open.exists > n };
-  }, { latest: true });
+  const recent = async (f: string, n: number, q: Filter = { criteria: null, att: false }, query = QUERY) => {
+    const others = gmail && f != (await special("\\Drafts")); // Gmail shows drafts in All Mail too: they come from Drafts
+    return box(f, async c => {
+      const open = c.mailbox as MailboxObject;
+      validity.set(f, String(open.uidValidity));
+      const wide = q.att ? 4 * n : n; // with attachments only: look further back
+      const found = q.criteria ? (await c.search(q.criteria, { uid: true })) || [] : [];
+      const range = q.criteria ? found.slice(-wide) : open.exists ? `${Math.max(1, open.exists - n + 1)}:*` : [];
+      let list: Summary[] = [];
+      if (range.length) for await (const m of c.fetch(range, query, { uid: !!q.criteria })) list.push(summary(f, m));
+      if (others) list = list.filter(m => !m.draft);
+      if (q.att) list = list.filter(m => m.att).sort((a, b) => b.uid - a.uid).slice(0, n);
+      return { list, more: q.criteria ? found.length > wide : open.exists > n };
+    }, { latest: true });
+  };
 
   // wait = false: answer at once, with the previews fetched so far, and fetch the rest in the background (pending: true).
   // Previews take most of a cold list's time (a fetch per text part, ~50 ms a message on iCloud).
@@ -352,9 +403,9 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
   // "in:all": the same search in every folder except Drafts, Trash and Spam, newest conversations first.
   async function everywhere(query: Filter, n: number, wait: boolean) {
     if (!query.criteria) throw fail(400, "Add something to search for");
-    const skip = ["\\Drafts", "\\Trash", "\\Junk"];
-    const found: Summary[] = [];
-    for (const x of await knownFolders()) {
+    const skip = ["\\Drafts", "\\Trash", "\\Junk"], all = await allMail(); // Gmail: one folder with all of it
+    const found: Summary[] = all ? (await recent(all, n, query)).list : [];
+    if (!all) for (const x of await knownFolders()) {
       if (!skip.includes(x.use || "")) found.push(...(await recent(x.path, 60, query).then(r => r.list, () => [])));
     }
     const out = group(found, isMe).map(g => toThread(g, () => true)).sort(byDateDesc).slice(0, n);
@@ -455,23 +506,12 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
   }
 
   // ---- full messages ----
-  // The last few opened messages, attachments included. Bounded by size, not count: a Durable Object has 128 MB in all.
-  const parsedCache = new Map<string, { mail: ParsedMail; bytes: number }>();
-  let cachedBytes = 0;
-  const uncache = (k: string) => { const hit = parsedCache.get(k); if (hit) { cachedBytes -= hit.bytes; parsedCache.delete(k); } };
-  function cached(k: string) {
-    const hit = parsedCache.get(k);
-    if (hit) { parsedCache.delete(k); parsedCache.set(k, hit); } // most recently used goes last
-    return hit?.mail;
-  }
+  // Opened ones are kept (messageCache) by account, folder and UID.
+  const ckey = (k: string) => `${cfg.EMAIL}\n${k}`;
+  const uncache = (k: string) => cache.drop(ckey(k)), cached = (k: string) => cache.get(ckey(k));
   async function parse(k: string, source: Buffer) {
-    const mail = await simpleParser(source), bytes = source.length * 2; // source + decoded parts, roughly
-    if (bytes <= cacheBytes / 2) {
-      uncache(k);
-      parsedCache.set(k, { mail, bytes });
-      cachedBytes += bytes;
-      while (cachedBytes > cacheBytes) uncache(parsedCache.keys().next().value!);
-    }
+    const mail = await simpleParser(source);
+    cache.put(ckey(k), mail, source.length * 2); // source + decoded parts, roughly
     return mail;
   }
   async function parsed(f: string, uid: number) {
@@ -573,6 +613,38 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
       return uids.map(uid => ({ uid: (res && res.uidMap?.get(uid)) || 0, mid: known.get(uid) || "" }));
     });
   }
+  // Gmail: a message seen in All Mail, Starred or a label of yours may be in the Inbox too, and a move from there only takes
+  // off that label. So what takes mail out of the Inbox (archive, snooze, a move out of a view) starts from the Inbox for
+  // the messages that are in it. One in a view that isn't in the Inbox is archived already.
+  async function fromInbox(items: Item[], action: string) {
+    if (!gmail || !["archive", "snooze", "move"].includes(action)) return items;
+    const views = (await knownFolders()).filter(f => f.view).map(f => f.path), out: Item[] = [];
+    for (const [f, uids] of byFolder(items)) {
+      const ids = new Map<number, string>(), inbox = new Map<number, number>(); // by UID in f: Gmail's id for it, and its UID in the Inbox
+      if (f != "INBOX" && (action != "move" || views.includes(f))) await box(f, async c => {
+        for await (const m of c.fetch(uids.join(","), { labels: true }, { uid: true })) if (m.emailId && m.labels?.has("\\Inbox")) ids.set(m.uid, m.emailId);
+      });
+      if (ids.size) await box("INBOX", c => Promise.all([...ids].map(async ([uid, emailId]) => {
+        const [there] = (await c.search({ emailId }, { uid: true })) || [];
+        if (there) inbox.set(uid, there);
+      })));
+      for (const uid of uids) {
+        if (inbox.has(uid)) out.push({ f: "INBOX", uid: inbox.get(uid)! });
+        else if (action != "archive" || !views.includes(f)) out.push({ f, uid });
+      }
+    }
+    return out;
+  }
+  // Deletes for good. In Gmail that takes a move to Trash first: deleted anywhere else, a message stays in All Mail.
+  async function erase(f: string, uid: number) {
+    const trash = gmail ? await special("\\Trash") : undefined;
+    if (trash && f != trash) {
+      [{ uid }] = await move(f, [uid], trash);
+      if (!uid) return; // in Trash, which Gmail empties
+      f = trash;
+    }
+    await box(f, c => c.messageDelete(String(uid), { uid: true }));
+  }
   // Moves answer with where the messages went, so they can be moved back (undo).
   async function act(items: Item[], action: string, to?: string, { asNew = false } = {}) {
     contextCache.clear();
@@ -580,7 +652,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
     const spam = !!(toSpam && dest) && dest == (await special("\\Junk"));
     const undo: { f: string; uids: number[]; to: string }[] = [];
     let gone = false;
-    for (const [f, uids] of byFolder(items)) {
+    for (const [f, uids] of byFolder(await fromInbox(items, action))) {
       const set = uids.join(",");
       if (flag) {
         const [name, on] = flag;
@@ -590,7 +662,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
         await box(f, c => c.messageDelete(set, { uid: true }));
         gone = true;
       } else {
-        const moved = await move(f, uids, dest, { asNew, spam });
+        const moved = await move(f, uids, dest, { mids: gmail, asNew, spam }); // Gmail: in case it doesn't say where to
         let back = moved.map(m => m.uid).filter(u => u > 0);
         const mids = moved.map(m => m.mid).filter(Boolean);
         if (!back.length && mids.length) back = await box(dest, async c => (await Promise.all(mids.map(mid => uidsOf(c, mid)))).flat());
@@ -660,7 +732,8 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
     });
     const data = (async () => {
       const [inbox, archive, sent] = await Promise.all(["\\Inbox", "\\Archive", "\\Sent"].map(u => special(u)));
-      const got = [await look(inbox, { from: a }), await look(archive, { from: a })], wrote = await look(sent, { to: a });
+      const all = await allMail(); // Gmail: the Inbox is in it
+      const got = [await look(all ? undefined : inbox, { from: a }), await look(archive, { from: a })], wrote = await look(sent, { to: a });
       const dates = [...got, wrote].map(x => x.since).filter((d): d is Date => !!d && +d > 0);
       const since = dates.length ? new Date(Math.min(...dates.map(Number))).toISOString() : undefined;
       return { from: got[0].n + got[1].n, to: wrote.n, since };
@@ -682,7 +755,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
     if (total > limit) throw fail(413, `Attachments can be up to ${mb(limit)} in total. These come to ${mb(total)}.`);
     const sender = d.from ? identity(d.from) : identities[0];
     if (!sender) throw fail(400, `You can't send from ${d.from}`);
-    const mid = d.mid || `<${crypto.randomUUID()}@${domainOf(sender.address)}>`;
+    const mid = (!gmail && d.mid) || `<${crypto.randomUUID()}@${domainOf(sender.address)}>`;
     // Drafts keep the formatting marks as typed, so they can be edited again; sent mail gets a clean plain part.
     const text = d.text || "", html = isFormatted(text) ? toHtml(text) : undefined;
     const mail: Mail.Options = {
@@ -706,10 +779,10 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
   }
   async function discard(uid: number) {
     const folder = await special("\\Drafts");
-    if (folder) { await box(folder, c => c.messageDelete(String(uid), { uid: true })).catch(() => {}); uncache(`${folder}:${uid}`); contextCache.delete(folder); }
+    if (folder) { await erase(folder, uid).catch(() => {}); uncache(`${folder}:${uid}`); contextCache.delete(folder); }
     return { ok: true };
   }
-  // A draft by its Message-ID (it keeps the same one across saves), as something send() takes.
+  // A draft by its Message-ID (it keeps the same one across saves, but in Gmail: see noted in src/app.ts), as something send() takes.
   async function draftByMid(mid: string): Promise<Draft | undefined> {
     const folder = await special("\\Drafts");
     if (!folder || !mid) return;
@@ -726,6 +799,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
     smtpTrace.length = 0;
     await smtp.sendMail(mail);
     contextCache.clear(); contactCache = undefined;
+    if (gmail && GMAIL.test(smtpHost)) return; // already there
     const sent = await special("\\Sent");
     if (sent && raw) await withClient(c => c.append(sent, raw, ["\\Seen"])).catch((e: Error) => console.error("sent copy:", e.message));
   }
@@ -765,14 +839,14 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
   // ---- snoozing: messages wait in the Snoozed folder and come back to the Inbox as unread ----
   async function snooze(items: Item[]) {
     contextCache.clear();
-    if (!(await folders()).some(x => x.path == SNOOZED)) await createFolder(SNOOZED);
+    if (!(await folders()).some(x => x.path == snoozeFolder)) await createFolder(snoozeFolder);
     const moved: Moved[] = [];
-    for (const [f, uids] of byFolder(items)) {
-      if (f == SNOOZED) continue;
-      moved.push(...(await move(f, uids, SNOOZED, { mids: true })));
+    for (const [f, uids] of byFolder(await fromInbox(items, "snooze"))) {
+      if (f == snoozeFolder) continue;
+      moved.push(...(await move(f, uids, snoozeFolder, { mids: true })));
       for (const uid of uids) uncache(`${f}:${uid}`);
     }
-    return { folder: SNOOZED, moved };
+    return { folder: snoozeFolder, moved };
   }
   async function unsnooze(folder: string, list: Moved[]) {
     contextCache.clear();

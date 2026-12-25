@@ -2,7 +2,7 @@
 // (send later, snooze), rules, live updates and push. The host gives it a Store and a way to be woken up later.
 import { route } from "./api";
 import { createAuth, type Who } from "./auth";
-import { createMailbox, SNOOZED, type Config, type Item, type Mailbox, type Moved, type PreviewStore, type Rescue } from "./core";
+import { createMailbox, messageCache, SNOOZED, type Config, type Item, type Mailbox, type Moved, type PreviewStore, type Rescue } from "./core";
 import { fail, json, jsonBody } from "./http";
 import { picture } from "./picture";
 import { createPush } from "./push";
@@ -19,12 +19,13 @@ type Job = { id: string; at: number; a: number; tries?: number; error?: string }
 const CHECK_EVERY = 2 * 60_000; // how often to look for new mail while there are rules, or devices that want push notifications
 const FIELDS = ["EMAIL", "PASSWORD", "FROM", "ALIASES", "NAME", "IMAP_HOST", "IMAP_PORT", "SMTP_HOST", "SMTP_PORT"] as const;
 
-// Account 1 is EMAIL, PASSWORD, …; account 2 is EMAIL_2, PASSWORD_2, … and so on up to 9.
+// Account 1 is EMAIL, PASSWORD, …; account 2 is EMAIL_2, PASSWORD_2, … and so on up to 9. One of these without its password
+// yet is left out: on Cloudflare each secret you add restarts minimail, and the other accounts go on working meanwhile.
 export function accountsFrom(env: Env): Config[] {
   const list: Config[] = [];
   for (let i = 1; i <= 9; i++) {
     const s = i == 1 ? "" : `_${i}`;
-    if (!env[`EMAIL${s}`]) continue;
+    if (!env[`EMAIL${s}`] || (i > 1 && !env[`PASSWORD${s}`])) continue;
     const c: Record<string, string | undefined> = { SMTP_DEBUG: env.SMTP_DEBUG };
     for (const k of FIELDS) c[k] = env[`${k}${s}`];
     list.push(c as Config);
@@ -57,8 +58,9 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
   });
   // One preview store for every account: a Message-ID is the same message whichever mailbox it reached.
   const keep = opts.keepPreviews ? keepIn("pv:") : undefined;
+  const cache = messageCache(opts.cacheBytes);
   const accounts = opts.mailboxes || accountsFrom(env).map((cfg, a) => createMailbox(cfg, {
-    idleMs: opts.idleMs, cacheBytes: opts.cacheBytes, keep, backToInbox: mids => rules.keep(a, mids), toSpam: keys => ours(a, keys),
+    idleMs: opts.idleMs, cache, keep, backToInbox: mids => rules.keep(a, mids), toSpam: keys => ours(a, keys),
   }));
   const rules = createRules(store, accounts);
   const sort = (a: number) => rules.sort(a).catch(e => (console.error("rules:", e.message), 0));
@@ -173,9 +175,15 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
   const soon = async () => { await store.put("check:next", 0); await host.wakeAt(Date.now() + 2000); };
 
   // Conversations carry when a draft goes out (scheduled) or a snoozed one comes back (until). The Inbox is kept (above).
+  // A draft to be sent later is known by its Message-ID, which changes as it's saved again in Gmail: its job follows.
   function noted(mb: Mailbox, a: number): Mailbox {
     return {
       ...mb,
+      async saveDraft(d, uploads) {
+        const res = await mb.saveDraft(d, uploads);
+        if (d.mid && res.mid != d.mid) for (const j of await jobs()) if (j.kind == "send" && j.a == a && j.mid == d.mid) await saveJob({ ...j, mid: res.mid });
+        return res;
+      },
       async threads(f, q = "", n = 100, how) {
         const at = Date.now(), touch = touches[a];
         const res = await mb.threads(f, q, n, how);
