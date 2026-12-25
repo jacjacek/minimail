@@ -1,23 +1,42 @@
-// The way to an event (src/way.ts), against answers as OSRM gives them.
+// The way to an event (src/way.ts), against answers as HERE and OSRM give them.
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { findWay } from "../src/way";
 
-const real = globalThis.fetch; let asked: string[] = [], answer: any = {};
-beforeEach(() => { asked = []; globalThis.fetch = (async (u: string) => { asked.push(String(u)); return answer instanceof Response ? answer : Response.json(answer); }) as any; spyOn(console, "error").mockImplementation(() => {}); });
+const real = globalThis.fetch; let asked: URL[] = [], answer: (url: URL) => Response;
+beforeEach(() => { asked = []; globalThis.fetch = (async (u: string) => { const url = new URL(u); asked.push(url); return answer(url); }) as any; spyOn(console, "error").mockImplementation(() => {}); });
 afterEach(() => { globalThis.fetch = real; (console.error as any).mockRestore(); });
-const why = (p: Promise<unknown>) => p.then(() => "", e => `${e.status} ${e.message}`);
+const why = (p: Promise<unknown>) => p.then(() => "", e => `${e.status} ${e.message}`), WAY = { from: "52.2309,21.0025", to: "52.1657,20.9671" };
+const osrm = (duration: number) => Response.json({ code: "Ok", routes: [{ duration, distance: 9004 }] }), here = (...durations: number[]) => Response.json({ routes: [{ id: "x", sections: durations.map(duration => ({ type: "vehicle", summary: { duration, length: 9004, baseDuration: 900 } })) }] });
+const mode = (url: URL) => url.searchParams.get("transportMode");
 
-test("the way takes whole minutes, is asked for once, and only between real places", async () => {
-  answer = { code: "Ok", routes: [{ duration: 1261.4, distance: 9004 }] };
-  for (let i = 0; i < 2; i++) expect(await findWay("52.2309,21.0025", "52.1657,20.9671", "bike")).toEqual({ minutes: 22 });
-  expect(asked).toEqual(["https://routing.openstreetmap.de/routed-bike/route/v1/driving/21.0025,52.2309;20.9671,52.1657?overview=false"]);
-  for (const [a, b, by] of [["52,21", "../x", "car"], ["52,21", "52,22", "rocket"], ["52,21", "52,22", "constructor"], ["", "52,22", "car"]]) expect(await why(findWay(a, b, by))).toBe("400 Pick both places");
-  expect(asked.length).toBe(1);
+test("without a key, and on a bike or on foot, there's no traffic in it", async () => {
+  answer = () => osrm(1261.4);
+  expect(await findWay({ ...WAY, by: "bike" }, "KEY")).toEqual({ minutes: 22, traffic: false, lanes: 0 }); expect(await findWay({ ...WAY, by: "ev", at: "2099-01-05T08:00", zone: "Europe/Warsaw" })).toEqual({ minutes: 22, traffic: false, lanes: 0 });
+  expect(asked.map(String)).toEqual(["bike", "car"].map(by => `https://routing.openstreetmap.de/routed-${by}/route/v1/driving/21.0025,52.2309;20.9671,52.1657?overview=false`));
+  for (const x of [{ to: "../x" }, { by: "rocket" }, { by: "constructor" }, { from: "" }]) expect(await why(findWay({ ...WAY, by: "car", ...x }, "KEY"))).toBe("400 Pick both places");
+  expect(asked.length).toBe(2);
 });
 
-test("no way there, or no answer: said so, and asked again the next time", async () => {
-  answer = Response.json({ code: "NoRoute", message: "Impossible" }, { status: 400 }); expect(await why(findWay("52,21", "10,10", "car"))).toBe("404 There's no way there");
-  answer = new Response("<html>busy", { status: 503 }); expect(await why(findWay("52,21", "10,10", "car"))).toBe("502 Can't reach the map");
-  answer = Response.json({ message: "Too many" }, { status: 429 }); expect(await why(findWay("52,21", "10,10", "car"))).toBe("502 Can't reach the map");
-  answer = { code: "Ok", routes: [{ duration: 60 }] }; expect(await findWay("52,21", "10,10", "car")).toEqual({ minutes: 1 }); expect(asked.length).toBe(4);
+test("with one, a car's has the traffic of the hour you have to be there", async () => {
+  answer = () => here(1200, 301);
+  expect(await findWay({ ...WAY, by: "car", at: "2099-01-05T08:00", zone: "Europe/Warsaw" }, "KEY")).toEqual({ minutes: 26, traffic: true, lanes: 0 });
+  expect(asked[0].origin + asked[0].pathname).toBe("https://router.hereapi.com/v8/routes"); expect(Object.fromEntries(asked[0].searchParams)).toEqual({ transportMode: "car", origin: WAY.from, destination: WAY.to, return: "summary", arrivalTime: "2099-01-05T07:00:00Z", apiKey: "KEY" });
+  await findWay({ ...WAY, by: "car", at: "2020-01-05T08:00", zone: "Europe/Warsaw" }, "KEY"); expect(asked[1].searchParams.has("arrivalTime")).toBe(false); // that's gone: as it is now
+});
+
+test("an electric one takes the bus lanes, as a taxi does, when that's quicker", async () => {
+  answer = url => here(mode(url) == "taxi" ? 1260 : 1980); expect(await findWay({ ...WAY, by: "ev" }, "KEY")).toEqual({ minutes: 21, traffic: true, lanes: 12 }); expect(asked.map(mode)).toEqual(["car", "taxi"]);
+  answer = url => here(mode(url) == "taxi" ? 2000 : 1980); expect(await findWay({ ...WAY, by: "ev" }, "KEY")).toEqual({ minutes: 33, traffic: true, lanes: 0 });
+  answer = url => (mode(url) == "taxi" ? Response.json({ title: "Malformed request" }, { status: 400 }) : here(1980)); expect(await findWay({ ...WAY, by: "ev" }, "KEY")).toEqual({ minutes: 33, traffic: true, lanes: 0 });
+});
+
+test("a key that's refused leaves the way without traffic", async () => {
+  answer = url => (url.host == "router.hereapi.com" ? Response.json({ error: "Unauthorized", error_description: "apiKey invalid" }, { status: 401 }) : osrm(600));
+  expect(await findWay({ ...WAY, by: "ev" }, "BAD")).toEqual({ minutes: 10, traffic: false, lanes: 0 }); expect(JSON.stringify((console.error as any).mock.calls)).not.toContain("BAD");
+});
+
+test("no way there, or no answer: said so", async () => {
+  answer = () => Response.json({ code: "NoRoute", message: "Impossible" }, { status: 400 }); expect(await why(findWay({ ...WAY, by: "car" }))).toBe("404 There's no way there");
+  answer = () => new Response("<html>busy", { status: 503 }); expect(await why(findWay({ ...WAY, by: "car" }))).toBe("502 Can't reach the map");
+  answer = () => Response.json({ message: "Too many" }, { status: 429 }); expect(await why(findWay({ ...WAY, by: "car" }))).toBe("502 Can't reach the map");
 });

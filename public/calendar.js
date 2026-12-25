@@ -150,7 +150,7 @@ function openEvent(b) {
   const e = find(b.dataset.ev), cal = e && calOf(e); if (!cal) return;
   const act = (cmd, icon, label, k) => `<button data-cmd="${cmd}" title="${esc(tip(label, k))}">${lb(icon, label)}</button>`;
   const files = e.files.map(f => `<a href="${esc(f.link || `/api/calendar/file?${q$({ id: e.id, rid: e.rid, key: f.key, a: acct })}`)}" target="_blank" rel="noopener">${esc(f.name)}</a>`).join("<br>");
-  const leave = e.travel && new Date(+new Date(e.start.at) - e.travel * 6e4), by = { car: " by car", bike: " by bike", foot: " on foot" }[e.from?.by] || "";
+  const leave = e.travel && new Date(+new Date(e.start.at) - e.travel * 6e4), by = { car: " by car", ev: " by car", bike: " by bike", foot: " on foot" }[e.from?.by] || "";
   const facts = [["Where", e.place ? `<a href="https://maps.apple.com/?ll=${e.place}&q=${encodeURIComponent(place(e))}" target="_blank" rel="noreferrer">${esc(e.location)}</a>` : linkify(e.location)],
     ["Leave", leave && `${hm(leave)}, ${amount(e.travel)}${by}`], ["Link", linkify(e.link)], ["From", esc(e.organizer)],
     ["With", esc(e.people.map(p => p.name + (SAID[p.status] || "")).join(", "))], ["Alert", e.alerts.map(m => alertText(m, e.start.allDay)).join("\n")], ["Files", files],
@@ -193,7 +193,7 @@ const ALERTS = [0, -5, -10, -15, -30, -60, -120, -1440, -2880, -10080], DAY_ALER
 const LEAVING = ["go0", "go-5", "go-10", "go-15", "go-30", "go-60"]; // counted from when you have to leave, when there's a way to go
 let editing = null, was = {}, long = 0, from0 = ""; // long, from0: how long it is and the day it starts, as last seen
 let rule = null, alerts = [], files = []; // rule: a custom one's parts; files: those it has (with a key), and new ones
-let spots = {}, going = null; // location and from as { text, at }, once they're on the map; going: the way being worked out
+let spots = {}, going = null, counted = false; // location and from as { text, at }, once they're on the map; going: the way being worked out; counted: it was, not chosen
 const allDay = () => el.start.type == "date", length = () => el.end.valueAsNumber - el.start.valueAsNumber;
 const status = (t, err) => { const s = dlg.querySelector("[role=status]"); s.textContent = t; s.className = "grow" + (err ? " err" : ""); };
 const typedRule = () => ({ ...rule, every: Number(el.every.value) || 1, freq: el.freq.value, nth: el.nth.value, on: el.on.value });
@@ -227,7 +227,7 @@ export async function editEvent(e = {}, at) {
   el.all.value = ""; el.until.value = e.until || ""; el.free.value = e.free ? "1" : "";
   choose(el.zone, Intl.supportedValuesOf("timeZone"), z => z.replace(/_/g, " "), zone);
   const from = e.from || store.get("from") || data?.list.find(x => x.from)?.from; // as the last time
-  spots = { location: e.place && { text: e.location, at: e.place }, from }; el.location.value = flat(e.location); el.from.value = flat(from?.text); el.by.value = from?.by || "car";
+  spots = { location: e.place && { text: e.location, at: e.place }, from }; el.location.value = flat(e.location); el.from.value = flat(from?.text); el.by.value = from?.by || "car"; counted = !!e.from;
   drawTravel(e.travel || 0);
   const now = repeatPlain(e.repeat || "", from0);
   choose(el.repeat, [...PRESETS, now, "custom"], r => (r == "custom" ? "Custom…" : r ? repeatText(r) : "Never"), now);
@@ -286,14 +286,15 @@ function drawTravel(m) {
   drawAlerts();
 }
 async function findWay() {
-  const { location, from } = spots, by = el.by.value, same = () => spots.location == location && spots.from == from && el.by.value == by;
+  const { location, from } = spots, by = el.by.value, at = el.start.value, same = () => spots.location == location && spots.from == from && el.by.value == by && el.start.value == at;
   store.set("from", { ...from, by }); status("Working out the way…");
   try {
-    const { minutes } = await api(`/api/calendar/way?${q$({ from: from.at, to: location.at, by })}`); if (!same()) return;
-    drawTravel(Math.max(5, Math.ceil(minutes / 5) * 5)); status(`${minutes} min without traffic`);
+    const { minutes, traffic, lanes } = await api(`/api/calendar/way?${q$({ from: from.at, to: location.at, by, at, zone: el.zone.value })}`); if (!same()) return;
+    drawTravel(Math.max(5, Math.ceil(minutes / 5) * 5)); counted = true;
+    status(`${minutes} min${/car|ev/.test(by) ? ` with${traffic ? "" : "out"} traffic` : ""}${lanes ? `, bus lanes save ${lanes}` : ""}`);
   } catch (err) { if (same()) { drawTravel(0); status(`${err.message}. Choose how long it takes.`, true); } }
 }
-const go = () => { going = mapped() ? findWay() : status(""); };
+const go = () => { counted = false; going = mapped() ? findWay() : status(""); };
 for (const [f, other] of [["location", "from"], ["from", "location"]]) {
   const put = spot => { spots[f] = spot; drawTravel(0); go(); };
   suggestIn(el[f], {
@@ -310,7 +311,7 @@ for (const [f, other] of [["location", "from"], ["from", "location"]]) {
   el[f].addEventListener("input", () => { if (spots[f] && el[f].value != flat(spots[f].text)) put(null); }); // another place now
 }
 el.by.onchange = go;
-el.travel.onchange = () => (el.travel.value == "map" ? go() : drawTravel(Number(el.travel.value)));
+el.travel.onchange = () => { if (el.travel.value == "map") go(); else { counted = false; drawTravel(Number(el.travel.value)); } };
 
 function drawAlerts(focus) {
   const days = allDay(), box = $("#evalerts"), list = days ? DAY_ALERTS : [...(el.travel.value == "0" ? [] : LEAVING), ...ALERTS];
@@ -341,6 +342,7 @@ el.start.onchange = () => {
   el.end.valueAsNumber = el.start.valueAsNumber + long;
   if (rule) rule = repeatParts(repeatPlain(repeatRule(typedRule()), from0));
   from0 = el.start.value.slice(0, 10); drawRepeat();
+  if (counted) go(); // the traffic is another at another hour
 };
 el.end.onchange = () => { if (length() >= 0) long = length(); };
 dlg.onkeydown = e => { if (e.key == "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); dlg.requestSubmit(); } };

@@ -1,22 +1,37 @@
-// How long the way to an event takes, by OSRM on OpenStreetMap's data (routing.openstreetmap.de). The server asks, so it
-// hears of the two places but not who goes; and it asks little, as that's run for everyone, for free. (Places by name are
-// looked for by the page itself, public/calendar.js: Photon turns away servers that many share, as Cloudflare's are.)
+// How long the way to an event takes. By car, HERE (router.hereapi.com) says so with the traffic there'll be at that hour,
+// when there's a key for it (HERE_KEY); without one, on a bike and on foot it's OSRM (routing.openstreetmap.de), which
+// knows no traffic. The server asks, so they hear of the two places but not who goes. (Places by name are looked for by
+// the page itself, public/calendar.js: Photon turns away servers that many share, as Cloudflare's are.)
 import { fail } from "./http";
+import { moment } from "./zones";
 
-const AT = /^-?\d{1,3}(\.\d+)?,-?\d{1,3}(\.\d+)?$/, BY = /^(car|bike|foot)$/;
-const kept = new Map<string, number>(); // the ways found, as the same is asked again when a form is
+const AT = /^-?\d{1,3}(\.\d+)?,-?\d{1,3}(\.\d+)?$/, BY = /^(car|ev|bike|foot)$/;
+const get = (url: string) => fetch(url, { headers: { "User-Agent": "minimail" }, signal: AbortSignal.timeout(8000) }).then(r => r.json() as any);
 
-/** From one place to another ("52.231838,21.005995"), in minutes. Traffic isn't in it. */
-export async function findWay(from: string, to: string, by: string) {
+/** mode: an electric car may use the bus lanes (in Poland, until the end of 2027). HERE has nothing for that but a taxi,
+ *  which takes the lanes it shares with buses, and the traffic beside them doesn't slow it down. */
+async function here(mode: "car" | "taxi", from: string, to: string, at: string, key: string) {
+  const { routes, title, error } = await get(`https://router.hereapi.com/v8/routes?${new URLSearchParams({ transportMode: mode, origin: from, destination: to, return: "summary", ...(at && { arrivalTime: at }), apiKey: key })}`);
+  if (!routes?.[0]) throw new Error(title || error || "no way");
+  return Math.ceil(routes[0].sections.reduce((sum: number, s: any) => sum + s.summary.duration, 0) / 60);
+}
+
+/** From one place to another ("52.231838,21.005995"), in minutes, to be there at a time ("2027-01-04T10:00") by the clocks
+ *  of a zone. lanes: how many of them the bus lanes save. */
+export async function findWay({ from = "", to = "", by = "", at = "", zone = "" }: Record<string, string>, key = "") {
   if (![from, to].every(x => AT.test(x)) || !BY.test(by)) throw fail(400, "Pick both places");
-  const turned = (at: string) => at.split(",").reverse().join(); // it wants the longitude first
-  const url = `https://routing.openstreetmap.de/routed-${by}/route/v1/driving/${turned(from)};${turned(to)}?overview=false`;
-  if (!kept.has(url)) {
-    const { code, routes } = await fetch(url, { headers: { "User-Agent": "minimail" }, signal: AbortSignal.timeout(8000) }).then(r => r.json() as any)
-      .catch(e => { console.error("way:", e.message); throw fail(502, "Can't reach the map"); });
-    if (!routes?.[0]) throw /^No/.test(code) ? fail(404, "There's no way there") : fail(502, "Can't reach the map");
-    if (kept.size > 200) kept.clear();
-    kept.set(url, Math.ceil(routes[0].duration / 60));
+  const ev = by == "ev", then = at && moment(at, zone, []).replace(".000", "");
+  if (key && (ev || by == "car")) {
+    const [car, taxi] = await Promise.allSettled((["car", "taxi"] as const).slice(0, ev ? 2 : 1).map(mode => here(mode, from, to, Date.parse(then) > Date.now() ? then : "", key)));
+    for (const x of [car, taxi]) if (x?.status == "rejected") console.error("way: HERE:", x.reason.message);
+    if (car.status == "fulfilled") {
+      const minutes = Math.min(car.value, taxi?.status == "fulfilled" ? taxi.value : Infinity);
+      return { minutes, traffic: true, lanes: car.value - minutes };
+    }
   }
-  return { minutes: kept.get(url)! };
+  const turned = (at: string) => at.split(",").reverse().join(); // it wants the longitude first
+  const { code, routes } = await get(`https://routing.openstreetmap.de/routed-${ev ? "car" : by}/route/v1/driving/${turned(from)};${turned(to)}?overview=false`)
+    .catch(e => { console.error("way:", e.message); throw fail(502, "Can't reach the map"); });
+  if (!routes?.[0]) throw /^No/.test(code) ? fail(404, "There's no way there") : fail(502, "Can't reach the map");
+  return { minutes: Math.ceil(routes[0].duration / 60), traffic: false, lanes: 0 };
 }

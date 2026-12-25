@@ -245,11 +245,11 @@ export function createCalendar(cfg: Config, mine: (address: string) => boolean) 
 export type Calendar = NonNullable<ReturnType<typeof createCalendar>>;
 
 /** /api/calendar: what's between two moments, and changes to it. */
-export async function calendarRoute(req: Request, cal: Calendar | undefined): Promise<Response> {
+export async function calendarRoute(req: Request, cal: Calendar | undefined, hereKey?: string): Promise<Response> {
   if (!cal) throw fail(404, "This mailbox has no calendar");
   const url = new URL(req.url), p = url.searchParams, path = url.pathname.slice("/api/calendar".length);
   if (req.method == "GET" && !path) return json(await cal.events(+new Date(p.get("from") || ""), +new Date(p.get("to") || "")));
-  if (req.method == "GET" && path == "/way") return json(await findWay(p.get("from") || "", p.get("to") || "", p.get("by") || ""));
+  if (req.method == "GET" && path == "/way") return json(await findWay(Object.fromEntries(p), hereKey));
   if (req.method == "GET" && path == "/file") {
     const { name, content } = await cal.file(p.get("id") || "", p.get("rid") || "", p.get("key") || "");
     return new Response(content, { headers: { "Content-Type": "application/octet-stream", "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(name)}`, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store" } });

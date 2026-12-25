@@ -79,13 +79,14 @@ export function between(vcal: ICAL.Component, from: number, to: number): Found[]
 const address = (p: ICAL.Property) => String(p.getFirstParameter("email") || p.getFirstValue() || "").replace(/^mailto:/i, "").trim();
 const personName = (p: ICAL.Property) => String(p.getFirstParameter("cn") || address(p));
 // Apple's own properties: a place with its spot on the map, the way there, and when to leave for it.
-const PLACE = "x-apple-structured-location", TRAVEL = "x-apple-travel-duration", START = "x-apple-travel-start", RELATED = "x-apple-related-travel", ROUTING: Record<string, string> = { car: "CAR", bike: "BICYCLE", foot: "WALKING" };
+const PLACE = "x-apple-structured-location", TRAVEL = "x-apple-travel-duration", START = "x-apple-travel-start", RELATED = "x-apple-related-travel", ROUTING: Record<string, string> = { car: "CAR", ev: "CAR", bike: "BICYCLE", foot: "WALKING" };
+const ELECTRIC = "x-minimail-electric"; // Apple has one kind of car
 const spot = (p: ICAL.Property | null) => String(p?.getFirstValue() ?? "").match(/^geo:(-?[\d.]+,-?[\d.]+)/i)?.[1] || "";
 const travelOf = (c: ICAL.Component) => Math.max(0, minutes(c.getFirstPropertyValue(TRAVEL)));
 function startOf(c: ICAL.Component): Start | null {
   const p = c.getFirstProperty(START), at = spot(p); if (!p || !at) return null;
   const text = ["x-title", "x-address"].map(k => String(p.getFirstParameter(k) || "").replace(/\\n|\n/g, ", ")).filter(Boolean).join("\n"), how = String(p.getFirstParameter("routing") || "").toUpperCase();
-  return { text, at, by: Object.keys(ROUTING).find(k => ROUTING[k] == how) || "" };
+  return { text, at, by: p.getFirstParameter(ELECTRIC) ? "ev" : Object.keys(ROUTING).find(k => ROUTING[k] == how) || "" };
 }
 // An alert's minutes, unless it's of another kind: at a set moment, a place, or the mark Apple leaves for "none".
 const alertAt = (a: ICAL.Component) => {
@@ -190,7 +191,7 @@ export function write(vcal: ICAL.Component, ev: ICAL.Event, e: Edit, me: Me, day
   if (e.travel !== undefined) {
     for (const p of [TRAVEL, START]) c.removeAllProperties(p);
     if (e.travel > 0) add(TRAVEL, ICAL.Duration.fromSeconds(e.travel * 60), {}, "duration");
-    if (e.travel > 0 && e.from) onMap(START, e.from.text, e.from.at, { routing: ROUTING[e.from.by] });
+    if (e.travel > 0 && e.from) onMap(START, e.from.text, e.from.at, { routing: ROUTING[e.from.by], ...(e.from.by == "ev" && { [ELECTRIC]: "1" }) });
   }
   const way = travelOf(c), rings = (a: ICAL.Component, at: number | string) => {
     const lead = Number(String(at).replace("go", "")); if (!Number.isFinite(lead)) throw fail(400, "Pick another alert");

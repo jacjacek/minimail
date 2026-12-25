@@ -375,7 +375,8 @@ body:not(.cal) .iacts [data-day] { display: none; }
 #evdlg > * { flex-shrink: 0; }
 #evdlg > div { display: flex; flex-direction: column; gap: 6px; }
 #evdlg [name=every] { flex: 0 1 64px; }
-#evdlg [name=by] { flex: 0 0 92px; }
+#evdlg [name=by] { flex: 0 0 102px; }
+@media (max-width: 360px) { #evdlg footer { flex-wrap: wrap; } #evdlg footer [role=status]:not(:empty) { order: -1; flex-basis: 100%; } }
 #evdlg:not(.full) .rare, #evdlg.full [name=more] { display: none; }
 #evdlg [name=more] { align-self: flex-start; min-height: var(--tap); margin-left: 80px; color: var(--muted); }
 #evpicks { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin-left: 80px; }
@@ -633,7 +634,7 @@ body:not(.cal) .iacts [data-day] { display: none; }
   </div>
   <label id="evuntil"><span>Until</span><input name="until" type="date"></label>
   <label><span>Where</span><input name="location" autocomplete="off"></label>
-  <label id="evfrom"><span>From</span><input name="from" placeholder="Where you set out" autocomplete="off"><select name="by" aria-label="How you go"><option value="car">Car</option><option value="bike">Bike</option><option value="foot">On foot</option></select></label>
+  <label id="evfrom"><span>From</span><input name="from" placeholder="Where you set out" autocomplete="off"><select name="by" aria-label="How you go"><option value="car">Car</option><option value="ev">Electric</option><option value="bike">Bike</option><option value="foot">On foot</option></select></label>
   <label id="evtravel"><span>Travel</span><select name="travel"></select></label>
   <label id="evguests"><span>Invite</span><input name="guests" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
   <div id="evalerts"></div>

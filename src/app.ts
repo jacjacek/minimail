@@ -268,7 +268,7 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
         }
         return json({ ok: true });
       }
-      if (path.startsWith("/api/calendar")) return await calendarRoute(req, calendars.get(a));
+      if (path.startsWith("/api/calendar")) return await calendarRoute(req, calendars.get(a), env.HERE_KEY);
       if (path == "/api/rules") {
         if (!post) return json({ list: await rules.list(a) });
         const b = await jsonBody(req), saved = await rules.save(a, b.rule, typeof b.at == "number" ? b.at : undefined);

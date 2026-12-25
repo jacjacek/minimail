@@ -110,6 +110,7 @@ describe("the rest of the form", () => {
       "X-APPLE-TRAVEL-START;ROUTING=CAR;X-ADDRESS=\"00-120 Warszawa, Polska\"", "TRIGGER;X-APPLE-RELATED-TRAVEL=-PT10M:-PT35M", "TRIGGER;X-APPLE-RELATED-TRAVEL=PT0S:-PT25M", "X-APPLE-TRAVEL-ADVISORY-BEHAVIOR:AUTOMATIC"]) expect(text(vcal)).toContain(s);
     vcal = change(vcal, { travel: 40, from: { ...HOME, by: "foot" } }); // the way takes longer: they ring earlier
     expect(all(vcal)[0]).toMatchObject({ travel: 40, from: { by: "foot" }, alerts: [0, "go0", "go-10"] }); expect(text(vcal)).toContain("X-APPLE-RELATED-TRAVEL=-PT10M:-PT50M"); expect(text(vcal).match(/BEGIN:VALARM/g)!.length).toBe(3);
+    vcal = change(vcal, { travel: 20, from: { ...HOME, by: "ev" } }); expect(all(vcal)[0].from).toEqual({ ...HOME, by: "ev" }); expect(text(vcal)).toContain("ROUTING=CAR"); // a car to Apple
     vcal = change(vcal, { travel: 0, from: null }); expect(all(vcal)[0]).toMatchObject({ travel: 0, from: null }); expect(all(vcal)[0].alerts.sort()).toEqual([-10, 0, 0]); expect(text(vcal)).not.toMatch(/RELATED-TRAVEL|TRAVEL-START/);
     vcal = change(vcal, { location: "At home", place: "" }); expect(all(vcal)[0]).toMatchObject({ location: "At home", place: "" }); expect(text(vcal)).not.toContain("STRUCTURED");
     for (const e of [{ location: "x", place: "1,2;X=3" }, { alerts: ["gone"] }, { travel: 5, from: { text: "x", at: "here", by: "car" } }]) expect(why(() => made({ ...E, ...e }))).toMatch(/^400 Pick/);
