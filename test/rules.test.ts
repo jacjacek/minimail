@@ -168,11 +168,14 @@ test("a rule can also sort what's in the Inbox already, with undo", async () => 
   expect(log).toEqual(["archive 1"]);
 });
 
-test("the form shows what a search finds in the Inbox now: how many, and the newest three", async () => {
+test("the form shows what a search finds in the Inbox now: how many, and the newest of them, up to twenty", async () => {
   const { app, mail } = setup();
   mail("news"); mail("news"); mail("anna"); mail("news"); mail("news");
   const look = async (q: string) => (await app.fetch(new Request(`http://localhost/api/rules/test?q=${encodeURIComponent(q)}`))).json();
-  expect(await look("from:news")).toMatchObject({ n: 4, some: [{ uid: 5, subject: "No. 5" }, { uid: 4 }, { uid: 2 }] });
+  expect(await look("from:news")).toMatchObject({ n: 4, some: [{ uid: 5, subject: "No. 5" }, { uid: 4 }, { uid: 2 }, { uid: 1 }] });
+  for (let i = 0; i < 21; i++) mail("news");
+  const many = await look("from:news");
+  expect([many.n, many.some.length, many.some[0].uid, many.some[19].uid]).toEqual([25, 20, 26, 7]);
   expect(await look("from:bob")).toEqual({ n: 0, some: [] });
 });
 

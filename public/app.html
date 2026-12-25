@@ -85,7 +85,7 @@ svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width:
 #offline { padding: 0 9px 8px; color: var(--dim); font-size: 13px; }
 #ptr { height: 0; overflow: hidden; flex-shrink: 0; display: grid; place-items: center; color: var(--dim); font-size: 13px; }
 #ptr.back { transition: height 220ms; }
-#list, #reader, #folders { overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; position: relative; }
+#list, #reader, #ruleform, #folders { overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; position: relative; }
 #list { flex: 1; padding-bottom: calc(80px + var(--sab)); }
 /* new message: floats at the foot of the list, in the colors of the page */
 .listpane { position: relative; }
@@ -142,6 +142,8 @@ svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width:
 .rule b { color: var(--text); font-weight: 400; }
 .rule span span { color: var(--dim); font-size: 13px; }
 @media (hover: hover) { .rule:hover { background: var(--surface); } }
+@media (min-width: 701px) { .rule.on { background: var(--surface); } } /* on a phone its form covers the list */
+@media (max-width: 1100px) { .cbar.rbar { display: none; } } /* the header above says it */
 /* the calendar, where the list is: a month, a dot under the days that have something, then what's on from the day picked */
 .cbar { height: var(--bar); display: flex; align-items: center; gap: 2px; padding-left: 9px; }
 .cbar b { font-size: 15px; font-weight: 600; }
@@ -198,7 +200,6 @@ svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width:
 @media (prefers-reduced-motion: reduce) { .ghost, .skel { animation: ghost-in .3s .4s forwards !important; } .prev i, .prev.in { animation: none; } }
 
 /* reader: one conversation, older messages folded to a line */
-#reader { min-width: 0; }
 .conv { max-width: 760px; margin: 0 auto; padding: 0 24px calc(80px + var(--sab)); }
 .bar { position: sticky; top: 0; z-index: 2; height: var(--bar); display: flex; align-items: center; gap: 18px; background: var(--bg); }
 .bar > button:not(.icon) { min-height: var(--tap); display: inline-flex; align-items: center; gap: 6px; }
@@ -297,7 +298,7 @@ body:not(.cal) .iacts [data-day] { display: none; }
 #sugg p { margin: 4px 10px; color: var(--dim); font-size: 11px; }
 
 /* things that float: toast, menus, palette, help, viewer */
-#toast { position: fixed; left: 50%; bottom: calc(22px + var(--sab)); transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 16px; max-width: calc(100vw - 24px);
+#toast { position: fixed; left: 50%; bottom: calc(22px + var(--sab)); transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 16px; width: max-content; max-width: calc(100vw - 24px);
   padding: 8px 14px; border-radius: var(--r); background: var(--popup); box-shadow: var(--shadow); font-size: 13px; }
 #toast button { color: var(--text); font-weight: 600; min-height: calc(var(--tap) - 8px); }
 .err { color: var(--warn) !important; }
@@ -358,15 +359,17 @@ body:not(.cal) .iacts [data-day] { display: none; }
 #help kbd { margin: 0; min-width: 72px; }
 #sigdlg textarea { height: 140px; resize: vertical; font-size: 15px; }
 #sigdlg footer { display: flex; justify-content: flex-end; align-items: center; gap: 18px; padding: 10px 4px 2px; }
-/* a form of fields: an event, a rule */
-.fields { gap: 6px; overflow-y: auto; }
+/* a form of fields: an event, an account, a rule */
+.fields { gap: 6px; }
+.dialog.fields { overflow-y: auto; }
 .fields [name=summary] { font-size: 16px; font-weight: 600; }
 .fields label { display: flex; align-items: center; gap: 12px; padding-left: 12px; }
 .fields label span { width: 56px; flex-shrink: 0; color: var(--dim); font-size: 13px; }
 .fields label :where(input:not([type=checkbox]), select) { flex: 1; min-width: 0; height: 38px; padding: 0 12px; border-radius: var(--r); background: var(--surface); appearance: none; -webkit-appearance: none; text-align: left; }
 .fields label select { padding-right: 30px; text-overflow: ellipsis; background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='m1 1 4 4 4-4' fill='none' stroke='%23888' stroke-width='1.5'/%3E%3C/svg%3E") right 13px center / 10px no-repeat; }
 .fields textarea { height: 84px; flex-shrink: 0; resize: vertical; }
-.fields footer { position: sticky; bottom: -8px; display: flex; align-items: center; gap: 18px; margin-bottom: -8px; padding: 6px 4px 10px 12px; background: var(--popup); } /* in sight above a phone's keyboard, too */
+.fields footer { display: flex; align-items: center; gap: 18px; }
+.dialog.fields footer { position: sticky; bottom: -8px; margin-bottom: -8px; padding: 6px 4px 10px 12px; background: var(--popup); } /* in sight above a phone's keyboard, too */
 .fields footer button:not(.send) { min-height: var(--tap); white-space: nowrap; }
 [aria-pressed=true] { color: var(--text); font-weight: 600; }
 .fields .grow { color: var(--dim); font-size: 13px; line-height: 1.35; }
@@ -398,17 +401,31 @@ body:not(.cal) .iacts [data-day] { display: none; }
 #ahint { margin: 2px 12px 0 80px; color: var(--dim); font-size: 13px; line-height: 1.4; }
 #ahint a { color: var(--text); text-decoration: underline; }
 .secret:not(:placeholder-shown) { -webkit-text-security: disc; }
-#ruledlg .pick { margin-top: 10px; }
-#ruledlg .check { gap: 10px; min-height: max(30px, var(--tap)); cursor: pointer; }
-#ruledlg .check span { width: auto; color: var(--text); font-size: 14px; }
-#ruledlg [type=checkbox] { width: 16px; height: 16px; margin: 0; flex-shrink: 0; accent-color: var(--text); }
-#ruledlg .marks { display: flex; gap: 12px; margin-left: 68px; }
-#rfound { min-height: calc(max(30px, var(--tap)) + 82px); margin-left: 68px; } /* room for what it finds, so the buttons under it stay put */
-#rhint, #rsome { padding-left: 12px; color: var(--dim); font-size: 13px; }
-#rhint { margin: 0; padding-top: 5px; }
-#rsome { padding-left: 38px; }
-#rsome div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#rsome b { margin-right: 4px; color: var(--muted); font-weight: 400; }
+/* a rule's, in the reader's place: what was open there waits under it. The mail it finds comes last, so nothing moves as you type */
+#reader, #ruleform { grid-area: 1 / -2 / 2 / -1; min-width: 0; }
+#reader:has(~ #ruleform:not([hidden])) { visibility: hidden; }
+#ruleform .conv { display: flex; flex-direction: column; }
+#ruleform h1 { margin: 12px 0 14px; }
+#ruleform label { padding-left: 0; }
+#ruleform .pick { margin-top: 10px; }
+#ruleform .check { gap: 10px; min-height: max(30px, var(--tap)); cursor: pointer; }
+#ruleform .check span { width: auto; color: var(--text); font-size: 14px; }
+#ruleform .back span { display: flex; }
+@media (min-width: 701px) { #ruleform .back { display: none; } } /* Cancel does it, or the list beside it */
+#ruleform [type=checkbox] { width: 16px; height: 16px; margin: 0; flex-shrink: 0; accent-color: var(--text); }
+#ruleform .marks { display: flex; gap: 24px; margin-left: 68px; }
+#rfound { min-height: max(30px, var(--tap)); margin-left: 68px; display: flex; align-items: center; }
+#rhint { margin: 0; color: var(--dim); font-size: 13px; }
+#ruleform footer { min-height: 36px; margin: 8px 0 0 68px; }
+#rsome { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 5fr) auto; gap: 10px 14px; align-items: baseline; margin: 26px 0 0 68px; transition: opacity 140ms; }
+#rsome.old { opacity: .4; }
+#rsome div { display: contents; }
+#rsome :is(b, span) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#rsome b { font-weight: 400; }
+#rsome span { color: var(--muted); }
+#rsome :is(i, p) { margin: 0; color: var(--dim); font-size: 13px; font-style: normal; font-variant-numeric: tabular-nums; }
+#rsome i { text-align: right; }
+#rsome p { grid-column: 1 / -1; }
 #viewer { position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column; background: var(--bg); padding: var(--sat) var(--sar) var(--sab) var(--sal); }
 #viewer .vbar { height: var(--bar); display: flex; align-items: center; justify-content: flex-end; gap: 18px; padding: 0 14px; }
 #viewer .vimg { flex: 1; min-height: 0; display: grid; place-items: center; padding: 0 8px 8px; }
@@ -472,9 +489,9 @@ body:not(.cal) .iacts [data-day] { display: none; }
   body.drawer-drag .main { transform: translateX(calc(var(--drawer) * var(--p))); box-shadow: 0 0 32px rgb(0 0 0 / calc(.27 * var(--p))); }
   body.drawer-drag .main::after { opacity: var(--p); }
   #scrim { display: none !important; } /* the blurred page is the scrim */
-  .listpane, #reader { position: absolute; top: var(--sat); bottom: 0; left: var(--sal); right: var(--sar); }
-  body[data-view=list] .listpane, body[data-view=thread] #reader { visibility: visible; }
-  body:not([data-view=list]) .listpane, body:not([data-view=thread]) #reader { visibility: hidden; }
+  .listpane, #reader, #ruleform { position: absolute; top: var(--sat); bottom: 0; left: var(--sal); right: var(--sar); }
+  body[data-view=list] .listpane, body[data-view=thread] #reader, body[data-view=rule] #ruleform { visibility: visible; }
+  body:not([data-view=list]) .listpane, body:not([data-view=thread]) #reader, body:not([data-view=rule]) #ruleform { visibility: hidden; }
   .conv { padding: 0 16px calc(80px + var(--bar) + var(--sab)); }
   h1 { font-size: 22px; margin: 10px 0 18px; }
   .bar > :not(.back) { display: none !important; }
@@ -485,7 +502,20 @@ body:not(.cal) .iacts [data-day] { display: none; }
   .tbar { display: flex; position: fixed; z-index: 3; left: 0; right: 0; bottom: 0; padding: 0 var(--sar) var(--sab) var(--sal); background: var(--bg); }
   .tbar button { flex: 1; height: var(--bar); display: flex; align-items: center; justify-content: center; gap: 6px; }
   .tbar svg { width: 16px; height: 16px; }
+  /* the form of a rule ends where the keyboard begins, with its buttons right above it */
+  #ruleform { top: calc(var(--vvt, 0px) + var(--sat)); bottom: auto; height: calc(var(--vvh, 100dvh) - var(--sat)); }
+  #ruleform .conv { min-height: 100%; padding-bottom: 0; }
+  #ruleform footer { order: 1; position: sticky; bottom: 0; z-index: 2; flex-wrap: wrap; gap: 0 18px; margin: auto -16px 0; padding: 8px 16px calc(8px + var(--sab)); background: var(--bg); }
+  #ruleform footer [role=status] { order: -1; flex: 0 0 100%; }
+  #ruleform footer [role=status]:not(:empty) { padding-bottom: 8px; }
+  #ruleform footer .send { order: 1; flex: 1; height: 44px; }
+  #ruleform footer [name=cancel] { display: none; } /* the way back is above */
+  #ruleform h1 { margin-top: 4px; }
+  #rsome { grid-template-columns: minmax(0, 1fr); gap: 14px; margin: 14px 0 20px; }
+  #rsome div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 14px; align-items: baseline; }
+  #rsome span { grid-row: 2; font-size: 13px; }
   body[data-view=thread] #toast { bottom: calc(var(--bar) + 12px + var(--sab)); }
+  body[data-view=rule] #toast { bottom: calc(96px + var(--sab)); }
   body[data-view=list] #toast { bottom: calc(84px + var(--sab)); }
   #fab { height: 54px; padding: 0 24px 0 20px; font-size: 16px; right: 16px; bottom: calc(20px + var(--sab)); }
   #fab svg { width: 20px; height: 20px; }
@@ -503,7 +533,7 @@ body:not(.cal) .iacts [data-day] { display: none; }
   #catts { padding: 0 16px; }
   #sugg { left: 8px !important; right: 8px; width: auto !important; }
   .dialog { top: calc(8px + var(--sat)); }
-  .fields { top: calc(var(--vvt, 0px) + 8px + var(--sat)); max-height: calc(var(--vvh, 100dvh) - 16px - var(--sat)); }
+  .dialog.fields { top: calc(var(--vvt, 0px) + 8px + var(--sat)); max-height: calc(var(--vvh, 100dvh) - 16px - var(--sat)); }
 }
 
 /* motion: small and quick, only to show where something came from or went; none when the system asks for less.
@@ -533,8 +563,8 @@ body:not(.cal) .iacts [data-day] { display: none; }
 }
 /* phone: the next view comes in from the right, going back from the left */
 @media (prefers-reduced-motion: no-preference) and (max-width: 700px) {
-  body[data-dir=fwd][data-view=list] .listpane, body[data-dir=fwd][data-view=thread] #reader { animation: from-r 220ms var(--ease); }
-  body[data-dir=back][data-view=list] .listpane { animation: from-l 220ms var(--ease); }
+  body[data-dir=fwd][data-view=list] .listpane, body[data-dir=fwd][data-view=thread] #reader, body[data-dir=fwd][data-view=rule] #ruleform { animation: from-r 220ms var(--ease); }
+  body[data-dir=back][data-view=list] .listpane, body[data-dir=back][data-view=thread] #reader { animation: from-l 220ms var(--ease); }
 }
 @media (prefers-reduced-motion: reduce) and (max-width: 1100px) { .side, .side > *, .main, .main::after { transition: none !important; } }
 </style>
@@ -590,6 +620,19 @@ body:not(.cal) .iacts [data-day] { display: none; }
     <button id="fab" data-cmd="new"><span data-icon="pen"></span>New message</button>
   </section>
   <main id="reader"></main>
+  <form id="ruleform" aria-labelledby="rtitle" hidden><div class="conv fields">
+    <div class="bar"><button type="button" class="back" data-cmd="back"><span data-icon="back"></span><span id="rback"></span></button></div>
+    <h1 id="rtitle">New rule</h1>
+    <label><span>From</span><input name="from" placeholder="Name or address" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="next"></label>
+    <label><span>To</span><input name="to" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="next"></label>
+    <label><span>Subject</span><input name="subject" autocomplete="off" autocapitalize="off" enterkeyhint="next"></label>
+    <label><span>Words</span><input name="rest" placeholder="invoice, has:attachment" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="next"></label>
+    <label class="pick"><span>Goes to</span><select name="act"></select></label>
+    <div class="marks"><label class="check"><input type="checkbox" name="read"><span>Mark as read</span></label><label class="check" id="rstar"><input type="checkbox" name="star"><span>Star</span></label></div>
+    <div id="rfound" aria-live="polite"><p id="rhint"></p><label class="check" id="rnow" hidden><input type="checkbox" name="existing" checked><span></span></label></div>
+    <footer><button class="send" name="save">Add rule</button><button type="button" name="cancel">Cancel</button><span class="grow" role="status"></span><button type="button" id="rdrop" hidden>Delete rule</button></footer>
+    <div id="rsome"></div>
+  </div></form>
   </div>
 </div>
 <div id="scrim" hidden></div>
@@ -646,17 +689,6 @@ body:not(.cal) .iacts [data-day] { display: none; }
   <textarea name="notes" placeholder="Notes" aria-label="Notes"></textarea>
   <button type="button" name="more">More options</button>
   <footer><button type="button" name="allday" aria-pressed="false">All day</button><span class="grow" role="status"></span><button type="button" data-cmd="sigcancel">Cancel</button><button class="send">Save</button></footer>
-</form>
-<form id="ruledlg" class="dialog fields" role="dialog" aria-labelledby="rtitle" hidden>
-  <h2 id="rtitle">New rule</h2>
-  <label><span>From</span><input name="from" placeholder="Name or address" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="next"></label>
-  <label><span>To</span><input name="to" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="next"></label>
-  <label><span>Subject</span><input name="subject" autocomplete="off" autocapitalize="off" enterkeyhint="next"></label>
-  <label><span>Words</span><input name="rest" placeholder="invoice, has:attachment" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="next"></label>
-  <label class="pick"><span>Goes to</span><select name="act"></select></label>
-  <div class="marks"><label class="check"><input type="checkbox" name="read"><span>Mark as read</span></label><label class="check" id="rstar"><input type="checkbox" name="star"><span>Star</span></label></div>
-  <div id="rfound" aria-live="polite"><p id="rhint"></p><label class="check" id="rnow" hidden><input type="checkbox" name="existing" checked><span></span></label><div id="rsome"></div></div>
-  <footer><button type="button" id="rdrop" hidden>Delete rule</button><span class="grow" role="status"></span><button type="button" data-cmd="sigcancel">Cancel</button><button class="send" name="save">Add rule</button></footer>
 </form>
 <form id="accdlg" class="dialog fields" role="dialog" aria-label="Accounts" autocomplete="off" hidden>
   <h2>Accounts</h2>

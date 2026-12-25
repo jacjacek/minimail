@@ -261,7 +261,7 @@ test("a rule: its form shows the mail it finds, and saved it sorts that mail and
   const app = createApp({}, { store: memoryStore(), wakeAt: async () => {} }, { trustLoopback: true, mailboxes: [mb] });
   const ask = async (path: string, body?: object) => (await app.fetch(new Request("http://localhost/api/rules" + path, body && { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }))).json();
   for (let i = 1; i <= 5; i++) add(i, `No. ${i}`, ["INBOX"], i == 3 ? "Ola <ola@example.org>" : "Shop <news@shop.com>");
-  expect(await ask("/test?q=from:news@shop.com")).toMatchObject({ n: 4, some: [5, 4, 2].map(i => ({ from: { name: "Shop", address: "news@shop.com" }, subject: `No. ${i}` })) });
+  expect(await ask("/test?q=from:news@shop.com")).toMatchObject({ n: 4, some: [5, 4, 2, 1].map(i => ({ from: { name: "Shop", address: "news@shop.com" }, subject: `No. ${i}`, date: `2026-12-0${i}T10:00:00.000Z` })) });
   const rule = { q: "from:news@shop.com", act: "move", to: "Work", read: true };
   const saved = await Promise.all([ask("", { rule, existing: true }), ask("", { rule, existing: true })]); // tapped twice
   expect(saved.map(d => [d.n, d.list.length])).toEqual([[4, 1], [0, 1]]);

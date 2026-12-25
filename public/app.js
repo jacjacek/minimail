@@ -7,7 +7,7 @@ import {
   $, $$, answer, attRefs, css, cycle, darkBg, day, dayKey, esc, eventSpan, fileName, full, fuzzy, linkify, localInput, lum, morning, others, over, q$, quickTimes, readableOn, rgba, say, sinks, size, splitQuote, stamp, when, who,
 } from "./lib.js";
 import { acct, addPasskey, api, hooks, kept, lastRead, passkeyLogin, pushable, pushed, pushOff, pushOn, setAcct, store } from "./net.js";
-import { forgetRules, newRule, ruleClick, showRules, typingRule } from "./rules.js";
+import { forgetRules, leaveRule, newRule, ruleClick, ruleEsc, ruleFits, ruleOpen, showRules } from "./rules.js";
 
 const svg = (d, w) => `<svg viewBox="0 0 20 20"${w ? ` style="stroke-width:${w}"` : ""}><path d="${d}"/></svg>`;
 export const I = {
@@ -72,14 +72,14 @@ export function offerUndo(label, fn, ms) { lastUndo = fn; toast(label, { action:
 export const setUndo = fn => (lastUndo = fn);
 function undo() { const fn = lastUndo; lastUndo = null; fadeOut($("#toast")); fn ? fn() : toast("Nothing to undo"); }
 // Where the toast shows. With a mouse, near the button just clicked, so Undo is a short move away, but never on the
-// spot you'd click next: under the reader's bar or the selection bar (their buttons stay free for what comes next),
-// just above the row in the list with Undo over the button (the next row moves up under the pointer), or where Send
-// was (the composer has gone), or where the foot of a form was. Otherwise at the bottom.
+// spot you'd click next: under the reader's bar, the selection bar or a rule's buttons (they stay free for what comes
+// next), just above the row in the list with Undo over the button (the next row moves up under the pointer), or where
+// Send was (the composer has gone), or where the foot of a form was. Otherwise at the bottom.
 let lastClick = null;
 addEventListener("pointerdown", e => {
   const b = e.pointerType == "mouse" && !isPhone() && e.target.closest?.("button, .btn");
-  const zone = b && b.closest(".bar, #selbar, #compose, .item, .listpane, .dialog");
-  lastClick = zone ? { r: b.getBoundingClientRect(), z: zone.getBoundingClientRect(), kind: zone.matches(".bar, #selbar") ? "bar" : zone.id == "compose" ? "compose" : zone.matches(".item") ? "row" : "list", at: Date.now() } : null;
+  const zone = b && b.closest(".bar, #selbar, #compose, .item, .listpane, .dialog, #ruleform footer");
+  lastClick = zone ? { r: b.getBoundingClientRect(), z: zone.getBoundingClientRect(), kind: zone.matches(".bar, #selbar, #ruleform footer") ? "bar" : zone.id == "compose" ? "compose" : zone.matches(".item") ? "row" : "list", at: Date.now() } : null;
 }, true);
 addEventListener("keydown", () => (lastClick = null), true);
 function placeToast(el) {
@@ -115,19 +115,21 @@ export function reveal(el, box, top = 0) {
   if (y < box.scrollTop) box.scrollTop = y; else if (y + h > box.scrollTop + box.clientHeight) box.scrollTop = y + h - box.clientHeight;
 }
 
-// ---- views: on a phone the list or a conversation, each step a page in the browser history (and so is the folders' drawer) ----
+// ---- views: on a phone the list, a conversation or the form of a rule, each step a page in the browser history (and so is the folders' drawer) ----
 let view = "list";
-const DEPTH = { list: 1, thread: 2 };
+const DEPTH = { list: 1, thread: 2, rule: 3 };
 // still: the browser has already animated this step (Safari's swipe back), so the view doesn't slide in again.
 function setView(v, still = false) {
   if (v != view) document.body.dataset.dir = still ? "" : DEPTH[v] > DEPTH[view] ? "fwd" : "back"; // which side the view comes in from
+  const was = view;
   view = v; document.body.dataset.view = v; if (v != "thread") curKey = null;
+  if (was == "rule" && v != "rule") leaveRule();
 }
-function go(v, extra = {}) {
+export function go(v, extra = {}) {
   if (isPhone()) (history.state?.v == v ? history.replaceState : history.pushState).call(history, { v, ...extra }, "");
   setView(v);
 }
-function back() { if (history.state?.v == "thread") history.back(); else setView("list"); }
+export function back() { if (["thread", "rule"].includes(history.state?.v)) history.back(); else setView("list"); }
 // The folders, on a narrow screen: a drawer. Closed at once, not when the browser has gone back a step, so a drawer let
 // go by the finger goes on from where it was.
 const drawn = () => document.body.classList.contains("drawer");
@@ -201,9 +203,10 @@ addEventListener("popstate", e => {
   closeMenus();
   document.body.classList.toggle("drawer", s.v == "drawer"); s.v == "drawer" ? show($("#scrim")) : fadeOut($("#scrim"));
   if (s.v == "list") setView("list", still);
-  if (s.v == "thread") { if (s.id && byId(s.id)) { if (s.id != sel) open(s.id, { push: false }); setView("thread", still); } else setView("list", still); }
+  if (s.v == "rule") setView(ruleOpen() ? "rule" : "list", still);
+  if (s.v == "thread") { if (s.id && !spot && byId(s.id)) { if (s.id != sel) open(s.id, { push: false }); setView("thread", still); } else setView("list", still); }
 });
-phoneMQ.addEventListener("change", () => { if (isPhone() && view == "thread" && !sel) setView("list"); });
+phoneMQ.addEventListener("change", () => { ruleFits(); if (isPhone() && (view == "thread" ? !sel : view == "rule" && !ruleOpen())) setView("list"); });
 
 // ---- folders ----
 const PLACES = { calendar: "Calendar", rules: "Rules" }; // below the folders
@@ -499,7 +502,7 @@ const opensWith = t => t.msgs.filter((m, i) => !m.seen || i == t.msgs.length - 1
 const warmList = () => { if (!q) warm(threads.slice(0, AHEAD).flatMap(opensWith)); };
 function open(id, { push = true } = {}) {
   const t = byId(id); if (!t) return;
-  sel = id; anchor = id; render();
+  leaveRule(); sel = id; anchor = id; render();
   if (inDrafts()) return editDraft(t.msgs.at(-1), t.scheduled);
   for (const m of t.msgs) if (!m.seen) unfolded.add(key(m));
   unfolded.add(key(t.msgs.at(-1)));
@@ -741,10 +744,10 @@ function renderBody(el, b, inThread) {
   if (hideQuotes) el.insertAdjacentHTML("beforeend", '<button class="dots" data-q aria-label="Show quoted text" title="Show quoted text">···</button>');
 }
 function clear() {
-  sel = null; curKey = null; showThread.id = null;
+  leaveRule(); sel = null; curKey = null; showThread.id = null;
   $("#reader").innerHTML = '<p class="quiet">Quiet.</p>';
   render();
-  if (isPhone() && view == "thread") back();
+  if (isPhone() && view != "list") back();
 }
 
 // ---- calendar invitations ----
@@ -1045,7 +1048,7 @@ export function closeMenus() {
   if (was && menu.back?.isConnected) menu.back.focus({ preventScroll: true });
   return was;
 }
-const begun = () => typing() || typingRule() || typingAccount(); // an event, a rule or an account you're typing: a click beside it leaves it there, and the caret in it
+const begun = () => typing() || typingAccount(); // an event or an account you're typing: a click beside it leaves it there, and the caret in it
 $("#catch").onclick = () => begun() || closeMenus();
 $("#catch").onmousedown = e => { if (begun()) e.preventDefault(); };
 $("#scrim").onclick = closeDrawer;
@@ -1446,6 +1449,7 @@ document.onkeydown = e => {
   }
   if ($(".dialog:not([hidden])")) { if (e.key == "Escape") closeMenus(); return; }
   if (cmdK) { e.preventDefault(); return palette(); }
+  if (e.key == "Escape" && ruleOpen()) return ruleEsc() || pickFolder(f);
   if (e.target.matches("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return;
   if (gWait) {
     gWait = false;
@@ -1455,7 +1459,7 @@ document.onkeydown = e => {
     return;
   }
   if (spot == "calendar" && calendarKey(e.key)) return e.preventDefault();
-  if (spot && !["c", "z", "/", "?", "g", "Escape"].includes(e.key)) return;
+  if ((spot || ruleOpen()) && !["c", "z", "/", "?", "g", "Escape"].includes(e.key)) return; // a conversation under the form isn't what the keys are about
   if (e.key == "Enter" && e.target.closest?.(".item")) { e.preventDefault(); return open(e.target.closest(".item").dataset.id); }
   const i = threads.findIndex(t => t.id == sel), move = d => { const t = threads[i < 0 ? 0 : Math.max(0, Math.min(threads.length - 1, i + d))]; if (t) open(t.id); };
   const ids = targets(), on = name => () => ids.length && ACTIONS[name].run(ids);

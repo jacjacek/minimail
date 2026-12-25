@@ -911,11 +911,12 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cache = messa
       return found.filter(u => withAtt.has(u));
     }, { latest: !uids });
   }
-  // Who these messages are from and what about, newest first.
+  // Who these messages are from, what about and when they came, newest first.
   function peek(f: string, uids: number[]) {
     return box(f, async c => {
-      const out: { uid: number; from?: Addr; subject: string }[] = [];
-      for await (const m of c.fetch(uids.join(","), { envelope: true }, { uid: true })) out.push({ uid: m.uid, from: m.envelope?.from?.[0], subject: m.envelope?.subject || "" });
+      const out: { uid: number; from?: Addr; subject: string; date: string }[] = [];
+      for await (const m of c.fetch(uids.join(","), { envelope: true, internalDate: true }, { uid: true }))
+        out.push({ uid: m.uid, from: m.envelope?.from?.[0], subject: m.envelope?.subject || "", date: new Date(m.internalDate || 0).toISOString() });
       return out.sort((a, b) => b.uid - a.uid);
     });
   }

@@ -163,10 +163,10 @@ export function createRules(store: Store, accounts: Map<number, Mailbox>) {
   });
   // One rule on everything in the Inbox now ("Also the 3 in the Inbox now").
   const sortAll = (a: number, rule: Rule) => inTurn(a, () => apply(box(a), [rule]));
-  // What a search finds in the Inbox now, for the form of a rule: how many, and the newest few.
+  // What a search finds in the Inbox now, for the form of a rule: how many, and the newest of them.
   async function look(a: number, q: string) {
     const uids = (await box(a).find("INBOX", q)).sort((x, y) => y - x);
-    return { n: uids.length, some: uids.length ? await box(a).peek("INBOX", uids.slice(0, 3)) : [] };
+    return { n: uids.length, some: uids.length ? await box(a).peek("INBOX", uids.slice(0, 20)) : [] };
   }
 
   /** The account is being removed: nothing about it stays. */

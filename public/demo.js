@@ -565,7 +565,7 @@ async function route(url, init) {
   }
   if (path == "/api/rules/test") {
     const found = inboxMatching(p.get("q") || "").sort((a, b) => b.date.localeCompare(a.date));
-    return { n: found.length, some: found.slice(0, 3).map(({ uid, from, subject }) => ({ uid, from, subject })) };
+    return { n: found.length, some: found.slice(0, 20).map(({ uid, from, subject, date }) => ({ uid, from, subject, date })) };
   }
   if (path == "/api/rules/remove") {
     const at = rules.findIndex(r => r.id == body.id), [rule] = at >= 0 ? rules.splice(at, 1) : [];
@@ -663,7 +663,7 @@ async function typeInto(el, text, me) {
   el.focus({ preventScroll: true });
   for (const ch of text) { if (me != run) return; el.value += ch; el.dispatchEvent(new Event("input", { bubbles: true })); await wait(38 + Math.random() * 40); }
 }
-const floating = () => !!$(":is(#menu, #card, #when, #viewer, #settings, .dialog):not([hidden])");
+const floating = () => !!$(":is(#menu, #card, #when, #viewer, #settings, #ruleform, .dialog):not([hidden])");
 let ownDraft = false;
 async function calm() {
   if (!$("#compose").hidden) { ownDraft ? $("#discard").click() : press("Escape", {}, document.body); ownDraft = false; await wait(80); }
