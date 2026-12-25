@@ -1,9 +1,9 @@
 // The page: folders, the list of conversations, the reader, menus, keys and touch. Writing is in compose.js,
 // the server and this browser's storage in net.js, and everything that only computes in lib.js.
-import { calendarClick, calendarKey, calendarViews, closeEvent, deleteEvent, editEvent, editOpen, forgetCalendar, loadCalendar, showCalendar, showsEvent, typing } from "./calendar.js";
+import { calendarKey, deleteEvent, editEvent, editOpen, forgetCalendar, loadCalendar, showCalendar, typing } from "./calendar.js";
 import { closeCompose, editDraft, form, format, offerBackups, signature, write } from "./compose.js";
 import {
-  $, $$, answer, attRefs, css, cycle, darkBg, day, dayKey, esc, eventSpan, fileName, full, fuzzy, linkify, LOCALE, localInput, lum, morning, others, over, q$, quickTimes, readableOn, rgba, sinks, size, splitQuote, stamp, when, who,
+  $, $$, answer, attRefs, css, cycle, darkBg, day, dayKey, esc, eventSpan, fileName, full, fuzzy, linkify, localInput, lum, morning, others, over, q$, quickTimes, readableOn, rgba, say, sinks, size, splitQuote, stamp, when, who,
 } from "./lib.js";
 import { acct, addPasskey, api, hooks, kept, lastRead, passkeyLogin, pushable, pushed, pushOff, pushOn, setAcct, store } from "./net.js";
 import { forgetRules, newRule, ruleClick, showRules, typingRule } from "./rules.js";
@@ -122,7 +122,7 @@ function setView(v, still = false) {
   if (v != view) document.body.dataset.dir = still ? "" : DEPTH[v] > DEPTH[view] ? "fwd" : "back"; // which side the view comes in from
   view = v; document.body.dataset.view = v; if (v != "thread") curKey = null;
 }
-export function go(v, extra = {}) {
+function go(v, extra = {}) {
   if (isPhone()) (history.state?.v == v ? history.replaceState : history.pushState).call(history, { v, ...extra }, "");
   setView(v);
 }
@@ -200,18 +200,18 @@ addEventListener("popstate", e => {
   closeMenus();
   document.body.classList.toggle("drawer", s.v == "drawer"); s.v == "drawer" ? show($("#scrim")) : fadeOut($("#scrim"));
   if (s.v == "list") setView("list", still);
-  if (s.v == "thread") { if (showsEvent(s.ev)) setView("thread", still); else if (s.id && byId(s.id)) { if (s.id != sel) open(s.id, { push: false }); setView("thread", still); } else setView("list", still); }
+  if (s.v == "thread") { if (s.id && byId(s.id)) { if (s.id != sel) open(s.id, { push: false }); setView("thread", still); } else setView("list", still); }
 });
 phoneMQ.addEventListener("change", () => { if (isPhone() && view == "thread" && !sel) setView("list"); });
 
 // ---- folders ----
 const PLACES = { calendar: "Calendar", rules: "Rules" }; // below the folders
-// Shows one of them where the list is.
+// Shows one of them where the list is, or a folder's mail again ("").
 export function goTo(p) {
+  spot = p; q = $("#q").value = ""; want = 100; checked.clear();
+  $(".listpane").className = `listpane ${p}`; // no search, nothing selected
+  clear(); renderFolders(); $("#list").scrollTop = 0; // on a phone, from a conversation: back to the list
   if (drawn()) closeDrawer();
-  spot = p; checked.clear(); clear(); // on a phone, from a conversation: back to the list
-  const el = $(".listpane"); el.classList.remove("searching", ...Object.keys(PLACES)); el.classList.add(p);
-  renderFolders(); $("#list").scrollTop = 0;
 }
 function renderFolders() {
   const rank = x => (ORDER.indexOf(x.use) + 1 || 99);
@@ -277,15 +277,12 @@ function keptFolders() {
   return !!d;
 }
 function pickFolder(p) {
-  f = p; q = $("#q").value = ""; want = 100; checked.clear(); spot = "";
-  $(".listpane").classList.remove("searching", ...Object.keys(PLACES));
+  f = p;
   const cached = store.get("threads:" + f);
   threads = cached?.list || []; more = !!cached?.more; ready = !!cached; filling = false;
-  clear(); renderFolders();
+  goTo("");
   const loading = load();
   if (p == "INBOX") sooner();
-  if (drawn()) closeDrawer();
-  $("#list").scrollTop = 0;
   return loading;
 }
 
@@ -741,7 +738,7 @@ function renderBody(el, b, inThread) {
   if (darkMQ.matches) el.insertAdjacentHTML("beforeend", ib(dark ? "sun" : "moon", dark ? "Show on white" : "Show on dark", "data-paper", "", " paper" + (dark ? "" : " light")));
   if (hideQuotes) el.insertAdjacentHTML("beforeend", '<button class="dots" data-q aria-label="Show quoted text" title="Show quoted text">···</button>');
 }
-export function clear() {
+function clear() {
   sel = null; curKey = null; showThread.id = null;
   $("#reader").innerHTML = '<p class="quiet">Quiet.</p>';
   render();
@@ -788,12 +785,11 @@ function closeCard() {
   $("#card").hidden = true; cardState.el = null; cardState.pinned = false;
 }
 function openCard(el, m, { hover = false } = {}) {
-  const c = $("#card"), sheet = isPhone() || (matchMedia("(pointer: coarse)").matches && narrowMQ.matches);
-  if (cardState.el == el && !c.hidden) { if (!hover && !cardState.pinned) pinCard(sheet); return; }
+  const c = $("#card");
+  if (cardState.el == el && !c.hidden) { if (!hover && !cardState.pinned) pinCard(); return; }
   const b = got[key(m)], sender = el.dataset.who == "from";
   const a = sender ? b?.from || m.from : (b ? [...b.to, ...b.cc] : [])[Number(el.dataset.who)];
   if (!a?.address) return;
-  closeMenus();
   const name = a.me ? "me" : a.name || "", addr = a.address, ab = sender && b?.about;
   const rows = [];
   const fake = a.name?.match(/[^\s<>()"']+@[^\s<>()"']+\.\w+/)?.[0]; // "PayPal service@paypal.com" <x@elsewhere>
@@ -807,15 +803,11 @@ function openCard(el, m, { hover = false } = {}) {
   if (ab?.mailer) rows.push(["Sent with", ab.mailer]);
   if (ab?.org) rows.push(["Organization", ab.org]);
   if (!a.me) rows.push(["History", "…"]);
-  c.innerHTML = `<div class="ch">${avatar(a)}<div class="cn">${name ? `<b>${esc(name)}</b>` : ""}<span>${esc(addr)}</span></div></div>
+  showCard(el, `<div class="ch">${avatar(a)}<div class="cn">${name ? `<b>${esc(name)}</b>` : ""}<span>${esc(addr)}</span></div></div>
     ${rows.length ? `<dl>${rows.map(([k, v, bad]) => `<dt>${k}</dt><dd${k == "History" ? ' class="hist"' : ""}${bad ? ' class="err"' : ""}>${esc(v)}</dd>`).join("")}</dl>` : ""}
-    <div class="cacts">${a.me ? "" : '<button data-c="write">Write</button>'}<button data-c="copy">Copy address</button>${a.me ? "" : '<button data-c="find">Find mail</button>'}${sender && b?.unsubscribe ? '<button data-c="unsub">Unsubscribe</button>' : ""}</div>`;
-  c.className = sheet ? "sheet" : ""; c.hidden = false; c.setAttribute("aria-label", "Contact");
-  cardState.el = el; cardState.pinned = false;
-  if (!sheet) place(c, el);
-  if (!hover) pinCard(sheet);
+    <div class="cacts">${a.me ? "" : '<button data-c="write">Write</button>'}<button data-c="copy">Copy address</button>${a.me ? "" : '<button data-c="find">Find mail</button>'}${sender && b?.unsubscribe ? '<button data-c="unsub">Unsubscribe</button>' : ""}</div>`, "Contact", { hover });
   c.onclick = e => {
-    const x = e.target.closest("[data-c]"); if (!x) return void (cardState.pinned || pinCard(sheet));
+    const x = e.target.closest("[data-c]"); if (!x) return void (cardState.pinned || pinCard());
     closeMenus();
     if (x.dataset.c == "write") write({ to: full(a) });
     if (x.dataset.c == "copy") navigator.clipboard.writeText(addr).then(() => toast("Address copied"), () => toast("Couldn't copy", { err: true }));
@@ -825,26 +817,23 @@ function openCard(el, m, { hover = false } = {}) {
   if (a.me) return;
   api(`/api/person?${q$({ address: addr })}`).then(p => {
     const h = c.querySelector(".hist"); if (cardState.el != el || !h) return;
-    const since = p.since && new Date(p.since).toLocaleDateString(LOCALE, { month: "long", year: "numeric" });
+    const since = p.since && say(new Date(p.since), { month: "long", year: "numeric" });
     const parts = [p.from && `${p.from} from them`, p.to && `${p.to} from you`].filter(Boolean);
     h.textContent = sender && p.from <= 1 && !p.to ? "The first message from this address" : parts.length ? parts.join(" · ") + (since ? `, since ${since}` : "") : "No other mail";
   }, () => { const h = c.querySelector(".hist"); if (h) h.closest("dd").previousElementSibling.remove(), h.remove(); });
 }
-// A card about something else (calendar.js), beside it where there's room.
-export function showCard(el, html, label) {
+// A card under what it's about, or beside it.
+export function showCard(el, html, label, { hover = false, beside = false } = {}) {
   closeMenus();
-  const c = $("#card"), sheet = isPhone(), r = el.getBoundingClientRect();
-  c.innerHTML = html; c.className = sheet ? "sheet" : ""; c.hidden = false; c.setAttribute("aria-label", label); c.onclick = null;
-  if (!sheet) {
-    const w = c.offsetWidth, x = [r.right + 6, r.left - w - 6].find(x => x >= $("#reader").offsetLeft && x + w <= innerWidth - 8);
-    if (x == null) place(c, el); else { c.style.left = x + "px"; c.style.top = Math.max(8, Math.min(r.top, innerHeight - c.offsetHeight - 8)) + "px"; }
-  }
-  cardState.el = el; pinCard(sheet);
+  const c = $("#card");
+  c.innerHTML = html; c.className = asSheet() ? "sheet" : ""; c.hidden = false; c.setAttribute("aria-label", label); c.onclick = null;
+  place(c, el, { beside });
+  cardState.el = el; if (!hover) pinCard();
 }
 // Opened for good: a click outside closes it, as with menus, and the keyboard goes into it.
-function pinCard(sheet) {
+function pinCard() {
   cardState.pinned = true; clearTimeout(cardState.close);
-  cover(sheet); menu.back = cardState.el;
+  cover(asSheet()); menu.back = cardState.el;
   $("#card").querySelector("button")?.focus({ preventScroll: true });
 }
 (() => {
@@ -1025,9 +1014,10 @@ async function reply(kind, m) {
 }
 
 // ---- menus: a popup next to the pointer, or a sheet from the bottom on touch screens ----
+const asSheet = () => isPhone() || (matchMedia("(pointer: coarse)").matches && narrowMQ.matches);
 export function menu(items, at) {
   items = items.filter(Boolean);
-  const m = $("#menu"), sheet = isPhone() || (matchMedia("(pointer: coarse)").matches && narrowMQ.matches);
+  const m = $("#menu"), sheet = asSheet();
   m.innerHTML = items.map((x, i) => x.head ? `<div class="h">${esc(x.head)}</div>` : `<button role="menuitem${x.on != null ? "radio" : ""}" data-i="${i}"${x.on ? ' aria-checked="true"' : ""}>${esc(x.label)}</button>`).join("");
   m.className = sheet ? "sheet" : ""; m.hidden = false;
   cover(sheet);
@@ -1038,16 +1028,17 @@ export function menu(items, at) {
 }
 // The layer that catches a click outside a menu or dialog, and dims the page behind dialogs.
 export function cover(dim) { $("#catch").hidden = false; $("#catch").className = dim ? "dim" : ""; }
-// Puts a floating box under an element (above it when there's no room), or at a point { x, y }.
-function place(el, at, { right = false } = {}) {
+// Puts a floating box under an element (above it when there's no room), beside it (when there is), or at a point { x, y }.
+function place(el, at, { right = false, beside = false } = {}) {
   const r = at instanceof Element ? at.getBoundingClientRect() : { left: at.x, right: at.x, top: at.y, bottom: at.y };
-  const w = el.offsetWidth, h = el.offsetHeight;
+  const w = el.offsetWidth, h = el.offsetHeight, x = beside && [r.right + 6, r.left - w - 6].find(x => x >= 8 && x + w <= innerWidth - 8);
+  if (x) { el.style.left = x + "px"; el.style.top = Math.max(8, Math.min(r.top, innerHeight - h - 8)) + "px"; return; }
   el.style.left = Math.max(8, Math.min(right ? r.right - w : r.left, innerWidth - w - 8)) + "px";
   el.style.top = (r.bottom + 4 + h < innerHeight - 8 ? r.bottom + 4 : Math.max(8, r.top - h - 4)) + "px";
 }
 export function closeMenus() {
-  const was = ["#menu", "#palette", "#help", "#sigdlg", "#evdlg", "#ruledlg", "#card"].some(s => !$(s).hidden);
-  for (const s of ["#menu", "#palette", "#help", "#sigdlg", "#evdlg", "#ruledlg", "#catch"]) $(s).hidden = true;
+  const was = !!$(":is(#menu, #card, .dialog):not([hidden])");
+  for (const x of $$("#menu, #catch, .dialog")) x.hidden = true;
   closeCard();
   if (was && menu.back?.isConnected) menu.back.focus({ preventScroll: true });
   return was;
@@ -1125,7 +1116,7 @@ function selMenu(at) {
 const KEYS = [["j / k", "Next / previous conversation"], ["n / p", "Next / previous message in the conversation"], ["o", "Open or fold the message"],
   ["e", "Archive"], ["# or ⌫", "Delete"], ["!", "Spam"], ["v", "Move to…"], ["s", "Star"], ["b", "Snooze"], ["u", "Read / unread"], ["x", "Select (shift-click selects a range)"],
   ["z", "Undo"], ["r / a / f", "Reply / reply all / forward"], ["c", "New message"], ["/", "Search"],
-  ["g then i / s / d / a", "Go to Inbox / Sent / Drafts / Archive"], ["g then c", "Calendar: 1 / 3 / 7 days at a time, ← / → day (⇧: all of them), n / p month, t today, j / k events, c new, e edit"], ["⌘K", "Commands"], ["⌘↵", "Send"], ["⌘B / ⌘K", "Bold / link, while writing"], ["Esc", "Close"], ["?", "This list"]];
+  ["g then i / s / d / a", "Go to Inbox / Sent / Drafts / Archive"], ["g then c", "Calendar: 1 / 3 / 7 days at a time, ← / → the ones before / after, n / p month, t today, j / k events, c new, e edit"], ["⌘K", "Commands"], ["⌘↵", "Send"], ["⌘B / ⌘K", "Bold / link, while writing"], ["Esc", "Close"], ["?", "This list"]];
 function showHelp() {
   closeMenus();
   $("#help").innerHTML = "<h2>Keyboard shortcuts</h2>" + KEYS.filter(([k]) => (k != "s" || starsOn()) && (k != "g then c" || hasCalendar)).map(([k, d]) => `<div><kbd>${esc(k)}</kbd><span>${esc(d)}</span></div>`).join("");
@@ -1145,7 +1136,6 @@ function commands() {
     hasCalendar && { label: "Go to Calendar", k: "g c", run: () => showCalendar() },
     { label: "New rule", k: spot == "rules" && "c", run: () => newRule() },
     hasCalendar && { label: "New event", k: spot == "calendar" && "c", run: () => editEvent() },
-    ...calendarViews(),
     { label: "Search", k: "/", run: openSearch },
     t && { label: "Show original", run: () => original(lastHere(t)) },
     t && likeThis(t),
@@ -1365,8 +1355,8 @@ let swallowClick = false;
 
 // ---- clicks ----
 const CMD = {
-  new: () => (spot == "calendar" ? editEvent() : spot == "rules" ? newRule() : write()), calendar: () => showCalendar(), eventedit: editOpen, eventdelete: el => deleteEvent(el), folders: openDrawer, search: openSearch, cancelsearch: cancelSearch,
-  listmenu: el => listMenu(el), threadmenu: el => threadMenu(el), selmenu: el => selMenu(el), more: showMore, back: () => (isPhone() ? back() : spot == "calendar" ? closeEvent() : clear()),
+  new: () => (spot == "calendar" ? editEvent() : spot == "rules" ? newRule() : write()), calendar: () => showCalendar(), eventedit: editOpen, eventdelete: deleteEvent, folders: openDrawer, search: openSearch, cancelsearch: cancelSearch,
+  listmenu: el => listMenu(el), threadmenu: el => threadMenu(el), selmenu: el => selMenu(el), more: showMore, back: () => (isPhone() ? back() : clear()),
   selclear: () => { checked.clear(); render(); }, signature: editSignature, rules: showRules, notify: toggleNotify, logout,
   sigcancel: closeMenus, sigsave: () => { store.set("signature", $("#sigdlg textarea").value.replace(/\s+$/, "")); closeMenus(); toast("Signature saved"); },
   viewclose: closeViewer, devices: openDevices,
@@ -1382,7 +1372,7 @@ $("#list").addEventListener("pointerover", e => {
   warm.t = setTimeout(() => { const t = byId(row.dataset.id); if (t && warm.row == row) warm(t.msgs, { soon: true }); }, 60);
 });
 $("#list").onclick = e => {
-  if (spot) return spot == "rules" ? ruleClick(e) : calendarClick(e);
+  if (spot) return spot == "rules" && ruleClick(e);
   if (swallowClick) { swallowClick = false; return; }
   const it = e.target.closest(".item"), a = e.target.closest("[data-act]"); if (!it) return;
   const id = it.dataset.id;
@@ -1451,7 +1441,7 @@ document.onkeydown = e => {
     if (e.key == "Escape") closeMenus();
     return;
   }
-  if (!$("#palette").hidden || !$("#help").hidden || !$("#sigdlg").hidden || !$("#evdlg").hidden || !$("#ruledlg").hidden) { if (e.key == "Escape") closeMenus(); return; }
+  if ($(".dialog:not([hidden])")) { if (e.key == "Escape") closeMenus(); return; }
   if (cmdK) { e.preventDefault(); return palette(); }
   if (e.target.matches("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return;
   if (gWait) {
@@ -1461,7 +1451,7 @@ document.onkeydown = e => {
     if (use && path(use)) { e.preventDefault(); pickFolder(path(use)); }
     return;
   }
-  if (spot == "calendar" && calendarKey(e)) return e.preventDefault();
+  if (spot == "calendar" && calendarKey(e.key)) return e.preventDefault();
   if (spot && !["c", "z", "/", "?", "g", "Escape"].includes(e.key)) return;
   if (e.key == "Enter" && e.target.closest?.(".item")) { e.preventDefault(); return open(e.target.closest(".item").dataset.id); }
   const i = threads.findIndex(t => t.id == sel), move = d => { const t = threads[i < 0 ? 0 : Math.max(0, Math.min(threads.length - 1, i + d))]; if (t) open(t.id); };

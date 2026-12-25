@@ -1,6 +1,6 @@
 // The page's own logic (public/lib.js): quoting, replies, dates, matching. Dates are built in local time.
 import { describe, expect, test } from "bun:test";
-import { addDays, addMonths, answer, b64, clock, contrast, cycle, darkBg, day, dayAt, dayBars, dayBlocks, dayKey, dayName, daysFrom, daysName, esc, eventDays, eventHours, eventSpan, eventTime, eventWhen, fuzzy, linkify, monthDays, onDay, others, quickTimes, readableOn, rgba, ruleFields, ruleName, ruleQuery, sinks, size, splitQuote, token, when } from "../public/lib.js";
+import { addDays, addMonths, answer, b64, contrast, cycle, darkBg, day, dayAt, dayBars, dayBlocks, dayKey, dayName, daysFrom, daysName, esc, eventDays, eventHours, eventSpan, eventTime, eventWhen, fuzzy, linkify, monthDays, onDay, others, quickTimes, readableOn, rgba, ruleFields, ruleName, ruleQuery, sinks, size, splitQuote, token, when } from "../public/lib.js";
 
 describe("reading", () => {
   test("quoted history at the end folds away, with its 'On …, someone wrote:'", () => {
@@ -172,7 +172,6 @@ describe("the calendar", () => {
     expect(daysFrom("2026-12-27", 7)).toEqual(["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24", "2026-12-25", "2026-12-26", "2026-12-27"]);
     expect(daysFrom("2026-12-31", 3)).toEqual(["2026-12-31", "2027-01-01", "2027-01-02"]);
     expect([daysName(daysFrom("2026-12-25", 7)), daysName(daysFrom("2026-12-31", 7)), daysName(["2026-12-25"])]).toEqual(["21–27 grudnia 2026", "28 grudnia 2026 – 3 stycznia 2027", "piątek, 25 grudnia 2026"]);
-    expect([clock(0), clock(570), clock(1380)]).toEqual(["00:00", "09:30", "23:00"]);
   });
 
   test("by the clock: what's on at the same time shares the width, and only that", () => {
@@ -190,9 +189,9 @@ describe("the calendar", () => {
     expect(where(one("2026-12-28T22:00", "2026-12-29T00:00"), "2026-12-29")).toEqual([]);
   });
 
-  test("what lasts days is a bar over them, in as few rows as it takes, cut where the days shown end", () => {
+  test("what lasts days is a bar over them, in as few rows as it takes", () => {
     const week = daysFrom("2026-12-28", 7), list = [e("late", days("2027-01-01", "2027-01-20")), e("one", days("2026-12-29", "2026-12-30")), e("before", days("2026-12-20", "2026-12-30")), e("gone", days("2026-12-20", "2026-12-28")), e("day and night", { start: at("2026-12-30T10:00"), end: at("2026-12-31T12:00") })];
-    expect(dayBars(list, week).map((x: any) => [x.e.summary, x.from, x.to, x.row, x.before, x.after])).toEqual([["before", 0, 1, 0, true, false], ["one", 1, 1, 1, false, false], ["day and night", 2, 3, 0, false, false], ["late", 4, 6, 0, false, true]]);
+    expect(dayBars(list, week).map((x: any) => [x.e.summary, x.from, x.to, x.row])).toEqual([["before", 0, 1, 0], ["one", 1, 1, 1], ["day and night", 2, 3, 0], ["late", 4, 6, 0]]);
     expect(dayBlocks(list, "2026-12-30")).toEqual([]);
   });
 

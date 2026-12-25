@@ -112,6 +112,12 @@ describe("events", () => {
     await cal.restore(made); expect(files.size).toBe(0);
   });
 
+  test("a zone is the one in its own file, whatever another file calls by that name", async () => {
+    const file = (uid: string, zone: string) => ics([`UID:${uid}`, `SUMMARY:${uid}`, "DTSTART;TZID=Europe/Warsaw:20261228T100000", "DTEND;TZID=Europe/Warsaw:20261228T110000"]).replace("BEGIN:VEVENT", `${zone}\r\nBEGIN:VEVENT`);
+    put("a", file("a", WARSAW)); put("b", file("b", WARSAW.replaceAll("+0200", "+0600").replaceAll("+0100", "+0500"))); put("c", file("c", WARSAW));
+    expect(await starts()).toEqual(["b 2026-12-28T05:00:00.000Z", "a 2026-12-28T09:00:00.000Z", "c 2026-12-28T09:00:00.000Z"]);
+  });
+
   test("in the calendar you chose, but not in one you can't change", async () => {
     const e: Edit = { summary: "x", start: T("2026-12-28"), end: T("2026-12-29") };
     expect((await open().save({ ...e, cal: `${HOME}work/` })).id).toStartWith(`${HOME}work/`);
