@@ -254,6 +254,18 @@ test("a draft saved again replaces the one before it for good, and one that goes
   expect(msgs[0].raw).toContain("Second");
 });
 
+test("a rule: its form shows the mail it finds, and saved it sorts that mail and what comes after", async () => {
+  const app = createApp({}, { store: memoryStore(), wakeAt: async () => {} }, { trustLoopback: true, mailboxes: [mb] });
+  const ask = async (path: string, body?: object) => (await app.fetch(new Request("http://localhost/api/rules" + path, body && { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }))).json();
+  for (let i = 1; i <= 5; i++) add(i, `No. ${i}`, ["INBOX"], i == 3 ? "Ola <ola@example.org>" : "Shop <news@shop.com>");
+  expect(await ask("/test?q=from:news@shop.com")).toMatchObject({ n: 4, some: [5, 4, 2].map(i => ({ from: { name: "Shop", address: "news@shop.com" }, subject: `No. ${i}` })) });
+  const rule = { q: "from:news@shop.com", act: "move", to: "Work", read: true };
+  const saved = await Promise.all([ask("", { rule, existing: true }), ask("", { rule, existing: true })]); // tapped twice
+  expect(saved.map(d => [d.n, d.list.length])).toEqual([[4, 1], [0, 1]]);
+  expect([1, 2, 3, 4, 5].map(labels)).toEqual([["Work"], ["Work"], ["INBOX"], ["Work"], ["Work"]]);
+  expect(saved[0].undo).toEqual([{ f: "Work", uids: expect.any(Array), to: "INBOX" }]);
+});
+
 test("an account whose password isn't set yet is left out, and the others work on", () => {
   const env = { EMAIL: "me@icloud.com", PASSWORD: "x", EMAIL_2: "a@gmail.com", EMAIL_3: "b@gmail.com", PASSWORD_3: "y" };
   expect(accountsFrom(env).map(a => a.EMAIL)).toEqual(["me@icloud.com", "b@gmail.com"]);

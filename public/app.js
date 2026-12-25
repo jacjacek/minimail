@@ -6,9 +6,10 @@ import {
   $, $$, answer, attRefs, css, cycle, darkBg, day, dayKey, esc, eventSpan, fileName, full, fuzzy, linkify, LOCALE, localInput, lum, morning, others, over, q$, quickTimes, readableOn, rgba, sinks, size, splitQuote, stamp, when, who,
 } from "./lib.js";
 import { acct, addPasskey, api, hooks, kept, lastRead, passkeyLogin, pushable, pushed, pushOff, pushOn, setAcct, store } from "./net.js";
+import { forgetRules, newRule, ruleClick, showRules, typingRule } from "./rules.js";
 
 const svg = (d, w) => `<svg viewBox="0 0 20 20"${w ? ` style="stroke-width:${w}"` : ""}><path d="${d}"/></svg>`;
-const I = {
+export const I = {
   archive: svg("M3 4h14v4H3zM4.5 8v7.5h11V8M8 11h4"), trash: svg("M4 6h12M8 6V4h4v2M5.5 6l.8 10h7.4l.8-10"),
   mail: svg("M3 5h14v10H3zM3.5 6l6.5 5 6.5-5"), star: svg("m10 3 2.1 4.4 4.8.6-3.5 3.3.9 4.7L10 13.7 5.7 16l.9-4.7L3.1 8l4.8-.6z"),
   clip: svg("m15.5 9.5-5.8 5.8a3.5 3.5 0 0 1-5-5l6-6a2.3 2.3 0 0 1 3.3 3.3l-5.9 5.9a1.2 1.2 0 0 1-1.7-1.7l5.4-5.4"),
@@ -47,13 +48,14 @@ export const tip = (label, k) => label + (mouseMQ.matches && k ? ` (${k})` : "")
 export const lb = (icon, label) => `${I[icon]}<span>${esc(label)}</span>`;
 export const ib = (icon, label, attrs = "", k = "", cls = "") => `<button class="icon${cls}" ${attrs} aria-label="${esc(label)}" title="${esc(tip(label, k))}">${I[icon]}</button>`;
 export let identities = [], limit = 20 * 1048576; // the addresses you send from, and the attachment limit
-let folders = [], local = false;
+export let folders = [];
+let local = false;
 let f = "INBOX", threads = [], more = false, want = 100, ready = false, sel = null, q = "", curKey = null;
 const checked = new Set(), bodies = {}, got = {}, unfolded = new Set(), quotes = new Set(), details = new Set(); // details: messages showing who they're from and to
 let lastUndo = null, anchor = null;
 let accounts = []; // every account (net.js says which one is open)
 let keepOutOfSpam = false;
-export let spot = ""; // what's where the list is instead of a folder's mail: "rules" (below) or "calendar" (calendar.js)
+export let spot = ""; // what's where the list is instead of a folder's mail: "rules" (rules.js) or "calendar" (calendar.js)
 let hasCalendar = false; // the mailbox has one beside it
 
 hooks.offline = on => { $("#offline").hidden = !on; };
@@ -71,11 +73,11 @@ function undo() { const fn = lastUndo; lastUndo = null; fadeOut($("#toast")); fn
 // Where the toast shows. With a mouse, near the button just clicked, so Undo is a short move away, but never on the
 // spot you'd click next: under the reader's bar or the selection bar (their buttons stay free for what comes next),
 // just above the row in the list with Undo over the button (the next row moves up under the pointer), or where Send
-// was (the composer has gone). Otherwise at the bottom.
+// was (the composer has gone), or where the foot of a form was. Otherwise at the bottom.
 let lastClick = null;
 addEventListener("pointerdown", e => {
   const b = e.pointerType == "mouse" && !isPhone() && e.target.closest?.("button, .btn");
-  const zone = b && b.closest(".bar, #selbar, #compose, .item, .listpane");
+  const zone = b && b.closest(".bar, #selbar, #compose, .item, .listpane, .dialog");
   lastClick = zone ? { r: b.getBoundingClientRect(), z: zone.getBoundingClientRect(), kind: zone.matches(".bar, #selbar") ? "bar" : zone.id == "compose" ? "compose" : zone.matches(".item") ? "row" : "list", at: Date.now() } : null;
 }, true);
 addEventListener("keydown", () => (lastClick = null), true);
@@ -100,7 +102,7 @@ function fadeOut(el) {
 function show(el) { el.classList.remove("out"); el.hidden = false; }
 const path = use => folders.find(x => x.use == use)?.path;
 // view: a Gmail folder that shows mail from the others too; the one that takes archived mail is All Mail.
-const fname = p => { const x = folders.find(y => y.path == p); return x ? (x.view && x.use == "\\Archive" ? "All Mail" : NAMES[x.use] || x.name) : p == "INBOX" ? "Inbox" : p; };
+export const fname = p => { const x = folders.find(y => y.path == p); return x ? (x.view && x.use == "\\Archive" ? "All Mail" : NAMES[x.use] || x.name) : p == "INBOX" ? "Inbox" : p; };
 export const inDrafts = () => f == path("\\Drafts");
 const key = m => `${m.f}:${m.uid}`;
 const byId = id => threads.find(t => t.id == id);
@@ -224,7 +226,7 @@ function renderFolders() {
     .map(([p, name]) => `<button class="folder${p == spot ? " on" : ""}" data-cmd="${p}"${p == spot ? ' aria-current="true"' : ""}>${I[p]}<span>${name}</span></button>`).join("");
   const here = folders.find(x => x.path == f);
   $(".fname .nm").textContent = PLACES[spot] || fname(f);
-  $("#fab").innerHTML = I.pen + (spot == "calendar" ? "New event" : "New message");
+  $("#fab").innerHTML = I.pen + ({ calendar: "New event", rules: "New rule" }[spot] || "New message");
   $("#fcount").textContent = here?.unseen && !spot && !["\\Sent", "\\Drafts", "\\Trash"].includes(here.use) ? here.unseen : "";
   const n = folders.find(x => x.path == "INBOX")?.unseen || 0;
   document.title = n ? `(${n}) minimail` : "minimail";
@@ -980,8 +982,8 @@ function undoMove(job) {
   done.finally(() => { for (const [, t] of back) if (settling.get(t.id) == done) settling.delete(t.id); });
 }
 // Moved messages back where they were: the undo the server answered a move with.
-async function putBack(undo) {
-  for (const u of undo) await api("/api/act", { items: u.uids.map(uid => ({ f: u.f, uid })), act: "move", to: u.to });
+export async function putBack(undo, a = acct) {
+  for (const u of undo) await api("/api/act", { items: u.uids.map(uid => ({ f: u.f, uid })), act: "move", to: u.to }, { acct: a });
 }
 // Toggles act on the whole group: if any is unread, all become read (and likewise for stars). say: with Undo.
 function toggle(kind, ids = targets(), say = false) {
@@ -1033,14 +1035,15 @@ function place(el, at, { right = false } = {}) {
   el.style.top = (r.bottom + 4 + h < innerHeight - 8 ? r.bottom + 4 : Math.max(8, r.top - h - 4)) + "px";
 }
 export function closeMenus() {
-  const was = ["#menu", "#palette", "#help", "#sigdlg", "#evdlg", "#card"].some(s => !$(s).hidden);
-  for (const s of ["#menu", "#palette", "#help", "#sigdlg", "#evdlg", "#catch"]) $(s).hidden = true;
+  const was = ["#menu", "#palette", "#help", "#sigdlg", "#evdlg", "#ruledlg", "#card"].some(s => !$(s).hidden);
+  for (const s of ["#menu", "#palette", "#help", "#sigdlg", "#evdlg", "#ruledlg", "#catch"]) $(s).hidden = true;
   closeCard();
   if (was && menu.back?.isConnected) menu.back.focus({ preventScroll: true });
   return was;
 }
-$("#catch").onclick = () => typing() || closeMenus(); // not an event you're typing: that stays, and so does the caret
-$("#catch").onmousedown = e => { if (typing()) e.preventDefault(); };
+const begun = () => typing() || typingRule(); // an event or a rule you're typing: a click beside it leaves it there, and the caret in it
+$("#catch").onclick = () => begun() || closeMenus();
+$("#catch").onmousedown = e => { if (begun()) e.preventDefault(); };
 $("#scrim").onclick = closeDrawer;
 // ---- what you can do with conversations: one list for the menus, the command palette and the keys ----
 // run(ids, at, say): the conversations to act on, where a menu or the time picker opens (none: the palette), and
@@ -1068,7 +1071,7 @@ function itemMenu(id, at) {
   const ids = checked.has(id) ? [...checked] : [id];
   if (!ids.some(byId)) return;
   const names = inDrafts() ? ["trash"] : ["star", "read", "move", "spam", "archive", ...(ids.length == 1 ? ["snooze"] : []), "trash"];
-  menu([...names.map(n => entry(n, ids, at)), { label: checked.has(id) ? "Deselect" : "Select", run: () => toggleCheck(id) }], at);
+  menu([...names.map(n => entry(n, ids, at)), ids.length == 1 && !inDrafts() && likeThis(byId(id)), { label: checked.has(id) ? "Deselect" : "Select", run: () => toggleCheck(id) }], at);
 }
 function threadMenu(at) {
   const t = current(); if (!t) return;
@@ -1086,11 +1089,11 @@ function threadMenu(at) {
 }
 // What the list's menu and the palette both offer.
 const general = at => [
-  q && searchRule() && { label: "Rule for this search…", run: () => showRules(searchRule()) },
+  q && searchRule() && { label: "Rule for this search…", run: () => newRule(searchRule()) },
   { label: "Mark all as read", run: readAll },
   { label: "Refresh", run: refresh },
   { label: "Signature…", run: editSignature },
-  { label: "Rules", run: () => showRules() },
+  { label: "Rules", run: showRules },
   { label: notifyOn() ? "Turn off notifications" : "Turn on notifications", run: toggleNotify },
   { label: starsOn() ? "Turn off stars" : "Turn on stars", run: toggleStars },
   { label: keepOutOfSpam ? "Let mail go to Spam" : "Keep mail out of Spam", run: toggleSpam },
@@ -1129,6 +1132,7 @@ function commands() {
     t && entry("snooze", [t.id]),
     ...folders.map(x => ({ label: `Go to ${fname(x.path)}`, k: go(x.use), run: () => pickFolder(x.path) })),
     hasCalendar && { label: "Go to Calendar", k: "g c", run: () => showCalendar() },
+    { label: "New rule", k: spot == "rules" && "c", run: () => newRule() },
     hasCalendar && { label: "New event", k: spot == "calendar" && "c", run: () => editEvent() },
     { label: "Search", k: "/", run: openSearch },
     t && { label: "Show original", run: () => original(lastHere(t)) },
@@ -1180,7 +1184,7 @@ function editSignature() {
   ta.value = signature(); dlg.hidden = false; cover(true); ta.focus();
 }
 // Stars are off unless you turn them on: no star buttons, menu entries, key or marks in the list.
-const starsOn = () => !!store.get("stars");
+export const starsOn = () => !!store.get("stars");
 function toggleStars() {
   const on = !starsOn(); store.set("stars", on); render();
   const t = current(); if (t) showThread(t);
@@ -1230,103 +1234,16 @@ async function logout() {
   } catch (e) { toast(e.message, { err: true }); }
 }
 
-// ---- rules: new mail in the Inbox goes where you say, as it lands (the server runs them: src/rules.ts) ----
-// A rule is a search, as typed in the search field, and one thing to do with what it finds. Rules is a place below the
-// folders, shown where the list is: a field for a new rule, then the rules, each opening in its row to what it can do.
-// "Rule for mail like this…" (a conversation's menu) and "Rule for this search…" bring it with the field filled in.
-let rules = null; // the open account's, once asked for
-let opened = null, picking = null; // the rule open in its row (id); the rule choosing a folder to move to (its search)
-const RULE = { archive: "Archive", move: "Move to…", read: "Mark as read", star: "Star", spam: "Spam", trash: "Delete" };
-const ruleKind = r => r.act || (r.read ? "read" : "star");
-const ruleSays = r => [r.act == "move" ? fname(r.to) + (folders.some(x => x.path == r.to) ? "" : " (there's no such folder)") : RULE[ruleKind(r)],
-  r.act && r.act != "archive" && r.read && "read", r.act && r.star && "starred"].filter(Boolean).join(", ");
-const ruleDid = r => ({ archive: "archived", trash: "deleted", spam: "marked as spam", move: `moved to ${fname(r.to)}`, read: "marked as read", star: "starred" }[ruleKind(r)]);
-const ruleFor = text => rules?.find(x => x.q.toLowerCase() == text.toLowerCase());
-const typed = () => $("#rq")?.value.trim() || "";
-// Mail from whoever wrote last (not you).
+// ---- rules (rules.js): the ways to one from here ----
+// A new rule filled in with whoever wrote last (not you).
 function likeThis(t) {
   const m = t && answers(t), a = m && !m.mine && m.from?.address;
-  return !!a && { label: "Rule for mail like this…", run: () => showRules(`from:${a}`) };
+  return !!a && { label: "Rule for mail like this…", run: () => newRule(`from:${a}`) };
 }
 const searchRule = () => q.replace(/(^|\s)in:("[^"]*"|\S+)/gi, " ").replace(/\s+/g, " ").trim(); // a rule looks only at the Inbox
-async function showRules(text = "") {
-  goTo("rules"); opened = picking = null;
-  $("#list").innerHTML = `<div class="rnew"><input id="rq" type="search" placeholder="New rule: mail like…" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" aria-label="New rule: the mail it finds"></div><div id="rdraft"></div><div id="rlist"></div>`;
-  const input = $("#rq");
-  input.value = text;
-  input.oninput = () => { picking = null; clearTimeout(input.t); input.t = setTimeout(drawRules, 250); };
-  input.onkeydown = e => { if (e.key == "Enter") input.blur(); if (e.key == "Escape") { e.stopPropagation(); input.value ? (input.value = "", drawRules()) : input.blur(); } };
-  if (rules) drawRules();
-  try { rules = (await api("/api/rules")).list; } catch (e) { if (!rules) return ($("#rlist").innerHTML = `<p class="quiet err">${esc(e.message)}</p>`); }
-  if (spot != "rules") return;
-  drawRules();
-  if (!text && mouseMQ.matches) input.focus();
-}
-// What you're typing, with what a rule can do (an existing rule's choice marked), and the rules there are.
-function drawRules() {
-  if (spot != "rules" || !rules) return;
-  const text = typed();
-  $("#rdraft").innerHTML = text ? choices(text, ruleFor(text)) : "";
-  $("#rlist").innerHTML = rules.map(r => `<div class="rule${r.id == opened ? " on" : ""}" data-r="${esc(r.id)}"><button class="rhead" aria-expanded="${r.id == opened}"><b>${esc(r.q)}</b><span>${esc(ruleSays(r))}</span></button>${r.id == opened ? choices(r.q, r) : ""}</div>`).join("")
-    || (text ? "" : '<p class="quiet">A rule is a search, like <b>from:news@shop.com</b>, and what happens to the mail it finds: now in the Inbox, and from then on as it lands.</p>');
-  for (const el of $$("#list .rn")) count(el.dataset.q).then(n => { if (el.isConnected && n != null) el.textContent = `${n || "None"} in the Inbox now`; });
-}
-function choices(text, r) {
-  const now = r && ruleKind(r), own = folders.filter(x => !x.use);
-  const ks = Object.keys(RULE).filter(k => (k != "star" || starsOn() || now == k) && (k != "move" || own.length || now == k));
-  return `<div class="rn" data-q="${esc(text)}"></div><div class="rk">${ks.map(k => `<button data-k="${k}" aria-pressed="${now == k}">${k == "move" && now == k ? `Move to ${esc(fname(r.to))}` : RULE[k]}</button>`).join("")}${r ? "<button data-stop>Stop</button>" : ""}</div>`
-    + (picking == text ? `<div class="rk"><span>to</span>${own.map(x => `<button data-to="${esc(x.path)}" aria-pressed="${r?.to == x.path}">${esc(fname(x.path))}</button>`).join("")}</div>` : "");
-}
-// How much mail in the Inbox a search finds now: asked once (until a rule moves some).
-const counts = new Map();
-function count(text) {
-  const k = text.toLowerCase();
-  if (!counts.has(k)) counts.set(k, api(`/api/rules/test?${q$({ q: text })}`).then(d => d.n, () => (counts.delete(k), null)));
-  return counts.get(k);
-}
-function ruleClick(e) {
-  const b = e.target.closest("button"); if (!b) return;
-  const box = b.closest(".rule"), text = box ? rules.find(x => x.id == box.dataset.r)?.q : typed(), r = text && ruleFor(text);
-  if (!text) return;
-  if (b.matches(".rhead")) { opened = opened == r.id ? null : r.id; picking = null; return drawRules(); }
-  if (b.matches("[data-stop]")) return stopRule(r);
-  if (b.dataset.to) return saveRule(text, r, "move", b.dataset.to);
-  if (b.dataset.k == "move") { picking = picking == text ? null : text; return drawRules(); }
-  if (b.dataset.k) saveRule(text, r, b.dataset.k);
-}
-// Saved, and done to what's in the Inbox now; Undo puts that mail back and the rule as it was. Archive marks it read too:
-// it's mail you chose not to see, so the Archive doesn't count it as new.
-async function saveRule(text, prev, kind, to) {
-  const rule = { id: prev?.id, q: text, ...(kind == "read" || kind == "star" ? { [kind]: true } : { act: kind, to, read: kind == "archive" }) };
-  try {
-    const d = await api("/api/rules", { rule, existing: true });
-    rules = d.list; opened = d.rule.id; picking = null; counts.clear();
-    if ($("#rq") && typed().toLowerCase() == text.toLowerCase()) $("#rq").value = "";
-    drawRules();
-    offerUndo(d.n ? `Rule saved · ${d.n == 1 ? "1 message" : `${d.n} messages`} ${ruleDid(d.rule)}` : "Rule saved", async () => {
-      try {
-        await putBack(d.undo || []);
-        rules = (await (prev ? api("/api/rules", { rule: prev }) : api("/api/rules/remove", { id: d.rule.id }))).list;
-        counts.clear(); drawRules();
-        toast(prev ? "Rule is as it was" : "Rule undone");
-      } catch (e) { toast(e.message, { err: true }); }
-      sorted();
-    });
-    if (d.n) sorted();
-  } catch (e) { toast(e.message, { err: true }); }
-}
-async function stopRule(r) {
-  try {
-    const d = await api("/api/rules/remove", { id: r.id });
-    rules = d.list; opened = picking = null; drawRules();
-    offerUndo("Rule stopped", async () => {
-      try { rules = (await api("/api/rules", { rule: d.rule, at: d.at })).list; drawRules(); toast("Rule is back"); } catch (e) { toast(e.message, { err: true }); }
-    });
-  } catch (e) { toast(e.message, { err: true }); }
-}
 // The Inbox after a rule sorted it. The open conversation, if it went, goes as it would when archived: the next one
 // opens (on a phone: back to the list).
-async function sorted() {
+export async function sorted() {
   const i = threads.findIndex(t => t.id == sel);
   await load(); loadFolders().catch(() => {});
   if (!sel || byId(sel)) return;
@@ -1436,9 +1353,9 @@ let swallowClick = false;
 
 // ---- clicks ----
 const CMD = {
-  new: () => (spot == "calendar" ? editEvent() : write()), calendar: () => showCalendar(), eventedit: editOpen, eventdelete: el => deleteEvent(el), folders: openDrawer, search: openSearch, cancelsearch: cancelSearch,
+  new: () => (spot == "calendar" ? editEvent() : spot == "rules" ? newRule() : write()), calendar: () => showCalendar(), eventedit: editOpen, eventdelete: el => deleteEvent(el), folders: openDrawer, search: openSearch, cancelsearch: cancelSearch,
   listmenu: el => listMenu(el), threadmenu: el => threadMenu(el), selmenu: el => selMenu(el), more: showMore, back,
-  selclear: () => { checked.clear(); render(); }, signature: editSignature, rules: () => showRules(), notify: toggleNotify, logout,
+  selclear: () => { checked.clear(); render(); }, signature: editSignature, rules: showRules, notify: toggleNotify, logout,
   sigcancel: closeMenus, sigsave: () => { store.set("signature", $("#sigdlg textarea").value.replace(/\s+$/, "")); closeMenus(); toast("Signature saved"); },
   viewclose: closeViewer, devices: openDevices,
   searchall: () => { q = $("#q").value = `${q} in:all`.trim(); $(".listpane").classList.add("searching"); load(); },
@@ -1522,7 +1439,7 @@ document.onkeydown = e => {
     if (e.key == "Escape") closeMenus();
     return;
   }
-  if (!$("#palette").hidden || !$("#help").hidden || !$("#sigdlg").hidden || !$("#evdlg").hidden) { if (e.key == "Escape") closeMenus(); return; }
+  if (!$("#palette").hidden || !$("#help").hidden || !$("#sigdlg").hidden || !$("#evdlg").hidden || !$("#ruledlg").hidden) { if (e.key == "Escape") closeMenus(); return; }
   if (cmdK) { e.preventDefault(); return palette(); }
   if (e.target.matches("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return;
   if (gWait) {
@@ -1542,7 +1459,7 @@ document.onkeydown = e => {
     n: () => step(1), p: () => step(-1), o: fold,
     e: on("archive"), "#": on("trash"), Backspace: on("trash"), Delete: on("trash"), "!": on("spam"), v: on("move"), s: () => starsOn() && on("star")(), u: on("read"),
     b: () => sel && snooze(sel), x: () => sel && toggleCheck(sel), z: undo,
-    r: () => reply("reply"), a: () => reply("all"), f: () => reply("fwd"), c: () => write(),
+    r: () => reply("reply"), a: () => reply("all"), f: () => reply("fwd"), c: CMD.new,
     "/": openSearch, "?": showHelp, g: () => { gWait = true; setTimeout(() => (gWait = false), 1500); },
     Escape: () => drawn() ? closeDrawer() : spot ? pickFolder(f) : checked.size ? (checked.clear(), render()) : $(".listpane").classList.contains("searching") || q ? cancelSearch() : isPhone() && view == "thread" ? back() : clear(),
   };
@@ -1606,7 +1523,7 @@ $("#accounts").onclick = e => {
   switchAcct(Number(b.dataset.acct));
 };
 function switchAcct(a) {
-  setAcct(a); rules = null; forgetCalendar();
+  setAcct(a); forgetRules(); forgetCalendar();
   for (const k in bodies) delete bodies[k];
   for (const k in got) delete got[k];
   unfolded.clear(); shifts.clear(); keptFolders();

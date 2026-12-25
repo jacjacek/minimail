@@ -3,7 +3,7 @@
 import { expect, test } from "bun:test";
 import { createApp } from "../src/app";
 import type { Mailbox, Mark } from "../src/core";
-import { checkRule, createRules, plan, type Rule } from "../src/rules";
+import { checkRule, createRules, once, plan, type Rule } from "../src/rules";
 import { memoryStore } from "../src/store";
 
 const FOLDERS = ["INBOX", "Archive", "Receipts"];
@@ -35,10 +35,22 @@ test("several rules on one message: marks add up, the first rule that moves it d
   });
 });
 
+test("a rule kept many times over becomes one that does what they did together", () => {
+  const r = (id: string, q: string, o: Partial<Rule>): Rule => ({ id, q, ...o });
+  expect(once([r("1", "from:shop", { act: "archive", read: true }), r("2", "from:shop", { act: "archive", read: true }), r("3", 'FROM:"Shop"', { act: "archive", read: true })]))
+    .toEqual([{ id: "1", q: "from:shop", act: "archive", read: true }]);
+  // Marks add up, the first that moves decides where, from the place it had among the others.
+  expect(once([r("1", "from:a", { read: true }), r("2", "faktura", { act: "archive" }), r("3", "from:a", { act: "move", to: "Receipts" }), r("4", "from:a", { act: "trash", star: true })]))
+    .toEqual([{ id: "2", q: "faktura", act: "archive" }, { id: "1", q: "from:a", act: "move", to: "Receipts", read: true, star: true }]);
+  // The same filters in another order find the same mail; other mail is another rule's.
+  expect(once([r("1", "from:a subject:x", { star: true }), r("2", "subject:x from:a", { star: true }), r("3", "from:a subject:y", { star: true }), r("4", "from:a subject:x has:attachment", { star: true })]).map(x => x.id))
+    .toEqual(["1", "3", "4"]);
+});
+
 // An Inbox that records what the rules did to it. mail(from): a message comes in, with the next UID.
 function fake(folders = FOLDERS) {
   type Msg = { uid: number; mid: string; from: string; date: number };
-  let inbox: Msg[] = [], junk: Msg[] = [], next = 1, busy = 0, overlap = false, failNext = false;
+  let inbox: Msg[] = [], junk: Msg[] = [], next = 1, busy = 0, overlap = false, failNext = false, failAct = false;
   const log: string[] = [], watchers: ((kind: string) => void)[] = [];
   const mb = {
     name: "Me", email: "Me@x",
@@ -53,9 +65,11 @@ function fake(folders = FOLDERS) {
       return { mark: { validity: "1", uid: top, at }, list: inbox.filter(m => m.uid > since.uid) };
     },
     find: async (_f: string, q: string, uids?: number[]) =>
-      inbox.filter(m => `from:${m.from}` == q && (!uids || uids.includes(m.uid))).map(m => m.uid),
+      inbox.filter(m => `from:${m.from}` == q.split(" ")[0] && (!uids || uids.includes(m.uid))).map(m => m.uid),
+    peek: async (_f: string, uids: number[]) => uids.map(uid => ({ uid, from: { address: inbox.find(m => m.uid == uid)!.from }, subject: `No. ${uid}` })),
     act: async (items: { uid: number }[], action: string, to?: string) => {
       const uids = items.map(i => i.uid);
+      if (failAct) { failAct = false; throw new Error("dropped"); }
       log.push(`${action}${to ? ` ${to}` : ""} ${uids}`);
       if (action == "seen") return { ok: true, undo: [], gone: false };
       inbox = inbox.filter(m => !uids.includes(m.uid));
@@ -67,7 +81,7 @@ function fake(folders = FOLDERS) {
   };
   const mail = (from: string, { mid = `<${next}@x>`, date = Date.now() } = {}) => inbox.push({ uid: next++, mid, from, date });
   const spam = (from: string) => junk.push({ uid: next++, mid: `<${next}@x>`, from, date: Date.now() });
-  return { mb: mb as unknown as Mailbox, log, mail, spam, watchers, overlap: () => overlap, fail: () => (failNext = true) };
+  return { mb: mb as unknown as Mailbox, log, mail, spam, watchers, overlap: () => overlap, fail: () => (failNext = true), failAct: () => (failAct = true) };
 }
 
 test("new mail is sorted: marked first, then moved; the first look only marks where the Inbox ends", async () => {
@@ -96,7 +110,7 @@ test("mail minimail put back, and mail that came long before, are left alone", a
 test("a rule never deletes for good, and one whose folder is gone leaves the move to the next", async () => {
   const store = memoryStore(), f = fake(), rules = createRules(store, [f.mb]); // no Trash
   await store.put("rules:me@x", [
-    { id: "1", q: "from:a", act: "move", to: "Gone" }, { id: "2", q: "from:a", act: "trash" }, { id: "3", q: "from:a", act: "archive" },
+    { id: "1", q: "from:a", act: "move", to: "Gone" }, { id: "2", q: "from:a is:unread", act: "trash" }, { id: "3", q: "from:a newer:1y", act: "archive" },
     { id: "4", q: "from:b", act: "trash", read: true },
   ]);
   await rules.sort(0);
@@ -154,12 +168,53 @@ test("a rule can also sort what's in the Inbox already, with undo", async () => 
   expect(log).toEqual(["archive 1"]);
 });
 
-test("the editor counts what a search finds in the Inbox now", async () => {
+test("the form shows what a search finds in the Inbox now: how many, and the newest three", async () => {
   const { app, mail } = setup();
-  mail("news"); mail("news"); mail("anna");
-  const n = async (q: string) => (await (await app.fetch(new Request(`http://localhost/api/rules/test?q=${encodeURIComponent(q)}`))).json()).n;
-  expect(await n("from:news")).toBe(2);
-  expect(await n("from:bob")).toBe(0);
+  mail("news"); mail("news"); mail("anna"); mail("news"); mail("news");
+  const look = async (q: string) => (await app.fetch(new Request(`http://localhost/api/rules/test?q=${encodeURIComponent(q)}`))).json();
+  expect(await look("from:news")).toMatchObject({ n: 4, some: [{ uid: 5, subject: "No. 5" }, { uid: 4 }, { uid: 2 }] });
+  expect(await look("from:bob")).toEqual({ n: 0, some: [] });
+});
+
+test("a rule saved many times is one: tapped again while the first is on its way, asked again, or typed another way", async () => {
+  const { app, store } = setup();
+  const save = async (rule: object) => (await app.fetch(post("/rules", { rule, existing: true }))).json();
+  const all = await Promise.all([1, 2, 3, 4, 5].map(() => save({ q: "from:news", act: "archive" })));
+  expect(new Set(all.map(d => d.rule.id)).size).toBe(1);
+  expect(all.map(d => d.list.length)).toEqual([1, 1, 1, 1, 1]);
+  expect(all[0].was).toBeUndefined();
+  const d = await save({ id: "another", q: 'From:"NEWS"', read: true }); // what it does now is what was asked last
+  expect(d).toMatchObject({ was: { q: "from:news", act: "archive" }, list: [{ id: all[0].rule.id, q: 'From:"NEWS"', read: true }] });
+  expect((await store.get<Rule[]>("rules:me@x"))!.length).toBe(1);
+  // Different ones saved at the same time are all kept.
+  await Promise.all(["a", "b", "c"].map(x => save({ q: `from:${x}`, read: true })));
+  expect((await store.get<Rule[]>("rules:me@x"))!.length).toBe(4);
+});
+
+test("a rule is saved even when the mail in the Inbox couldn't be sorted, and the page hears both", async () => {
+  const { app, mail, failAct } = setup();
+  mail("news"); failAct();
+  const res = await app.fetch(post("/rules", { rule: { q: "from:news", act: "archive" }, existing: true }));
+  expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject({ rule: { q: "from:news" }, list: [{ q: "from:news" }], failed: "dropped" });
+});
+
+test("a rule can't be changed into one there is already", async () => {
+  const { app } = setup();
+  const save = async (rule: object) => (await app.fetch(post("/rules", { rule }))).json();
+  const a = (await save({ q: "from:a", read: true })).rule;
+  await save({ q: "from:b", read: true });
+  expect((await save({ ...a, q: "from:b" })).error).toMatch(/Another rule/);
+  expect((await save({ ...a, q: "from:c" })).list.map((r: Rule) => r.q)).toEqual(["from:c", "from:b"]);
+});
+
+test("copies kept from before are gone from the list at once, and from the store with the next change", async () => {
+  const { app, store } = setup();
+  await store.put("rules:me@x", ["1", "2", "3", "4"].map(id => ({ id, q: "from:news", act: "archive" })));
+  const list = async () => (await (await app.fetch(new Request("http://localhost/api/rules"))).json()).list;
+  expect(await list()).toEqual([{ id: "1", q: "from:news", act: "archive" }]);
+  await app.fetch(post("/rules/remove", { id: "1" }));
+  expect(await store.get("rules:me@x")).toEqual([]);
 });
 
 test("removing the last rule forgets the mark; undo puts a rule back where it was", async () => {

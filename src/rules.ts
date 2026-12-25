@@ -1,6 +1,7 @@
 // Rules: what happens to mail as it comes into the Inbox. A rule is a search, as typed in the search field
 // (src/search.ts), and what to do with what it finds: archive it, or move it to a folder, Spam or Trash (act; none: it
-// stays), and mark it read or star it. Kept per account in the Store; src/app.ts runs them on new mail.
+// stays), and mark it read or star it. There's one rule for a search. Kept per account in the Store; src/app.ts runs
+// them on new mail.
 import type { Mailbox, Mark } from "./core";
 import { fail } from "./http";
 import { parseQuery } from "./search";
@@ -29,6 +30,27 @@ export function checkRule(x: any, folders: string[]): Rule {
   if (x.read) rule.read = true;
   if (x.star) rule.star = true;
   return rule;
+}
+
+// Two searches that find the same mail give the same answer here, whatever their order, quotes and capitals.
+const finds = (q: string) => {
+  const { criteria, att } = parseQuery(q.toLowerCase(), new Date(0));
+  return JSON.stringify([att, Object.entries(criteria || {}).sort(([a], [b]) => (a < b ? -1 : 1))]);
+};
+// One rule for each search. minimail once kept a rule again each time it was saved (a second tap, a retry), so what's
+// stored may hold several: they become one that does what they did together (plan), in the place of the one that moves.
+export function once(rules: Rule[]) {
+  const out = new Map<string, Rule>();
+  for (const r of rules) {
+    const k = finds(r.q), was = out.get(k);
+    if (!was) { out.set(k, r); continue; }
+    const one: Rule = was.act ? { ...was } : { ...r, ...was };
+    if (r.read) one.read = true;
+    if (r.star) one.star = true;
+    if (one.act && !was.act) out.delete(k); // set again below: last
+    out.set(k, one);
+  }
+  return [...out.values()];
 }
 
 // What happens to each message the rules found, by UID: marked read or starred if any rule says so, moved by the
@@ -73,29 +95,45 @@ async function apply(mb: Mailbox, rules: Rule[], uids?: number[]) {
 export function createRules(store: Store, accounts: Mailbox[]) {
   // By address, not by place: accounts can be reordered in the settings.
   const k = (a: number) => accounts[a].email.toLowerCase();
-  const list = async (a: number) => (await store.get<Rule[]>(`rules:${k(a)}`)) || [];
+  const list = async (a: number) => once((await store.get<Rule[]>(`rules:${k(a)}`)) || []);
   const has = async (a: number) => (await list(a)).length > 0;
   const any = async () => {
     for (const a of accounts.keys()) if (await has(a)) return true;
     return false;
   };
 
-  // A new rule goes last (or at `at`: undo of a delete); a changed one stays where it was.
-  async function save(a: number, x: unknown, at?: number) {
-    const rule = checkRule(x, (await accounts[a].folders()).map(f => f.path)), rules = await list(a);
-    const i = rules.findIndex(r => r.id == rule.id);
-    if (i >= 0) rules[i] = rule; else rules.splice(at ?? rules.length, 0, rule);
-    await store.put(`rules:${k(a)}`, rules);
-    return { rule, list: rules };
+  // One at a time for each account: asked while one runs, the next starts once it's done.
+  function queue() {
+    const last = new Map<number, Promise<unknown>>();
+    return <T>(a: number, fn: () => Promise<T>) => {
+      const run = (last.get(a) || Promise.resolve()).catch(() => {}).then(fn);
+      last.set(a, run);
+      return run;
+    };
   }
-  async function remove(a: number, id: string) {
+  const changing = queue(), inTurn = queue(); // changes to the list don't wait for a run over the mail, which can take a while
+
+  // A new rule goes last (or at `at`: undo of a delete); a changed one stays where it was. A new one for a search that
+  // has a rule already changes that one, so a rule saved twice is still one. was: the rule as it was before.
+  async function save(a: number, x: any, at?: number) {
+    const rule = checkRule(x, x?.act == "move" ? (await accounts[a].folders()).map(f => f.path) : []);
+    return changing(a, async () => {
+      const rules = await list(a), own = rules.findIndex(r => r.id == rule.id), same = rules.findIndex(r => finds(r.q) == finds(rule.q));
+      if (own >= 0 && same >= 0 && same != own) throw fail(400, "Another rule already looks for this mail");
+      const i = own >= 0 ? own : same, was = i >= 0 ? rules[i] : undefined;
+      if (was) { rule.id = was.id; rules[i] = rule; } else rules.splice(at ?? rules.length, 0, rule);
+      await store.put(`rules:${k(a)}`, rules);
+      return { rule, was, list: rules };
+    });
+  }
+  const remove = (a: number, id: string) => changing(a, async () => {
     const rules = await list(a), at = rules.findIndex(r => r.id == id);
     if (at < 0) return { list: rules };
     const [rule] = rules.splice(at, 1);
     await store.put(`rules:${k(a)}`, rules);
     if (!rules.length) await store.delete(`rules-mark:${k(a)}`); // a first rule made later starts from the mail of that day
     return { list: rules, rule, at };
-  }
+  });
   // Mail minimail is putting back in the Inbox (by Message-ID): left alone for a while, even when a rule matches it.
   async function keep(a: number, mids: string[]) {
     if (!mids.length || !(await has(a))) return;
@@ -105,13 +143,6 @@ export function createRules(store: Store, accounts: Mailbox[]) {
     await store.put(key, kept);
   }
 
-  // One run at a time for each account: asked while one runs, the next starts once it's done.
-  const runs = new Map<number, Promise<unknown>>();
-  function inTurn<T>(a: number, fn: () => Promise<T>) {
-    const run = (runs.get(a) || Promise.resolve()).catch(() => {}).then(fn);
-    runs.set(a, run);
-    return run;
-  }
   // New mail, sorted: what came since the last look, except what minimail put back and what came long before (moved
   // back by another app). The first look only marks where the Inbox ends. Answers how many messages the rules changed.
   const sort = (a: number) => inTurn(a, async () => {
@@ -125,8 +156,13 @@ export function createRules(store: Store, accounts: Mailbox[]) {
     await store.put(`rules-mark:${k(a)}`, mark);
     return n;
   });
-  // One rule on everything in the Inbox now ("Also to mail in the Inbox now").
+  // One rule on everything in the Inbox now ("Also the 3 in the Inbox now").
   const sortAll = (a: number, rule: Rule) => inTurn(a, () => apply(accounts[a], [rule]));
+  // What a search finds in the Inbox now, for the form of a rule: how many, and the newest few.
+  async function look(a: number, q: string) {
+    const uids = (await accounts[a].find("INBOX", q)).sort((x, y) => y - x);
+    return { n: uids.length, some: uids.length ? await accounts[a].peek("INBOX", uids.slice(0, 3)) : [] };
+  }
 
-  return { list, any, save, remove, keep, sort, sortAll };
+  return { list, any, save, remove, keep, sort, sortAll, look };
 }

@@ -273,13 +273,15 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
       if (path == "/api/rules") {
         if (!post) return json({ list: await rules.list(a) });
         const b = await jsonBody(req), saved = await rules.save(a, b.rule, typeof b.at == "number" ? b.at : undefined);
-        const done = b.existing ? await rules.sortAll(a, saved.rule) : undefined; // "Also to mail in the Inbox now"
+        // "Also the 3 in the Inbox now". The rule is saved by now, so the page hears that it is, even when this fails:
+        // told only of the failure, you'd save it again.
+        const done = b.existing && await rules.sortAll(a, saved.rule).catch(e => (console.error("rules:", e.message), { failed: e.responseText || e.message }));
         if (done) await touched(a);
         await sort(a); // from now on (a first rule: from here)
         await plan();
         return json({ ...saved, ...done });
       }
-      if (path == "/api/rules/test") return json({ n: (await mb.find("INBOX", url.searchParams.get("q") || "")).length }); // as you type a rule
+      if (path == "/api/rules/test") return json(await rules.look(a, url.searchParams.get("q") || "")); // as you type a rule
       if (post && path == "/api/rules/remove") return json(await rules.remove(a, String((await jsonBody(req)).id || "")));
       if (path == "/api/push/key") return json({ key: (await push.keys()).publicKey, devices: await push.count() });
       if (post && path == "/api/push/subscribe") {

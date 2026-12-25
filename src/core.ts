@@ -894,6 +894,14 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cache = messa
       const withAtt = new Set<number>();
       for await (const m of c.fetch(found.join(","), { bodyStructure: true }, { uid: true })) if (hasAttachment(m.bodyStructure)) withAtt.add(m.uid);
       return found.filter(u => withAtt.has(u));
+    }, { latest: !uids });
+  }
+  // Who these messages are from and what about, newest first.
+  function peek(f: string, uids: number[]) {
+    return box(f, async c => {
+      const out: { uid: number; from?: Addr; subject: string }[] = [];
+      for await (const m of c.fetch(uids.join(","), { envelope: true }, { uid: true })) out.push({ uid: m.uid, from: m.envelope?.from?.[0], subject: m.envelope?.subject || "" });
+      return out.sort((a, b) => b.uid - a.uid);
     });
   }
 
@@ -967,7 +975,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cache = messa
   return {
     identities, limit, name: cfg.NAME || cfg.EMAIL, email: cfg.EMAIL,
     folders: () => folders(), unseen, threads, message, messages, attachment, raw, act, readAll, unsubscribe, contacts, person, saveDraft, discard, send, rsvp,
-    draftByMid, snooze, unsnooze, arrivals, find, unread, rescue, watch,
+    draftByMid, snooze, unsnooze, arrivals, find, peek, unread, rescue, watch,
   };
 }
 export type Mailbox = ReturnType<typeof createMailbox>;

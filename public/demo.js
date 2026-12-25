@@ -455,6 +455,7 @@ function checkRule(x) {
   if (!x.act && !x.read && !x.star) throw fail(400, "Pick what happens to this mail");
   return { id: x.id || newMid(), q, act: x.act || undefined, to: x.act == "move" ? x.to : undefined, read: x.read || undefined, star: x.star || undefined };
 }
+const saidOnce = q => (q.toLowerCase().match(/(\w+:)?("[^"]*"|\S+)/g) || []).map(x => x.replace(/"/g, "")).sort().join(" "); // the same mail, however it's typed
 // The rules on these messages in the Inbox (or all of it): marks add up, the first rule that moves one decides where.
 function sortMail(list, only) {
   const todo = new Map();
@@ -508,11 +509,16 @@ async function route(url, init) {
   }
   if (path == "/api/rules" && !post) return { list: rules };
   if (path == "/api/rules") {
-    const rule = checkRule(body.rule), i = rules.findIndex(r => r.id == rule.id);
-    if (i >= 0) rules[i] = rule; else rules.splice(body.at ?? rules.length, 0, rule);
-    return { rule, list: rules, ...(body.existing && sortMail([rule])) };
+    const rule = checkRule(body.rule), own = rules.findIndex(r => r.id == rule.id), same = rules.findIndex(r => saidOnce(r.q) == saidOnce(rule.q));
+    if (own >= 0 && same >= 0 && same != own) throw fail(400, "Another rule already looks for this mail");
+    const i = own >= 0 ? own : same, was = rules[i];
+    if (was) { rule.id = was.id; rules[i] = rule; } else rules.splice(body.at ?? rules.length, 0, rule);
+    return { rule, was, list: rules, ...(body.existing && sortMail([rule])) };
   }
-  if (path == "/api/rules/test") return { n: inboxMatching(p.get("q") || "").length };
+  if (path == "/api/rules/test") {
+    const found = inboxMatching(p.get("q") || "").sort((a, b) => b.date.localeCompare(a.date));
+    return { n: found.length, some: found.slice(0, 3).map(({ uid, from, subject }) => ({ uid, from, subject })) };
+  }
   if (path == "/api/rules/remove") {
     const at = rules.findIndex(r => r.id == body.id), [rule] = at >= 0 ? rules.splice(at, 1) : [];
     return { list: rules, rule, at };
@@ -608,7 +614,7 @@ async function typeInto(el, text, me) {
   el.focus({ preventScroll: true });
   for (const ch of text) { if (me != run) return; el.value += ch; el.dispatchEvent(new Event("input", { bubbles: true })); await wait(38 + Math.random() * 40); }
 }
-const floating = () => ["#menu", "#palette", "#help", "#card", "#when", "#sigdlg", "#evdlg", "#viewer", "#settings"].some(s => !$(s).hidden);
+const floating = () => ["#menu", "#palette", "#help", "#card", "#when", "#sigdlg", "#evdlg", "#ruledlg", "#viewer", "#settings"].some(s => !$(s).hidden);
 let ownDraft = false;
 async function calm() {
   if (!$("#compose").hidden) { ownDraft ? $("#discard").click() : press("Escape", {}, document.body); ownDraft = false; await wait(80); }

@@ -4,6 +4,24 @@ export const LOCALE = "pl"; // dates and times
 
 export const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 export const esc = s => String(s ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+// A rule is a search; its form has a field for who the mail is from, who it's to and the subject, and one for the rest as
+// typed. A filter written twice counts the last time, as in a search (src/search.ts).
+export function ruleFields(q) {
+  const out = { from: "", to: "", subject: "", rest: "" }, rest = [];
+  for (const [all, op, v] of q.matchAll(/(\w+):("[^"]*"|\S+)|"[^"]*"|\S+/g)) {
+    const k = op?.toLowerCase(), text = v?.replace(/^"|"$/g, "").trim();
+    if (["from", "to", "subject"].includes(k) && text) out[k] = text; else rest.push(all);
+  }
+  return { ...out, rest: rest.join(" ") };
+}
+export const ruleQuery = x => ["from", "to", "subject"].map(k => [k, x[k].replace(/"/g, " ").replace(/\s+/g, " ").trim()])
+  .filter(([, v]) => v).map(([k, v]) => `${k}:${/\s/.test(v) ? `"${v}"` : v}`).concat(x.rest.trim() || []).join(" ");
+// Which mail a rule is for, in words: "From shop.com, subject “invoice”". Other filters stay as typed.
+export function ruleName(q) {
+  const x = ruleFields(q), filters = /(^|\s)\w+:\S/.test(x.rest);
+  const s = [x.from && `from ${x.from}`, x.to && `to ${x.to}`, x.subject && `subject “${x.subject}”`, x.rest && (filters ? x.rest : `with “${x.rest.replace(/"/g, "")}”`)].filter(Boolean).join(", ");
+  return filters && s == x.rest ? s : s.slice(0, 1).toUpperCase() + s.slice(1);
+}
 export const q$ = o => new URLSearchParams(o).toString();
 export const who = a => (a ? a.name || a.address : "");
 export const full = a => (a ? (a.name ? `${a.name} <${a.address}>` : a.address) : "");

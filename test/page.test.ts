@@ -1,6 +1,6 @@
 // The page's own logic (public/lib.js): quoting, replies, dates, matching. Dates are built in local time.
 import { describe, expect, test } from "bun:test";
-import { addDays, addMonths, answer, b64, contrast, cycle, darkBg, day, dayAt, dayKey, dayName, esc, eventDays, eventHours, eventSpan, eventTime, eventWhen, fuzzy, linkify, monthDays, onDay, others, quickTimes, readableOn, rgba, sinks, size, splitQuote, token, when } from "../public/lib.js";
+import { addDays, addMonths, answer, b64, contrast, cycle, darkBg, day, dayAt, dayKey, dayName, esc, eventDays, eventHours, eventSpan, eventTime, eventWhen, fuzzy, linkify, monthDays, onDay, others, quickTimes, readableOn, rgba, ruleFields, ruleName, ruleQuery, sinks, size, splitQuote, token, when } from "../public/lib.js";
 
 describe("reading", () => {
   test("quoted history at the end folds away, with its 'On …, someone wrote:'", () => {
@@ -87,6 +87,23 @@ test("small things: matching commands, the address being typed, sizes, arrows, b
   expect([size(900), size(2048), size(1.5 * 1048576)]).toEqual(["900 B", "2 KB", "1.5 MB"]);
   expect([cycle(0, -1, 3), cycle(2, 1, 3), cycle(0, 1, 0)]).toEqual([2, 0, 0]);
   expect(b64.enc(b64.dec("AQID_-8"))).toBe("AQID_-8");
+});
+
+describe("rules", () => {
+  test("a rule's search fills in its form, and the form makes the same search", () => {
+    const q = 'from:news@shop.com to:me subject:"faktura VAT" has:attachment umowa';
+    expect(ruleFields(q)).toEqual({ from: "news@shop.com", to: "me", subject: "faktura VAT", rest: "has:attachment umowa" });
+    expect(ruleQuery(ruleFields(q))).toBe(q);
+    expect(ruleQuery(ruleFields('subject:"x"   FROM:"Anna Nowak"'))).toBe('from:"Anna Nowak" subject:x');
+    expect(ruleFields('"umowa najmu" from:a from:b').rest).toBe('"umowa najmu"');
+    expect(ruleFields("from:a from:b").from).toBe("b"); // the last one counts, as in a search
+    expect(ruleQuery({ from: ' The "Shop" ', to: "", subject: "re:hello", rest: " " })).toBe('from:"The Shop" subject:re:hello');
+    expect(ruleQuery(ruleFields(""))).toBe("");
+  });
+  test("in words", () => {
+    expect(["from:shop.com", 'subject:"faktura VAT" from:shop.com', "umowa najmu", "has:attachment", "to:me larger:5M"].map(ruleName)).toEqual([
+      "From shop.com", "From shop.com, subject “faktura VAT”", "With “umowa najmu”", "has:attachment", "To me, larger:5M"]);
+  });
 });
 
 describe("mail on the dark page", () => {
