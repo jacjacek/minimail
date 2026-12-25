@@ -95,7 +95,7 @@ test("the page starts from the copy kept here; a new version is kept whole, and 
   let version = 1, asked = 0, late = false;
   const app = (v: number) => `<h1>${v}</h1><script type="module" src="/app.js"></script>`;
   // late: a deploy that reaches the page's own file first and the scripts only later
-  const b = browser(path => { asked++; return path == "/app" ? `${app(version)}<script nonce="${asked}">added(${asked})</script>` : `${path} ${late && asked <= 5 ? version - 1 : version}`; });
+  const b = browser(path => { asked++; return path == "/app" ? `${app(version)}<script nonce="${asked}">added(${asked})</script>` : `${path} ${late && asked <= 6 ? version - 1 : version}`; });
   await b.send("install");
   expect(b.told).toEqual([]); // the first copy is no news
   const page = await b.load("/app");
@@ -112,5 +112,5 @@ test("the page starts from the copy kept here; a new version is kept whole, and 
   await b.send("message", { data: { type: "loaded" } });
   expect(b.told).toEqual([{ type: "version" }]);
   expect(await (await b.load("/app")).text()).toBe(app(2));
-  for (const f of ["/app.js", "/compose.js", "/lib.js", "/net.js"]) expect(await (await b.load(f)).text()).toBe(`${f} 2`);
+  for (const f of ["/app.js", "/calendar.js", "/compose.js", "/lib.js", "/net.js"]) expect(await (await b.load(f)).text()).toBe(`${f} 2`);
 });

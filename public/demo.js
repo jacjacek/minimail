@@ -240,6 +240,50 @@ mail({ f: "Receipts", from: { name: "Paper & Co.", address: "orders@paperandco.e
 const scheduled = new Map([[birthday.mid, morning(1)]]); // mid → when
 const until = new Map([[council.mid, morning(((8 - new Date().getDay()) % 7) || 7)]]); // mid → when it comes back
 
+// ---- the calendar: Sam's, and the studio's ----
+const CALENDARS = [{ id: "/sam/", name: "Sam", write: true }, { id: "/studio/", name: "Studio", write: true }];
+const next7 = weekday => ((weekday + 7 - new Date().getDay()) % 7) || 7; // days until the next one, never today
+const event = (cal, summary, start, end, more = {}) => ({ id: `${cal}${newMid()}`, cal, summary, location: "", notes: "", link: "", start, end, every: 0, skip: [], people: [], organizer: "", ...more });
+const hour = (days, h, minutes, long) => { const t = morning(days, h) + minutes * MIN; return [{ at: new Date(t).toISOString(), tz: "", allDay: false }, { at: new Date(t + long * MIN).toISOString(), tz: "", allDay: false }]; };
+const whole = (days, n = 1) => [days, days + n].map(d => ({ at: local(morning(d)).slice(0, 10), tz: "", allDay: true }));
+let events = [
+  event("/sam/", "Lunch with Nora and Theo", ...hour(next7(6), 12, 30, 120), { location: "Mabel's, the window table", notes: "Six of us, and a high chair." }),
+  event("/sam/", "June's birthday", ...whole(1)),
+  event("/sam/", "Water June's plants", ...hour(next7(3) - 14, 18, 0, 30), { every: 7, notes: "The spare keys are in the blue bowl by the door. The fern by the window likes a little extra." }),
+  event("/studio/", "Studio breakfast", ...hour(next7(1) - 14, 9, 30, 45), { every: 7, location: "Studio, second floor", people: [P.priya, P.mia].map(p => ({ name: p.name, status: "accepted" })) }),
+  event("/studio/", "Proofs back to the printer", ...hour(0, 16, 0, 30), { notes: "Page eight: check the shadows in the harbour photo." }),
+  event("/sam/", "Lisbon", ...whole(next7(5) + 7, 4), { notes: "The boarding pass is in the Archive: “Your trip to Lisbon”." }),
+];
+function between(from, to) {
+  const out = [];
+  for (const { every, skip, ...e } of events) for (let n = 0; n < 200; n++) {
+    const [start, end] = [e.start, e.end].map(w => { const d = new Date(w.at); d.setDate(d.getDate() + n * every); return { ...w, at: w.allDay ? w.at : d.toISOString() }; });
+    if (+new Date(start.at) >= to) break;
+    if (+new Date(end.at) > from && !skip.includes(start.at)) out.push({ ...e, start, end, rid: every ? start.at : "", repeats: !!every, edit: true, mine: true });
+    if (!every) break;
+  }
+  return out;
+}
+function calendarRoute(path, p, b) {
+  if (!path) return { calendars: CALENDARS, list: between(+new Date(p.get("from")), +new Date(p.get("to"))) };
+  const was = JSON.stringify(events), old = events.find(e => e.id == b.id);
+  if (path == "/restore") { events = JSON.parse(b.was); return { ok: true }; }
+  if (b.id && !old) throw fail(404, "That event is gone");
+  const one = old?.every && b.rid;
+  if (one) old.skip.push(b.rid); else events = events.filter(e => e != old);
+  if (path == "/remove") return { id: b.id, was };
+  if (!b.summary?.trim()) throw fail(400, "Give it a title");
+  const { id, rid, cal, ...typed } = b, now = event(old?.cal || CALENDARS.find(c => c.id == cal)?.id || "/sam/", "", null, null, { ...(old && !one && old), ...typed });
+  events.push(now);
+  return { id: now.id, was };
+}
+function rsvp(b) {
+  const v = find(b.f, b.uid)?.invite; if (!v) throw fail(404, "Message not found");
+  events = events.filter(e => e.id != v.uid);
+  if (b.accept) events.push(event("/studio/", v.summary, ...[v.start, v.end].map(w => ({ ...w, at: new Date(w.at).toISOString() })), { id: v.uid, location: v.location }));
+  return { ok: true, inCalendar: !!b.accept };
+}
+
 // ---- the server ----
 const PREFIX = /^\s*((re|fwd?|aw|wg|sv|vs|odp|tr|r)(\[\d+\])?\s*:\s*)+/i;
 const key = m => `${m.f}:${m.uid}`;
@@ -440,7 +484,7 @@ async function route(url, init) {
   if (path == "/api/auth") return { signedIn: true, passkeys: false };
   if (path == "/api/accounts") return { list: [{ a: 0, name: ME.name, email: ME.address, unseen: unseen(IN) }], keepOutOfSpam };
   if (path == "/api/spam") return { ok: true, keep: (keepOutOfSpam = !!body.keep) };
-  if (path == "/api/folders") return { identities: IDS, limit: 20 * 1048576, local: true, list: folders.map(x => ({ ...x, unseen: unseen(x.path) })) };
+  if (path == "/api/folders") return { identities: IDS, limit: 20 * 1048576, local: true, calendar: true, list: folders.map(x => ({ ...x, unseen: unseen(x.path) })) };
   if (path == "/api/threads") return threads(p.get("f") || IN, p.get("q") || "", Number(p.get("n")) || 100);
   if (path == "/api/inbox") return {};
   if (path == "/api/msg") return message(p.get("f"), p.get("uid"));
@@ -473,7 +517,9 @@ async function route(url, init) {
     const at = rules.findIndex(r => r.id == body.id), [rule] = at >= 0 ? rules.splice(at, 1) : [];
     return { list: rules, rule, at };
   }
-  if (path == "/api/unsubscribe" || path == "/api/rsvp") return { ok: true };
+  if (path.startsWith("/api/calendar")) return calendarRoute(path.slice(13), p, body);
+  if (path == "/api/rsvp") return rsvp(body);
+  if (path == "/api/unsubscribe") return { ok: true };
   if (path == "/api/logout") return { ok: true, local: true };
   if (path.startsWith("/api/push")) throw fail(400, "Notifications aren't part of the sample");
   throw fail(404, "Not found");
@@ -562,7 +608,7 @@ async function typeInto(el, text, me) {
   el.focus({ preventScroll: true });
   for (const ch of text) { if (me != run) return; el.value += ch; el.dispatchEvent(new Event("input", { bubbles: true })); await wait(38 + Math.random() * 40); }
 }
-const floating = () => ["#menu", "#palette", "#help", "#card", "#when", "#sigdlg", "#viewer", "#settings"].some(s => !$(s).hidden);
+const floating = () => ["#menu", "#palette", "#help", "#card", "#when", "#sigdlg", "#evdlg", "#viewer", "#settings"].some(s => !$(s).hidden);
 let ownDraft = false;
 async function calm() {
   if (!$("#compose").hidden) { ownDraft ? $("#discard").click() : press("Escape", {}, document.body); ownDraft = false; await wait(80); }
@@ -613,6 +659,12 @@ const TOUR = {
     if (me == run) $$("#menu button").find(b => b.textContent.startsWith("Rule for mail like this"))?.click();
   },
   async snooze(me) { await folder(IN); if (await openThread("Your hold is ready") || await openThread("Invoice")) { await wait(400); if (me == run) press("b", {}, document.body); } },
+  async calendar(me) { // an invitation, accepted, and the day it's on
+    await folder(IN);
+    if (!(await openThread("Spring issue review")) && !(await openThread("Invitation"))) return press("g", {}, document.body), press("c", {}, document.body);
+    await wait(500); if (me == run) $("#reader [data-rsvp=accept]")?.click();
+    await wait(900); if (me == run) $("#reader [data-day]")?.click();
+  },
   async sender(me) {
     await folder(JUNK);
     if (!(await openThread("Your account has been limited"))) { await folder(IN); await openThread("No. 48"); }

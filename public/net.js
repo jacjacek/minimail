@@ -14,7 +14,7 @@ export const hooks = { offline(on) {}, signIn() {} };
 // ---- storage in this browser: the last list (shown at once next time), settings, unsaved drafts ----
 export const store = {
   // The cached list and folders are per account; settings and backups are for the whole browser.
-  key: k => "mm:" + (acct && /^(folders|threads:)/.test(k) ? `a${acct}:` : "") + k,
+  key: k => "mm:" + (acct && /^(folders|threads:|calendar$)/.test(k) ? `a${acct}:` : "") + k,
   get(k) { try { return JSON.parse(localStorage.getItem(store.key(k))); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(store.key(k), JSON.stringify(v)); } catch {} },
   del(k) { localStorage.removeItem(store.key(k)); },

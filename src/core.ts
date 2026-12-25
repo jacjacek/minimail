@@ -20,6 +20,7 @@ import { about } from "./sender";
 export type Config = {
   EMAIL: string; PASSWORD: string; FROM?: string; ALIASES?: string; NAME?: string; MAX_ATTACHMENTS_MB?: string;
   IMAP_HOST?: string; IMAP_PORT?: string; SMTP_HOST?: string; SMTP_PORT?: string; SMTP_DEBUG?: string;
+  CALDAV_URL?: string; CALDAV_USER?: string; CALDAV_PASSWORD?: string;
 };
 export type Item = { f: string; uid: number };
 export type Ref = Item & { i: number }; // an attachment of a stored message
@@ -759,7 +760,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cacheBytes = 
       text: `${me.name || me.address} has ${word.toLowerCase()} the invitation: ${inv.summary}`,
       icalEvent: { method: "REPLY", content: replyIcs(ics, me, accept) },
     });
-    return { ok: true };
+    return { ok: true, ics }; // ics: the invitation, for the calendar (api.ts)
   }
 
   // ---- snoozing: messages wait in the Snoozed folder and come back to the Inbox as unread ----

@@ -40,13 +40,15 @@ For iCloud, open **Sign-In and Security → App-Specific Passwords** in your [Ap
 | `ALIASES` | Comma-separated addresses your provider lets you send from, including iCloud+ custom-domain addresses. Replies use the address the message came to. |
 | `IMAP_HOST`, `IMAP_PORT` | Default to `imap.mail.me.com` and `993` (TLS) |
 | `SMTP_HOST`, `SMTP_PORT` | Default to `smtp.mail.me.com` and `587` (STARTTLS). Port `465` uses TLS. |
+| `CALDAV_URL` | Where your calendars are (CalDAV). Defaults to iCloud's when your mail is there. Set another provider's address for a calendar beside its mail, or `off` for no calendar. |
+| `CALDAV_USER`, `CALDAV_PASSWORD` | Login for the calendar, if it differs from `EMAIL` and `PASSWORD` |
 | `NAME` | Account name in the sidebar. Defaults to `EMAIL`. |
 | `HOST`, `PORT` | Local listening address and port. Default to `127.0.0.1` and `8025`. |
 | `APP_PASSWORD` | Password for signing in to minimail. Required on Cloudflare and when listening beyond loopback. |
 | `DATA_DIR` | Local storage directory for sessions, passkeys, notification devices, rules and scheduled jobs. Defaults to `.minimail`. |
 | `SMTP_DEBUG` | Set to `1` for SMTP logs when diagnosing send errors. |
 
-For another mailbox, add `EMAIL_2` and `PASSWORD_2`. You can suffix the sender, alias, name and mail server settings the same way, up to account 9. See [.env.example](.env.example).
+For another mailbox, add `EMAIL_2` and `PASSWORD_2`. You can suffix the sender, alias, name, mail server and calendar settings the same way, up to account 9. See [.env.example](.env.example).
 
 <a name="deliverability"></a>
 
@@ -88,7 +90,8 @@ Press `/` to search, `c` to compose or `?` to see all shortcuts. On a phone, cho
 - Sort new mail with rules. A rule is a search, such as `from:news@shop.com` or `subject:invoice`, and one thing to do with what it finds: archive it, move it to a folder, mark it read, star it, or send it to Spam or Trash. **Rules**, below the folders, lists them where the list is: type a search in its field and choose what happens, or tap a rule to change or stop it. **Rule for mail like this…** in a conversation's menu, and **Rule for this search…** in the list's menu while you search, bring you there with the search filled in. A new rule also sorts what's already in the Inbox, with Undo, and then sorts mail as it arrives, even with minimail closed. Mail it moves away doesn't notify you.
 - Choose **Keep mail out of Spam** in the list's menu to switch off the spam filter and decide with your rules instead. Within a couple of minutes, minimail moves whatever new mail lands in Spam back to the Inbox, whatever put it there, and your rules sort it like any new mail. Mail you or a rule send to Spam in minimail stays there. Mail you move to Spam in another app comes back once and stays if you move it there again. Mail already in Spam when you turn it on stays there.
 - Click a sender's name to see who really sent the message: the server it came through and the SPF, DKIM and DMARC results. The card warns when the name shows a different address or the checks fail.
-- Accept or decline calendar invitations from the reader. Unsubscribe there too when the sender provides an unsubscribe option.
+- See your calendar in **Calendar**, below the folders: the month, and what's on from the day you pick. It's the calendar you already have, iCloud's by default, so what you add here is on your phone too. Add, change and delete events, each with Undo. **New event…** in a conversation's menu starts one named after it. Changing a repeating event changes only the day you opened, and deleting one asks whether you mean that day or all of them. Repeats and alerts are set in your other calendar app.
+- Accept or decline calendar invitations from the reader. What you accept is added to your calendar, and **See the day** shows what else is on. Unsubscribe there too when the sender provides an unsubscribe option.
 
 </details>
 
@@ -103,7 +106,9 @@ Press `/` to search, `c` to compose or `?` to see all shortcuts. On a phone, cho
 | `v` / `!` / `b` | Move / mark as spam or not spam / snooze |
 | `s` / `u` / `x` | Toggle star / read status / selection. Shift-click selects a range. |
 | `r` / `a` / `f` | Reply / reply all / forward |
-| `g` then `i` / `s` / `d` / `a` | Go to Inbox / Sent / Drafts / Archive |
+| `g` then `i` / `s` / `d` / `a` / `c` | Go to Inbox / Sent / Drafts / Archive / Calendar |
+| In the calendar: `←` / `→`, `n` / `p`, `t` | Day before / after, next / previous month, today |
+| In the calendar: `c` / `e` / `#` | New event / edit / delete |
 | `⌘K` | Open the command palette |
 | `⌘B` / `⌘K` / `⌘↵` | Bold / insert link / send while composing |
 | `Esc` | Close the conversation or composer. Drafts are kept. |
@@ -143,6 +148,7 @@ Run `bun run check` for TypeScript checks, tests and a dry-run Worker build.
 
 - <a name="design"></a>[public/](public/) holds the single-page interface, composer and service worker. The desktop layout has three columns for folders, conversations and the reader. On a phone you see one view at a time, with the folders in a drawer under the list. Light and dark themes follow the system.
 - [src/core.ts](src/core.ts) talks to IMAP and SMTP. Saving a draft replaces the previous version in Drafts and keeps its message ID. The server copies existing attachments when you save.
+- [src/calendar.ts](src/calendar.ts) reads and writes events over CalDAV. They stay on the calendar's own server, and the browser keeps the month you last looked at for offline reading.
 - [src/app.ts](src/app.ts) handles accounts, sign-in, live updates, snooze and scheduled sends. [src/rules.ts](src/rules.ts) keeps the rules and runs them when IMAP IDLE reports new mail, when a page opens, and every two minutes. They act only on mail that arrived since their last run. Mail you move back to the Inbox stays there. [minimail.ts](minimail.ts) runs it locally with Bun. On Cloudflare, [src/worker.ts](src/worker.ts) serves the page and routes the API to a Durable Object that manages the mail connection and scheduled jobs.
 - The server keeps each account's Inbox list as it last read it. A page shows that list at once and then asks the mailbox for a fresh one. A notification brings the list along, so the new mail is there when you open minimail.
 - The browser opens minimail from its own copy of the page, then looks for a newer version and offers to reload when there is one. It also remembers folder lists and up to 600 fetched messages for offline reading. If the server is unavailable while you write, the browser keeps a copy of the draft.
