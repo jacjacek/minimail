@@ -12,7 +12,7 @@ import MailComposer from "nodemailer/lib/mail-composer";
 import type Mail from "nodemailer/lib/mailer";
 import type SMTPTransport from "nodemailer/lib/smtp-transport";
 import { isFormatted, toHtml, toPlain } from "./format";
-import { fail } from "./http";
+import { fail, within } from "./http";
 import { readInvite, replyIcs } from "./ics";
 import { parseQuery, type Query } from "./search";
 import { about } from "./sender";
@@ -49,7 +49,7 @@ export const VIEWABLE = ["image/png", "image/jpeg", "image/gif", "image/webp", "
 export const SNOOZED = "Snoozed";
 // Gmail works its own way (see "Gmail" in createMailbox). Known by its address, or by its server for a domain of your own there.
 const GMAIL = /(^|[@.])(gmail|googlemail)\.com$/i;
-const isGmail = (cfg: Config) => GMAIL.test(cfg.IMAP_HOST || "") || GMAIL.test(cfg.EMAIL);
+export const isGmail = (cfg: Config) => GMAIL.test(cfg.IMAP_HOST || "") || GMAIL.test(cfg.EMAIL);
 export const imapHost = (cfg: Config) => cfg.IMAP_HOST || (isGmail(cfg) ? "imap.gmail.com" : "imap.mail.me.com");
 // Folder names you can type in "in:…", by what the folder is for.
 const NAMED: Record<string, string> = {
@@ -289,6 +289,21 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cache = messa
       const p = conn; conn = undefined; p?.then(c => c.close()).catch(() => {});
       return await fn(await client());
     }
+  }
+  // Signs in where mail is read and where it's sent, for an account being added in the app: whatever is wrong is said then,
+  // not later. An app password is what most people get wrong, so that's what a refusal explains.
+  async function check() {
+    const apple = imapHost(cfg) == "imap.mail.me.com";
+    const sure = (what: Promise<unknown>, host: string) => within(20_000, what).catch(e => {
+      const said = String(e.responseText || e.response || ""), refused = e.authenticationFailed || e.code == "EAUTH";
+      throw fail(400, !refused ? `Can't connect to ${host}: ${said || e.message}`
+        : (gmail ? "Google didn't accept this. It takes an app password, not your Google password."
+        : apple ? "Apple didn't accept this. It takes an app-specific password, not your Apple Account password."
+        : `${host} didn't accept this address and password. Some providers want an app password here.`)
+          + (said && !/credential|password|auth|login/i.test(said) ? ` It says: ${said}` : "")); // another reason, such as IMAP being off
+    });
+    await sure(client(), imapHost(cfg));
+    await sure(smtp.verify(), smtpHost);
   }
   // latest: with the mail that came until now. A folder that's still open from before may show what it held then: a
   // server tells of new messages when it's asked something, after the answer, so it's asked nothing first (NOOP).
@@ -975,7 +990,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cache = messa
   return {
     identities, limit, name: cfg.NAME || cfg.EMAIL, email: cfg.EMAIL,
     folders: () => folders(), unseen, threads, message, messages, attachment, raw, act, readAll, unsubscribe, contacts, person, saveDraft, discard, send, rsvp,
-    draftByMid, snooze, unsnooze, arrivals, find, peek, unread, rescue, watch,
+    draftByMid, snooze, unsnooze, arrivals, find, peek, unread, rescue, watch, check,
   };
 }
 export type Mailbox = ReturnType<typeof createMailbox>;

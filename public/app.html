@@ -368,7 +368,19 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; borde
 [aria-pressed=true] { color: var(--text); font-weight: 600; }
 .fields .grow { color: var(--dim); font-size: 13px; line-height: 1.35; }
 .fields .send:disabled { opacity: .5; cursor: default; }
-#ruledlg h2 { margin: 6px 12px 4px; font-size: 15px; }
+.fields h2 { margin: 6px 12px 4px; font-size: 15px; }
+#accdlg h2:not(:first-child) { margin-top: 16px; }
+#alist > div:not(.ask) { display: flex; align-items: center; gap: 16px; min-height: max(30px, var(--tap)); padding: 0 12px; }
+#alist span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#alist i { color: var(--dim); font-size: 13px; font-style: normal; white-space: nowrap; }
+#alist button { min-height: var(--tap); white-space: nowrap; }
+#alist .ask { margin: 4px 0; padding: 10px 12px; border-radius: var(--r); background: var(--surface); }
+#alist .ask p { margin: 0 0 8px; }
+#alist .ask button { margin-right: 18px; }
+#aservers { display: flex; flex-direction: column; gap: 6px; }
+#ahint { margin: 2px 12px 0 80px; color: var(--dim); font-size: 13px; line-height: 1.4; }
+#ahint a { color: var(--text); text-decoration: underline; }
+.secret:not(:placeholder-shown) { -webkit-text-security: disc; }
 #ruledlg .pick { position: relative; margin-top: 10px; }
 #ruledlg .pick::after { content: ""; position: absolute; right: 16px; top: 50%; width: 6px; height: 6px; margin-top: -5px; border: solid var(--dim); border-width: 0 1.5px 1.5px 0; rotate: 45deg; pointer-events: none; }
 #ruledlg .pick select { padding-right: 32px; text-overflow: ellipsis; }
@@ -530,6 +542,7 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; borde
     <nav id="accounts" hidden></nav>
     <nav id="folders"></nav>
     <div class="sidefoot">
+      <button data-cmd="accounts"><span data-icon="at"></span><span>Accounts</span></button>
       <button data-cmd="signature"><span data-icon="signature"></span><span>Signature</span></button>
       <button data-cmd="notify" id="notifybtn"><span data-icon="bell"></span><span class="nl">Notifications</span></button>
       <button data-cmd="devices" id="devbtn"><span data-icon="devices"></span><span>Devices</span></button>
@@ -612,6 +625,21 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; borde
   <div class="marks"><label class="check"><input type="checkbox" name="read"><span>Mark as read</span></label><label class="check" id="rstar"><input type="checkbox" name="star"><span>Star</span></label></div>
   <div id="rfound" aria-live="polite"><p id="rhint"></p><label class="check" id="rnow" hidden><input type="checkbox" name="existing" checked><span></span></label><div id="rsome"></div></div>
   <footer><button type="button" id="rdrop" hidden>Delete rule</button><span class="grow" role="status"></span><button type="button" data-cmd="sigcancel">Cancel</button><button class="send" name="save">Add rule</button></footer>
+</form>
+<form id="accdlg" class="dialog fields" role="dialog" aria-label="Accounts" autocomplete="off" hidden>
+  <h2>Accounts</h2>
+  <div id="alist"></div>
+  <h2>Add an account</h2>
+  <label><span>Address</span><input name="email" type="email" inputmode="email" placeholder="you@gmail.com" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="next"></label>
+  <!-- not type=password: the browser would fill in minimail's own, or keep this one in its place -->
+  <label><span>Password</span><input name="password" class="secret" placeholder="App password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go"></label>
+  <label id="aname"><span>Name</span><input name="name" placeholder="As others see it" autocomplete="off" enterkeyhint="go"></label>
+  <div id="aservers" hidden>
+    <label><span>IMAP</span><input name="imap" placeholder="imap.example.com" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="next"></label>
+    <label><span>SMTP</span><input name="smtp" placeholder="smtp.example.com" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go"></label>
+  </div>
+  <p id="ahint"></p>
+  <footer><span class="grow" role="status"></span><button type="button" data-cmd="sigcancel">Cancel</button><button class="send" name="save">Add account</button></footer>
 </form>
 <div id="viewer" hidden><div class="vbar"><a id="vopen" target="_blank" rel="noreferrer">Open</a><button data-cmd="viewclose">Close</button></div><div class="vimg"><img alt=""></div></div>
 <div id="toast" role="status" aria-live="polite" hidden><span id="tmsg"></span><button id="tact" hidden></button></div>
