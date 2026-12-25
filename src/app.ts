@@ -2,6 +2,7 @@
 // (send later, snooze), rules, live updates and push. The host gives it a Store and a way to be woken up later.
 import { route } from "./api";
 import { createAuth, type Who } from "./auth";
+import { calendarRoute, createCalendar } from "./calendar";
 import { createMailbox, messageCache, SNOOZED, type Config, type Item, type Mailbox, type Moved, type PreviewStore, type Rescue } from "./core";
 import { fail, json, jsonBody } from "./http";
 import { picture } from "./picture";
@@ -17,7 +18,8 @@ type Job = { id: string; at: number; a: number; tries?: number; error?: string }
   & ({ kind: "send"; mid: string } | { kind: "unsnooze"; folder: string; moved: Moved[] });
 
 const CHECK_EVERY = 2 * 60_000; // how often to look for new mail while there are rules, or devices that want push notifications
-const FIELDS = ["EMAIL", "PASSWORD", "FROM", "ALIASES", "NAME", "IMAP_HOST", "IMAP_PORT", "SMTP_HOST", "SMTP_PORT"] as const;
+const FIELDS = ["EMAIL", "PASSWORD", "FROM", "ALIASES", "NAME", "IMAP_HOST", "IMAP_PORT", "SMTP_HOST", "SMTP_PORT",
+  "CALDAV_URL", "CALDAV_USER", "CALDAV_PASSWORD"] as const;
 
 // Account 1 is EMAIL, PASSWORD, …; account 2 is EMAIL_2, PASSWORD_2, … and so on up to 9. One of these without its password
 // yet is left out: on Cloudflare each secret you add restarts minimail, and the other accounts go on working meanwhile.
@@ -62,6 +64,8 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
   const accounts = opts.mailboxes || accountsFrom(env).map((cfg, a) => createMailbox(cfg, {
     idleMs: opts.idleMs, cache, keep, backToInbox: mids => rules.keep(a, mids), toSpam: keys => ours(a, keys),
   }));
+  // The calendar beside each mailbox, if it has one. It's asked only when you look at it.
+  const calendars = accountsFrom(env).map((cfg, a) => createCalendar(cfg, address => accounts[a].identities.some(x => x.address.toLowerCase() == address.toLowerCase())));
   const rules = createRules(store, accounts);
   const sort = (a: number) => rules.sort(a).catch(e => (console.error("rules:", e.message), 0));
   const auth = createAuth(store, { password: env.APP_PASSWORD, label: accounts[0].email });
@@ -265,6 +269,7 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
         }
         return json({ ok: true });
       }
+      if (path.startsWith("/api/calendar")) return await calendarRoute(req, calendars[a]);
       if (path == "/api/rules") {
         if (!post) return json({ list: await rules.list(a) });
         const b = await jsonBody(req), saved = await rules.save(a, b.rule, typeof b.at == "number" ? b.at : undefined);
@@ -307,7 +312,7 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
         }
         return json({ count, latest, inbox });
       }
-      try { return await route(req, noted(mb, a), { local: !!who.local }); }
+      try { return await route(req, noted(mb, a), { local: !!who.local, calendar: calendars[a] }); }
       finally { if (post && path != "/api/msgs" && path != "/api/logout") await touched(a); } // done, or perhaps in part
     } catch (e: any) {
       console.error(path, e.message);

@@ -1,6 +1,6 @@
 // The page's own logic (public/lib.js): quoting, replies, dates, matching. Dates are built in local time.
 import { describe, expect, test } from "bun:test";
-import { answer, b64, contrast, cycle, darkBg, day, esc, eventSpan, eventTime, fuzzy, linkify, others, quickTimes, readableOn, rgba, sinks, size, splitQuote, token, when } from "../public/lib.js";
+import { addDays, addMonths, answer, b64, contrast, cycle, darkBg, day, dayAt, dayKey, dayName, esc, eventDays, eventHours, eventSpan, eventTime, eventWhen, fuzzy, linkify, monthDays, onDay, others, quickTimes, readableOn, rgba, sinks, size, splitQuote, token, when } from "../public/lib.js";
 
 describe("reading", () => {
   test("quoted history at the end folds away, with its 'On …, someone wrote:'", () => {
@@ -119,5 +119,45 @@ describe("mail on the dark page", () => {
     expect(rgba("rgb(1, 2, 3)")).toEqual([1, 2, 3, 1]);
     expect(rgba("rgba(1, 2, 3, 0.5)")).toEqual([1, 2, 3, 0.5]);
     expect(rgba("color(srgb 1 0 0)")).toBeNull();
+  });
+});
+
+describe("the calendar", () => {
+  const at = (d: string) => ({ at: new Date(d).toISOString(), tz: "", allDay: false }), days = (a: string, b: string) => ({ start: { at: a, tz: "", allDay: true }, end: { at: b, tz: "", allDay: true } });
+  const e = (summary: string, w: object) => ({ summary, ...w }) as any;
+
+  test("days and months, over a year's end, a leap day and the nights the clock changes", () => {
+    expect([addDays("2026-12-31", 1), addDays("2028-03-01", -1), addDays("2026-03-28", 2), addDays("2026-10-24", 2)]).toEqual(["2027-01-01", "2028-02-29", "2026-03-30", "2026-10-26"]);
+    expect([addMonths("2026-12-31", 1), addMonths("2026-01-31", -1), addMonths("2026-03-31", 0)]).toEqual(["2027-01-01", "2025-12-01", "2026-03-01"]);
+    expect(dayKey(dayAt("2026-01-05"))).toBe("2026-01-05");
+  });
+
+  test("a month is whole weeks, from a Monday", () => {
+    const dec = monthDays("2026-12-25");
+    expect([dec.length, dec[0], dec.at(-1)]).toEqual([35, "2026-11-30", "2027-01-03"]);
+    expect([monthDays("2027-02-10").length, monthDays("2027-02-10")[0]]).toEqual([28, "2027-02-01"]); // one that fits exactly
+    expect(monthDays("2026-08-01").length).toBe(42);
+  });
+
+  test("an event is on the days it's on, not on the one it ends at midnight before", () => {
+    expect(eventDays(days("2026-12-29", "2027-01-02"))).toEqual(["2026-12-29", "2027-01-01"]);
+    expect(eventDays({ start: at("2026-12-28T22:00"), end: at("2026-12-29T00:00") })).toEqual(["2026-12-28", "2026-12-28"]);
+    expect(eventDays({ start: at("2026-12-28T22:00"), end: at("2026-12-29T02:00") })).toEqual(["2026-12-28", "2026-12-29"]);
+    expect(eventDays({ start: at("2026-12-28T00:00"), end: at("2026-12-28T00:00") })).toEqual(["2026-12-28", "2026-12-28"]);
+  });
+
+  test("a day: what lasts all of it first, then by the hour", () => {
+    const list = [e("late", { start: at("2026-12-28T18:00"), end: at("2026-12-28T19:00") }), e("early", { start: at("2026-12-28T09:00"), end: at("2026-12-28T10:00") }), e("trip", days("2026-12-27", "2026-12-30")), e("other", days("2026-12-29", "2026-12-30"))];
+    expect(onDay(list, "2026-12-28").map((x: any) => x.summary)).toEqual(["trip", "early", "late"]);
+  });
+
+  test("when it is, in the list and in full", () => {
+    const one = { start: at("2026-12-28T09:00"), end: at("2026-12-28T10:30") }, over = { start: at("2026-12-28T22:00"), end: at("2026-12-29T02:00") };
+    expect([eventHours(one), eventHours(days("2026-12-28", "2026-12-29")), eventHours(days("2026-12-29", "2027-01-02")), eventHours({ start: one.start, end: one.start })]).toEqual(["09:00–10:30", "all day", "29 gru – 1 sty", "09:00"]);
+    expect(eventWhen(one)).toBe("poniedziałek, 28 grudnia 2026, 09:00–10:30");
+    expect(eventWhen(over)).toBe("poniedziałek, 28 grudnia 2026, 22:00 – wtorek, 29 grudnia 2026, 02:00");
+    expect(eventWhen(days("2026-12-29", "2027-01-02"))).toBe("wtorek, 29 grudnia 2026 – piątek, 1 stycznia 2027");
+    const now = new Date("2026-12-25T23:30");
+    expect(["2026-12-25", "2026-12-26", "2026-12-28"].map(k => dayName(k, now))).toEqual(["today, 25 grudnia", "tomorrow, 26 grudnia", "poniedziałek, 28 grudnia"]);
   });
 });

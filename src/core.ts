@@ -20,6 +20,7 @@ import { about } from "./sender";
 export type Config = {
   EMAIL: string; PASSWORD: string; FROM?: string; ALIASES?: string; NAME?: string; MAX_ATTACHMENTS_MB?: string;
   IMAP_HOST?: string; IMAP_PORT?: string; SMTP_HOST?: string; SMTP_PORT?: string; SMTP_DEBUG?: string;
+  CALDAV_URL?: string; CALDAV_USER?: string; CALDAV_PASSWORD?: string;
 };
 export type Item = { f: string; uid: number };
 export type Ref = Item & { i: number }; // an attachment of a stored message
@@ -48,6 +49,8 @@ export const VIEWABLE = ["image/png", "image/jpeg", "image/gif", "image/webp", "
 export const SNOOZED = "Snoozed";
 // Gmail works its own way (see "Gmail" in createMailbox). Known by its address, or by its server for a domain of your own there.
 const GMAIL = /(^|[@.])(gmail|googlemail)\.com$/i;
+const isGmail = (cfg: Config) => GMAIL.test(cfg.IMAP_HOST || "") || GMAIL.test(cfg.EMAIL);
+export const imapHost = (cfg: Config) => cfg.IMAP_HOST || (isGmail(cfg) ? "imap.gmail.com" : "imap.mail.me.com");
 // Folder names you can type in "in:…", by what the folder is for.
 const NAMED: Record<string, string> = {
   inbox: "\\Inbox", sent: "\\Sent", drafts: "\\Drafts", archive: "\\Archive", trash: "\\Trash", spam: "\\Junk", junk: "\\Junk",
@@ -224,7 +227,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cache = messa
   // which holds everything but Spam and Trash (folders); a message in another folder may be in the Inbox too (fromInbox);
   // deleting is done in Trash (erase); one Message-ID is one message, so a draft saved again or sent takes a new one
   // (build); and what goes out through its SMTP server is already in Sent (deliver).
-  const gmail = GMAIL.test(cfg.IMAP_HOST || "") || GMAIL.test(cfg.EMAIL);
+  const gmail = isGmail(cfg);
   const snoozeFolder = gmail ? "Snoozed in minimail" : SNOOZED; // Gmail has a Snoozed of its own, which IMAP doesn't show
   // Google shows an app password in groups of four, with spaces that aren't part of it.
   const auth = { user: cfg.EMAIL, pass: gmail ? cfg.PASSWORD.replace(/\s+/g, "") : cfg.PASSWORD };
@@ -259,7 +262,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cache = messa
 
   // One IMAP connection, reused across requests and closed after a quiet period.
   const imap = (more: Partial<ImapFlowOptions> = {}) => new ImapFlow({
-    host: cfg.IMAP_HOST || (gmail ? "imap.gmail.com" : "imap.mail.me.com"), port: imapPort, secure: imapPort == 993, auth, logger: false, disableCompression: true, ...more,
+    host: imapHost(cfg), port: imapPort, secure: imapPort == 993, auth, logger: false, disableCompression: true, ...more,
   });
   let conn: Promise<ImapFlow> | undefined, idle: ReturnType<typeof setTimeout> | undefined;
   function client() {
@@ -833,7 +836,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cache = messa
       text: `${me.name || me.address} has ${word.toLowerCase()} the invitation: ${inv.summary}`,
       icalEvent: { method: "REPLY", content: replyIcs(ics, me, accept) },
     });
-    return { ok: true };
+    return { ok: true, ics }; // ics: the invitation, for the calendar (api.ts)
   }
 
   // ---- snoozing: messages wait in the Snoozed folder and come back to the Inbox as unread ----

@@ -1,14 +1,16 @@
 // The mail part of the JSON API. Uses only web-standard APIs, so it runs on Bun and on Workers.
 // Sign-in is checked before this (src/auth.ts), and src/app.ts picks the account and turns errors into answers.
+import type { Calendar } from "./calendar";
 import { VIEWABLE, type Draft, type Item, type Mailbox, type Upload } from "./core";
 import { json, jsonBody } from "./http";
 
-// `local`: the request passed without a password (loopback), so there is nothing to sign out of.
-export async function route(req: Request, mb: Mailbox, { local = false } = {}): Promise<Response> {
+// `local`: the request passed without a password (loopback), so there is nothing to sign out of. `calendar`: the one that
+// goes with this mailbox, if there is one.
+export async function route(req: Request, mb: Mailbox, { local = false, calendar }: { local?: boolean; calendar?: Calendar } = {}): Promise<Response> {
   const url = new URL(req.url), p = url.searchParams, path = url.pathname;
   const f = p.get("f") || "", uid = Number(p.get("uid"));
   if (req.method == "GET") {
-    if (path == "/api/folders") return json({ identities: mb.identities, limit: mb.limit, local, list: await mb.folders() });
+    if (path == "/api/folders") return json({ identities: mb.identities, limit: mb.limit, local, calendar: !!calendar, list: await mb.folders() });
     if (path == "/api/threads") {
       const wait = p.get("wait") != "0";
       return json(await mb.threads(f || "INBOX", p.get("q") || "", Number(p.get("n")) || 100, { wait }));
@@ -51,7 +53,12 @@ export async function route(req: Request, mb: Mailbox, { local = false } = {}): 
     if (path == "/api/send") return json(await mb.send(b));
     if (path == "/api/discard") return json(await mb.discard(Number(b.uid)));
     if (path == "/api/unsubscribe") return json(await mb.unsubscribe(String(b.f), Number(b.uid)));
-    if (path == "/api/rsvp") return json(await mb.rsvp({ f: String(b.f), uid: Number(b.uid), i: Number(b.i) }, !!b.accept));
+    if (path == "/api/rsvp") {
+      const { ics } = await mb.rsvp({ f: String(b.f), uid: Number(b.uid), i: Number(b.i) }, !!b.accept);
+      // The answer is sent by now, whatever the calendar says. inCalendar: undefined without one, null when it didn't work.
+      const inCalendar = await calendar?.answered(ics, !!b.accept).catch(e => (console.error("calendar:", e.message), null));
+      return json({ ok: true, inCalendar });
+    }
     if (path == "/api/logout") return json({ ok: true, local });
   }
   return json({ error: "Not found" }, 404);

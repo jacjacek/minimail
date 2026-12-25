@@ -66,6 +66,46 @@ export function eventSpan(v) {
   return eventTime(v.start) + (v.end && !v.start.allDay ? "–" + eventTime(v.end, sameDay) : "");
 }
 
+// ---- the calendar: days as "2026-12-25", events as the server gives them ({ start, end } as above; a day's end is the day after) ----
+export const dayKey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+export const dayAt = k => new Date(`${k}T00:00`);
+export const addDays = (k, n) => { const d = dayAt(k); d.setDate(d.getDate() + n); return dayKey(d); };
+// The first day of the month n months away.
+export const addMonths = (k, n) => { const d = dayAt(k); return dayKey(new Date(d.getFullYear(), d.getMonth() + n, 1)); };
+// The weeks a month is on, Monday to Sunday, with the days around it that fill them.
+export function monthDays(k) {
+  const first = addMonths(k, 0), next = addMonths(k, 1), out = [];
+  for (let d = addDays(first, -((dayAt(first).getDay() + 6) % 7)); d < next || out.length % 7; d = addDays(d, 1)) out.push(d);
+  return out;
+}
+// The first and the last day an event is on. One that ends at midnight isn't on the day that starts then.
+export function eventDays({ start, end }) {
+  if (start.allDay) { const last = addDays(end.at, -1); return [start.at, last > start.at ? last : start.at]; }
+  const a = new Date(start.at), b = new Date(end.at);
+  return [dayKey(a), dayKey(b > a ? new Date(b - 1) : a)];
+}
+// What's on a day: all day first, then by the hour.
+export const onDay = (list, k) => list.filter(e => { const [a, b] = eventDays(e); return a <= k && k <= b; })
+  .sort((x, y) => y.start.allDay - x.start.allDay || new Date(x.start.at) - new Date(y.start.at) || x.summary.localeCompare(y.summary, LOCALE));
+const short = k => dayAt(k).toLocaleDateString(LOCALE, { day: "numeric", month: "short" });
+const hours = ({ start, end }) => hm(new Date(start.at)) + (end.at == start.at ? "" : "–" + hm(new Date(end.at)));
+// When it is, beside its name in the list: the hours, or the days when there are several.
+export function eventHours(e) {
+  const [a, b] = eventDays(e);
+  return a != b ? `${short(a)} – ${short(b)}` : e.start.allDay ? "all day" : hours(e);
+}
+// The same in full, over an open event.
+export function eventWhen(e) {
+  const [a, b] = eventDays(e), date = k => dayAt(k).toLocaleDateString(LOCALE, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  if (a == b) return date(a) + (e.start.allDay ? "" : `, ${hours(e)}`);
+  return e.start.allDay ? `${date(a)} – ${date(b)}` : `${date(a)}, ${hm(new Date(e.start.at))} – ${date(dayKey(new Date(e.end.at)))}, ${hm(new Date(e.end.at))}`;
+}
+// Over a day's events: "today, 25 grudnia", "poniedziałek, 28 grudnia".
+export function dayName(k, now = new Date()) {
+  const n = daysBetween(now, dayAt(k)), d = dayAt(k), date = d.toLocaleDateString(LOCALE, { day: "numeric", month: "long" });
+  return `${n == 0 ? "today" : n == 1 ? "tomorrow" : d.toLocaleDateString(LOCALE, { weekday: "long" })}, ${date}`;
+}
+
 // ---- reading and answering ----
 // Plain text, split into what was written and the quoted history at the end ("On …, someone wrote:" and the "> " lines).
 export function splitQuote(text) {
