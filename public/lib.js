@@ -39,7 +39,7 @@ export const attRefs = b => b.attachments.map(a => ({ f: b.f, uid: b.uid, i: a.i
 // ---- dates ----
 const formats = {}; // making one takes far longer than using it
 export const say = (d, how) => (formats[JSON.stringify(how)] ??= new Intl.DateTimeFormat(LOCALE, how)).format(d);
-const hm = d => say(d, { hour: "2-digit", minute: "2-digit" });
+export const hm = d => say(d, { hour: "2-digit", minute: "2-digit" });
 const daysBetween = (a, b) => Math.round((new Date(b.toDateString()) - new Date(a.toDateString())) / 864e5);
 // In the list: the time today, the weekday this week, then the date.
 export function day(iso, now = new Date()) {
@@ -188,17 +188,26 @@ export function repeatText(rule) {
   const on = r?.nth ? `the ${NTH[r.nth]} ${KINDS[r.on] ? r.on : weekday(r.on, "long")}` : r && [...r.days.map(x => weekday(x)), ...r.dates].join(", ");
   return `Every ${n > 1 ? `${n} ${UNITS[FREQ]}s` : UNITS[FREQ]}${on ? ` on ${on}` : ""}${r?.months.length ? ` in ${r.months.map(monthName).join(", ")}` : ""}${COUNT ? `, ${COUNT} times` : ""}`;
 }
-// "15 min", "2 hours", "1 day"; and an alert so long from the start, or from the midnight a day starts with.
+// "15 min", "2 hours", "1 day"; and an alert so long from the start, from the midnight a day starts with, or from when
+// you have to leave ("go-10").
+export const minutesOf = m => Number(`${m}`.replace("go", ""));
 export function amount(m) {
   const [x, unit] = [[10080, "week"], [1440, "day"], [60, "hour"], [1, "min"]].find(([x]) => m % x == 0);
   return `${m / x} ${unit}${m == x || x == 1 ? "" : "s"}`;
 }
 export function alertText(m, days) {
+  if (typeof m == "string") return m == "go0" ? "When it's time to leave" : `${amount(Math.abs(minutesOf(m)))} before leaving`;
   const far = days ? Math.floor(m / 1440) * 1440 : m, text = far ? `${amount(Math.abs(far))} ${far < 0 ? "before" : "after"}` : days ? "On the day" : "When it starts";
   return days ? `${text}, ${new Date(2024, 0, 1, 0, m - far).toTimeString().slice(0, 5)}` : text;
 }
 // The same alert when the event turns into a whole day (at nine), or back into hours.
-export const alertFor = (m, days) => (days ? Math.ceil(m / 1440) * 1440 + 540 : m - 540);
+export const alertFor = (m, days) => (days ? Math.ceil(minutesOf(m) / 1440) * 1440 + 540 : m - 540);
+
+// Places as Photon finds them (GeoJSON): a name, the whole address, and where it is: "52.231838,21.005995".
+export const placesIn = features => features.map(({ properties: p, geometry: { coordinates: [lon, lat] } }) => {
+  const street = p.housenumber ? `${p.street || p.city} ${p.housenumber}` : p.street, name = p.name || street || p.city; // a village has no streets
+  return { name, address: [street, [p.postcode, p.city || p.district].filter(Boolean).join(" "), p.country].filter(s => s && s != name).join(", "), at: `${lat},${lon}` };
+}).filter(x => x.name);
 
 // ---- reading and answering ----
 // Plain text, split into what was written and the quoted history at the end ("On …, someone wrote:" and the "> " lines).

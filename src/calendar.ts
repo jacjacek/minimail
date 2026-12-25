@@ -6,6 +6,7 @@ import ICAL from "ical.js";
 import { imapHost, type Config } from "./core";
 import { between, eventsIn, filesIn, isOne, kept, parse, ridOf, series, shape, single, skip, write, type Cal, type Edit } from "./events";
 import { fail, json, jsonBody } from "./http";
+import { findWay } from "./way";
 
 /** Where an account's calendars are ("" for nowhere): CALDAV_URL, or iCloud's when its mail is there. Only then: the mail's
  *  password goes with it, and one from Google, say, is no business of Apple's. */
@@ -248,6 +249,7 @@ export async function calendarRoute(req: Request, cal: Calendar | undefined): Pr
   if (!cal) throw fail(404, "This mailbox has no calendar");
   const url = new URL(req.url), p = url.searchParams, path = url.pathname.slice("/api/calendar".length);
   if (req.method == "GET" && !path) return json(await cal.events(+new Date(p.get("from") || ""), +new Date(p.get("to") || "")));
+  if (req.method == "GET" && path == "/way") return json(await findWay(p.get("from") || "", p.get("to") || "", p.get("by") || ""));
   if (req.method == "GET" && path == "/file") {
     const { name, content } = await cal.file(p.get("id") || "", p.get("rid") || "", p.get("key") || "");
     return new Response(content, { headers: { "Content-Type": "application/octet-stream", "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(name)}`, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store" } });

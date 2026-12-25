@@ -8,6 +8,8 @@ import { zoneIn, zoneText } from "./zones";
 export type Cal = { id: string; url: string; name: string; write: boolean };
 /** Who you are to a calendar: whether an address is one of yours, and the one you invite people from. */
 export type Me = { is: (address: string) => boolean; address: string };
+/** text: its name, then its address in a line below, as Apple writes them. */
+export type Start = { text: string; at: string; by: string };
 /** One event as the page shows it; each day of a repeating one is an event of its own. */
 export type CalEvent = {
   id: string; // its file on the server
@@ -15,13 +17,14 @@ export type CalEvent = {
   cal: string; summary: string; location: string; notes: string; link: string; start: When; end: When;
   zone: string; // the time zone it's written in, if it is in one
   repeats: boolean; repeat: string; until: string; // the rule ("FREQ=WEEKLY"), and the last day it may happen on
-  alerts: number[]; // minutes from its start, or from the midnight its day starts with: -15, 540
+  place: string; from: Start | null; // where the location is ("52.23,21.01"), and where you set out for it from
+  alerts: (number | string)[]; // minutes from its start, or from the midnight its day starts with: -15, 540; "go-10": from when you have to leave
   travel: number; free: boolean; // minutes to get there; and whether you're free all the same
   files: { key: string; name: string; link: string }[]; // link: "" for one this server gives out (calendar.ts: file)
   people: { name: string; address: string; status: string }[]; organizer: string; mine: boolean; edit: boolean;
 };
 /** What you typed. What isn't there stays as it is; guests are as in a mail's To field, files the keys of those that stay. */
-export type Edit = Partial<Pick<CalEvent, "id" | "rid" | "cal" | "summary" | "location" | "notes" | "link" | "zone" | "repeat" | "until" | "alerts" | "travel" | "free">>
+export type Edit = Partial<Pick<CalEvent, "id" | "rid" | "cal" | "summary" | "location" | "place" | "from" | "notes" | "link" | "zone" | "repeat" | "until" | "alerts" | "travel" | "free">>
   & { start?: Pick<When, "at">; end?: Pick<When, "at">; guests?: string; files?: string[]; all?: boolean };
 
 // ---- times: an instant ("…Z"), or a day or a time with no zone, as it's written ----
@@ -75,13 +78,23 @@ export function between(vcal: ICAL.Component, from: number, to: number): Found[]
 
 const address = (p: ICAL.Property) => String(p.getFirstParameter("email") || p.getFirstValue() || "").replace(/^mailto:/i, "").trim();
 const personName = (p: ICAL.Property) => String(p.getFirstParameter("cn") || address(p));
+// Apple's own properties: a place with its spot on the map, the way there, and when to leave for it.
+const PLACE = "x-apple-structured-location", TRAVEL = "x-apple-travel-duration", START = "x-apple-travel-start", RELATED = "x-apple-related-travel", ROUTING: Record<string, string> = { car: "CAR", bike: "BICYCLE", foot: "WALKING" };
+const spot = (p: ICAL.Property | null) => String(p?.getFirstValue() ?? "").match(/^geo:(-?[\d.]+,-?[\d.]+)/i)?.[1] || "";
+const travelOf = (c: ICAL.Component) => Math.max(0, minutes(c.getFirstPropertyValue(TRAVEL)));
+function startOf(c: ICAL.Component): Start | null {
+  const p = c.getFirstProperty(START), at = spot(p); if (!p || !at) return null;
+  const text = ["x-title", "x-address"].map(k => String(p.getFirstParameter(k) || "").replace(/\\n|\n/g, ", ")).filter(Boolean).join("\n"), how = String(p.getFirstParameter("routing") || "").toUpperCase();
+  return { text, at, by: Object.keys(ROUTING).find(k => ROUTING[k] == how) || "" };
+}
 // An alert's minutes, unless it's of another kind: at a set moment, a place, or the mark Apple leaves for "none".
 const alertAt = (a: ICAL.Component) => {
   const p = a.getFirstProperty("trigger"), v = p?.getFirstValue(), other = a.hasProperty("x-apple-proximity") || /^none$/i.test(String(a.getFirstPropertyValue("action")));
-  return v instanceof ICAL.Duration && !other && !/^end$/i.test(String(p!.getFirstParameter("related") || "")) ? minutes(v) : undefined;
+  if (!(v instanceof ICAL.Duration) || other || /^end$/i.test(String(p!.getFirstParameter("related") || ""))) return;
+  const go = p!.getFirstParameter(RELATED); // so long from when you leave; the trigger itself counts the way in
+  return { a, at: go && travelOf(a.parent) ? `go${minutes(go)}` : minutes(v), total: minutes(v) };
 };
-const alertsIn = (c: ICAL.Component) => c.getAllSubcomponents("valarm").map(a => ({ a, at: alertAt(a)! })).filter(x => x.at !== undefined);
-const TRAVEL = "x-apple-travel-duration";
+const alertsIn = (c: ICAL.Component) => c.getAllSubcomponents("valarm").map(alertAt).filter(x => !!x);
 /** Whether a file attached to an event is kept by the calendar's own server, which wants the password for it. Anyone who
  *  invites you can attach a link to anywhere, and the password doesn't go there. */
 export function kept(link: string, cal: Cal) {
@@ -102,7 +115,7 @@ export function shape({ ev, start, end, rid, whole }: Found, id: string, cal: Ca
     link: /^https?:\/\//i.test(text("url")) ? text("url") : "", start: when(start), end: when(end), repeats: !!rid, mine, edit: cal.write && mine,
     zone: start.isDate || floating(start) || start.zone == ICAL.Timezone.utcTimezone ? "" : start.zone.tzid,
     repeat: rule ? String(rule).replace(/;UNTIL=[^;]*/, "") : "", until: last ? (last.isDate || !zone || floating(last) ? last : last.convertToZone(zone)).toString().slice(0, 10) : "",
-    alerts: alertsIn(c).map(x => x.at).sort((a, b) => b - a), travel: Math.max(0, minutes(c.getFirstPropertyValue(TRAVEL))), free: text("transp").toUpperCase() == "TRANSPARENT",
+    alerts: alertsIn(c).sort((a, b) => b.total - a.total).map(x => x.at), travel: travelOf(c), place: spot(c.getFirstProperty(PLACE)), from: startOf(c), free: text("transp").toUpperCase() == "TRANSPARENT",
     files: filesIn(c).map(({ key, name, link }) => ({ key, name, link: /^https?:/i.test(link) && !kept(link, cal) ? link : "" })),
     people: people.filter(p => !me.is(address(p))).map(p => ({ name: personName(p), address: address(p), status: status(p) })), organizer: org && !mine ? personName(org) : "",
   };
@@ -134,8 +147,14 @@ export function write(vcal: ICAL.Component, ev: ICAL.Event, e: Edit, me: Me, day
   };
   if ((fresh || e.summary !== undefined) && !e.summary?.trim()) throw fail(400, "Give it a title");
   if (e.repeat && !RULE.test(e.repeat)) throw fail(400, "It can't repeat like that");
-  set(e.summary, "summary"); set(e.location, "location", "x-apple-structured-location"); set(e.notes, "description", "x-alt-desc");
+  set(e.summary, "summary"); set(e.location, "location", PLACE); set(e.notes, "description", "x-alt-desc");
   set(e.link?.trim() && !/^[a-z][a-z\d+.-]*:/i.test(e.link.trim()) ? `https://${e.link.trim()}` : e.link, "url");
+
+  const onMap = (name: string, text: string, at: string, more = {}) => {
+    if (!/^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/.test(at)) throw fail(400, "Pick the place again");
+    const [title, ...address] = text.trim().split("\n"); add(name, `geo:${at}`, { ...more, "x-address": address.join(", "), "x-apple-radius": "100", "x-title": title }, "uri");
+  };
+  if (e.place !== undefined && e.location !== undefined) { c.removeAllProperties(PLACE); if (e.place && e.location.trim()) onMap(PLACE, e.location, e.place); }
 
   const { start: a, end: b } = e, zoned = e.zone && a && a.at.length > 10 ? named(vcal, e.zone, Number(a.at.slice(0, 4))) : undefined;
   const later = !!a && !!b && (fresh || !!zoned || when(ev.startDate).at != a.at || when(ev.endDate).at != b.at);
@@ -167,19 +186,24 @@ export function write(vcal: ICAL.Component, ev: ICAL.Event, e: Edit, me: Me, day
   if ((later || e.repeat !== undefined) && !fresh) ev.sequence = (ev.sequence || 0) + 1;
 
   if (e.free !== undefined) c.updatePropertyWithValue("transp", e.free ? "TRANSPARENT" : "OPAQUE");
+  const had = alertsIn(c); // before the way changes: some of them count from when you leave
   if (e.travel !== undefined) {
-    for (const p of [TRAVEL, "x-apple-travel-start"]) c.removeAllProperties(p);
+    for (const p of [TRAVEL, START]) c.removeAllProperties(p);
     if (e.travel > 0) add(TRAVEL, ICAL.Duration.fromSeconds(e.travel * 60), {}, "duration");
+    if (e.travel > 0 && e.from) onMap(START, e.from.text, e.from.at, { routing: ROUTING[e.from.by] });
   }
-  if (e.alerts) {
-    const had = alertsIn(c);
-    for (const x of had) if (!e.alerts.includes(x.at)) c.removeSubcomponent(x.a);
-    for (const at of new Set(e.alerts)) if (!had.some(x => x.at == at)) {
-      const a = new ICAL.Component("valarm"); c.addSubcomponent(a);
-      a.addPropertyWithValue("uid", crypto.randomUUID().toUpperCase()); a.addPropertyWithValue("action", "DISPLAY"); a.addPropertyWithValue("description", "Reminder");
-      a.addPropertyWithValue("trigger", ICAL.Duration.fromSeconds(at * 60));
-    }
+  const way = travelOf(c), rings = (a: ICAL.Component, at: number | string) => {
+    const lead = Number(String(at).replace("go", "")); if (!Number.isFinite(lead)) throw fail(400, "Pick another alert");
+    const go = typeof at == "string" && way > 0;
+    a.removeAllProperties("trigger"); add("trigger", ICAL.Duration.fromSeconds((go ? lead - way : lead) * 60), go ? { [RELATED]: String(ICAL.Duration.fromSeconds(lead * 60)) } : {}, "", a);
+  };
+  for (const x of had) if (e.alerts && !e.alerts.includes(x.at)) c.removeSubcomponent(x.a); else if (e.travel !== undefined && typeof x.at == "string") rings(x.a, x.at);
+  for (const at of new Set(e.alerts)) if (!had.some(x => x.at == at)) {
+    const a = new ICAL.Component("valarm"); c.addSubcomponent(a);
+    a.addPropertyWithValue("uid", crypto.randomUUID().toUpperCase()); a.addPropertyWithValue("action", "DISPLAY"); a.addPropertyWithValue("description", "Reminder"); rings(a, at);
   }
+  // Told when to leave for a place on the map, the phone may also watch the traffic itself ("Time to Leave").
+  if (e.alerts?.some(at => typeof at == "string") && way && c.hasProperty(PLACE)) c.updatePropertyWithValue("x-apple-travel-advisory-behavior", "AUTOMATIC");
   if (e.files) for (const f of filesIn(c)) if (!e.files.includes(f.key)) c.removeProperty(f.p);
   if (e.guests !== undefined) {
     const want = guestsIn(e.guests), low = new Set([...want.keys()].map(x => x.toLowerCase())), had = new Set<string>();

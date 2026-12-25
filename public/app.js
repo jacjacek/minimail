@@ -1649,7 +1649,7 @@ $("#pk").onclick = async () => {
 // auth: what /api/auth said, if it was just asked.
 function showLogin(auth) {
   closeMenus();
-  store.clear("threads:"); store.del("folders"); store.del("calendar"); kept.clear(); $("#app").hidden = true; form.hidden = true; $("#settings").hidden = true; $("#login").hidden = false; $("#pw").focus();
+  store.clear("threads:"); store.del("folders"); store.del("calendar"); store.del("from"); kept.clear(); $("#app").hidden = true; form.hidden = true; $("#settings").hidden = true; $("#login").hidden = false; $("#pw").focus();
   sock?.close();
   (auth ? Promise.resolve(auth) : signedIn()).then(a => { $("#pk").hidden = !(a.passkeys && window.PublicKeyCredential); }).catch(() => {});
 }

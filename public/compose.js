@@ -163,42 +163,48 @@ export function format(kind) {
 }
 form.onclick = e => { const b = e.target.closest("[data-fmt]"); if (b) format(b.dataset.fmt); };
 
-// Addresses you write to and hear from, suggested while you type (↓ ↑ to choose, ↵ or Tab to take it).
+// Suggestions while you type (↓ ↑ to choose, ↵ or Tab to take it): people you write to and hear from, or what look finds.
+// at: -1 when none is chosen yet, as the field is fine without.
 let contacts = null, sugg = { list: [], at: 0, input: null };
 const loadContacts = () => (contacts ??= api("/api/contacts").catch(() => ((contacts = null), [])));
 const typed = input => token(input.value, input.selectionStart ?? input.value.length);
-async function suggest(input) {
-  const { text } = typed(input), all = await loadContacts();
-  if (text.length < 1 || input !== document.activeElement) return closeSugg();
-  const s = text.toLowerCase(), have = input.value.toLowerCase();
-  const list = all.filter(c => (c.name + " " + c.address).toLowerCase().includes(s) && !have.includes(c.address.toLowerCase())).slice(0, 6);
-  if (!list.length) return closeSugg();
-  sugg = { list, at: 0, input };
-  const box = $("#sugg"), r = input.getBoundingClientRect();
-  box.innerHTML = list.map((c, i) => `<button type="button" role="option" data-i="${i}" class="${i ? "" : "on"}">${esc(c.name || c.address)}${c.name ? `<small>${esc(c.address)}</small>` : ""}</button>`).join("");
-  box.style.left = r.left + "px"; box.style.top = r.bottom + 4 + "px"; box.style.width = Math.max(260, r.width) + "px";
-  box.hidden = false;
+async function people(input) {
+  const { text } = typed(input), s = text.toLowerCase(), have = input.value.toLowerCase(), all = await loadContacts();
+  return s ? all.filter(c => (c.name + " " + c.address).toLowerCase().includes(s) && !have.includes(c.address.toLowerCase())).slice(0, 6) : [];
 }
-function take(i) {
-  const c = sugg.list[i], input = sugg.input; if (!c || !input) return;
+function addPerson(c, input) {
   const { start } = typed(input), end = input.selectionStart ?? input.value.length;
   const rest = input.value.slice(end).replace(/^[^,]*/, "");
   input.value = input.value.slice(0, start).replace(/\s*$/, start ? " " : "") + full(c) + ", " + rest.replace(/^,\s*/, "");
+}
+async function suggest(input, { look, at = 0, foot = "", ...how }) {
+  const v = input.value, list = await look(input);
+  if (input.value != v) return; // typed on: what's asked now answers
+  if (!list.length || input !== document.activeElement) return closeSugg();
+  sugg = { list, at, input, ...how };
+  const box = $("#sugg"), r = input.getBoundingClientRect(), seen = visualViewport; // what a phone's keyboard leaves
+  box.innerHTML = list.map((c, i) => `<button type="button" role="option" data-i="${i}" class="${i == at ? "on" : ""}">${esc(c.name || c.address)}${c.name ? `<small>${esc(c.address)}</small>` : ""}</button>`).join("") + foot;
+  box.style.left = r.left + "px"; box.style.top = r.bottom + 4 + "px"; box.style.width = Math.max(260, r.width) + "px";
+  box.style.maxHeight = Math.max(110, Math.min(240, seen.offsetTop + seen.height - r.bottom - 12)) + "px"; box.hidden = false;
+}
+function take(i) {
+  const c = sugg.list[i], { input, pick } = sugg; if (!c || !input) return;
+  pick(c, input);
   closeSugg(); input.focus();
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 function closeSugg() { $("#sugg").hidden = true; sugg.input = null; }
-export function suggestIn(input) {
-  input.addEventListener("focus", loadContacts);
-  input.addEventListener("input", e => { if (e.isTrusted) suggest(input); });
+export function suggestIn(input, how = { look: people, pick: addPerson }) {
+  if (how.look == people) input.addEventListener("focus", loadContacts);
+  input.addEventListener("input", e => { if (e.isTrusted) suggest(input, how); });
   input.addEventListener("blur", () => setTimeout(() => sugg.input === input && document.activeElement !== input && closeSugg(), 150));
   input.addEventListener("keydown", e => {
     if ($("#sugg").hidden || sugg.input !== input) return;
     if (e.key == "ArrowDown" || e.key == "ArrowUp") {
-      e.preventDefault(); sugg.at = cycle(sugg.at, e.key == "ArrowDown" ? 1 : -1, sugg.list.length);
+      e.preventDefault(); sugg.at = cycle(Math.max(sugg.at, e.key == "ArrowDown" ? -1 : 0), e.key == "ArrowDown" ? 1 : -1, sugg.list.length);
       $$("#sugg button").forEach((b, i) => b.classList.toggle("on", i == sugg.at));
     }
-    if (e.key == "Enter" || e.key == "Tab") { e.preventDefault(); take(sugg.at); }
+    if ((e.key == "Enter" || e.key == "Tab") && sugg.at >= 0) { e.preventDefault(); take(sugg.at); }
     if (e.key == "Escape") { e.stopPropagation(); closeSugg(); }
   });
 }

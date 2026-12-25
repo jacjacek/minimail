@@ -1,6 +1,6 @@
 // The page's own logic (public/lib.js): quoting, replies, dates, matching. Dates are built in local time.
 import { describe, expect, test } from "bun:test";
-import { addDays, addMonths, alertFor, alertText, amount, answer, b64, contrast, cycle, darkBg, day, dayAt, dayBars, dayBlocks, dayKey, dayName, daysFrom, daysName, esc, eventDays, eventHours, eventSpan, eventTime, eventWhen, fuzzy, linkify, monthDays, onDay, others, quickTimes, readableOn, rgba, ruleFields, ruleName, ruleQuery, sinks, size, splitQuote, token, when, full, repeatParts, repeatPlain, repeatRule, repeatText } from "../public/lib.js";
+import { addDays, addMonths, alertFor, alertText, amount, answer, b64, contrast, cycle, darkBg, day, dayAt, dayBars, dayBlocks, dayKey, dayName, daysFrom, daysName, esc, eventDays, eventHours, eventSpan, eventTime, eventWhen, fuzzy, linkify, monthDays, onDay, others, placesIn, quickTimes, readableOn, rgba, ruleFields, ruleName, ruleQuery, sinks, size, splitQuote, token, when, full, repeatParts, repeatPlain, repeatRule, repeatText } from "../public/lib.js";
 
 describe("reading", () => {
   test("quoted history at the end folds away, with its 'On …, someone wrote:'", () => {
@@ -231,10 +231,17 @@ describe("the form for an event", () => {
     expect([5, 60, 90, 120, 1440, 10080].map(amount)).toEqual(["5 min", "1 hour", "90 min", "2 hours", "1 day", "1 week"]);
     expect([0, -15, -1440, 5].map(m => alertText(m, false))).toEqual(["When it starts", "15 min before", "1 day before", "5 min after"]);
     expect([540, -900, -9540, -15].map(m => alertText(m, true))).toEqual(["On the day, 09:00", "1 day before, 09:00", "1 week before, 09:00", "1 day before, 23:45"]);
+    expect(["go0", "go-10", "go-60"].map(m => alertText(m, false))).toEqual(["When it's time to leave", "10 min before leaving", "1 hour before leaving"]);
+  });
+
+  test("a place has its name and whole address; a house is called by its street, or its village", () => {
+    const at = (properties: any) => ({ type: "Feature", properties, geometry: { type: "Point", coordinates: [21.006, 52.2318] } }), palace = at({ name: "Pałac Kultury i Nauki", street: "Plac Defilad", housenumber: "1", postcode: "00-901", city: "Warszawa", country: "Polska" });
+    expect(placesIn([palace, at({ street: "Złota", housenumber: "44", postcode: "00-120", city: "Warszawa", country: "Polska" }), at({ housenumber: "12", postcode: "05-555", city: "Many", country: "Polska" }), at({ name: "Warszawa", country: "Polska" }), at({})])).toEqual([
+      { name: "Pałac Kultury i Nauki", address: "Plac Defilad 1, 00-901 Warszawa, Polska", at: "52.2318,21.006" }, { name: "Złota 44", address: "00-120 Warszawa, Polska", at: "52.2318,21.006" }, { name: "Many 12", address: "05-555 Many, Polska", at: "52.2318,21.006" }, { name: "Warszawa", address: "Polska", at: "52.2318,21.006" }]);
   });
 
   test("alerts keep their day when hours come and go", () => {
-    expect([0, -15, -1440, -2880].map(m => alertFor(m, true))).toEqual([540, 540, -900, -2340]); expect([540, -900].map(m => alertFor(m, false))).toEqual([0, -1440]);
+    expect([0, -15, -1440, -2880].map(m => alertFor(m, true))).toEqual([540, 540, -900, -2340]); expect([540, -900].map(m => alertFor(m, false))).toEqual([0, -1440]); expect(["go0", "go-60"].map(m => alertFor(m, true))).toEqual([540, 540]);
   });
 
   test("an address whose name has a comma stays one address", () => {

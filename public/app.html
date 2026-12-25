@@ -294,6 +294,7 @@ body:not(.cal) .iacts [data-day] { display: none; }
 #sugg button { display: block; width: 100%; text-align: left; padding: 6px 10px; border-radius: 6px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #sugg button.on { background: var(--surface); }
 #sugg small { color: var(--dim); margin-left: 6px; }
+#sugg p { margin: 4px 10px; color: var(--dim); font-size: 11px; }
 
 /* things that float: toast, menus, palette, help, viewer */
 #toast { position: fixed; left: 50%; bottom: calc(22px + var(--sab)); transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 16px; max-width: calc(100vw - 24px);
@@ -374,6 +375,7 @@ body:not(.cal) .iacts [data-day] { display: none; }
 #evdlg > * { flex-shrink: 0; }
 #evdlg > div { display: flex; flex-direction: column; gap: 6px; }
 #evdlg [name=every] { flex: 0 1 64px; }
+#evdlg [name=by] { flex: 0 0 92px; }
 #evdlg:not(.full) .rare, #evdlg.full [name=more] { display: none; }
 #evdlg [name=more] { align-self: flex-start; min-height: var(--tap); margin-left: 80px; color: var(--muted); }
 #evpicks { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin-left: 80px; }
@@ -631,11 +633,12 @@ body:not(.cal) .iacts [data-day] { display: none; }
   </div>
   <label id="evuntil"><span>Until</span><input name="until" type="date"></label>
   <label><span>Where</span><input name="location" autocomplete="off"></label>
+  <label id="evfrom"><span>From</span><input name="from" placeholder="Where you set out" autocomplete="off"><select name="by" aria-label="How you go"><option value="car">Car</option><option value="bike">Bike</option><option value="foot">On foot</option></select></label>
+  <label id="evtravel"><span>Travel</span><select name="travel"></select></label>
   <label id="evguests"><span>Invite</span><input name="guests" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
   <div id="evalerts"></div>
   <label id="evcal" hidden><span>Calendar</span><select name="cal"></select></label>
   <label class="rare" id="evzone"><span>Zone</span><select name="zone"></select></label>
-  <label class="rare"><span>Travel</span><select name="travel"></select></label>
   <label class="rare"><span>Show as</span><select name="free"><option value="">Busy</option><option value="1">Free</option></select></label>
   <label class="rare"><span>Link</span><input name="link" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
   <div class="rare" id="evfiles"><span id="evkept"></span><label class="btn">Attach<input type="file" name="files" class="vh" multiple></label></div>

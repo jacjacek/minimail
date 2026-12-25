@@ -117,7 +117,7 @@ describe("events", () => {
     expect(files.get(made.id)).toMatch(/\r\nUID:[\dA-F-]{36}\r\n/);
     expect(await list(cal)).toEqual([{
       id: made.id, rid: "", cal: `${HOME}home/`, summary: "Zażółć, gęślą; jaźń", location: "Kraków, Rynek 1", notes: "one\ntwo", link: "", start: T("2026-12-28T09:00:00.000Z"), end: T("2026-12-28T10:00:00.000Z"),
-      zone: "", repeats: false, repeat: "", until: "", alerts: [], travel: 0, free: false, files: [], edit: true, mine: true, people: [], organizer: "",
+      zone: "", place: "", from: null, repeats: false, repeat: "", until: "", alerts: [], travel: 0, free: false, files: [], edit: true, mine: true, people: [], organizer: "",
     }]);
     await cal.restore(made); expect(files.size).toBe(0);
   });

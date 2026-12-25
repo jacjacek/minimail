@@ -5,7 +5,7 @@
 import { closeMenus, cover, ghosts, goTo, ib, isPhone, lb, menu, offerUndo, reveal, showCard, spot, tip, toast } from "./app.js";
 import { suggestIn } from "./compose.js";
 import {
-  $, $$, addDays, addMonths, alertFor, alertText, amount, dayAt, dayBars, dayBlocks, dayKey, dayName, daysFrom, daysName, esc, eventDays, eventHours, eventWhen, fileName, full, KINDS, linkify,
+  $, $$, addDays, addMonths, alertFor, alertText, amount, hm, minutesOf, placesIn, dayAt, dayBars, dayBlocks, dayKey, dayName, daysFrom, daysName, esc, eventDays, eventHours, eventWhen, fileName, full, KINDS, linkify,
   localInput, monthDays, monthName, NTH, onDay, q$, repeatOn, repeatParts, repeatPlain, repeatRule, repeatText, say, UNITS, WEEK, weekday,
 } from "./lib.js";
 import { acct, api, store } from "./net.js";
@@ -150,7 +150,9 @@ function openEvent(b) {
   const e = find(b.dataset.ev), cal = e && calOf(e); if (!cal) return;
   const act = (cmd, icon, label, k) => `<button data-cmd="${cmd}" title="${esc(tip(label, k))}">${lb(icon, label)}</button>`;
   const files = e.files.map(f => `<a href="${esc(f.link || `/api/calendar/file?${q$({ id: e.id, rid: e.rid, key: f.key, a: acct })}`)}" target="_blank" rel="noopener">${esc(f.name)}</a>`).join("<br>");
-  const facts = [["Where", linkify(e.location)], ["Travel", e.travel && amount(e.travel)], ["Link", linkify(e.link)], ["From", esc(e.organizer)],
+  const leave = e.travel && new Date(+new Date(e.start.at) - e.travel * 6e4), by = { car: " by car", bike: " by bike", foot: " on foot" }[e.from?.by] || "";
+  const facts = [["Where", e.place ? `<a href="https://maps.apple.com/?ll=${e.place}&q=${encodeURIComponent(place(e))}" target="_blank" rel="noreferrer">${esc(e.location)}</a>` : linkify(e.location)],
+    ["Leave", leave && `${hm(leave)}, ${amount(e.travel)}${by}`], ["Link", linkify(e.link)], ["From", esc(e.organizer)],
     ["With", esc(e.people.map(p => p.name + (SAID[p.status] || "")).join(", "))], ["Alert", e.alerts.map(m => alertText(m, e.start.allDay)).join("\n")], ["Files", files],
     ["Zone", known(e.zone) && wall(e.start.at, e.zone) != wall(e.start.at, here) && `${wall(e.start.at, e.zone).slice(11)} ${esc(e.zone.replace(/_/g, " "))}`],
     ["Shows as", e.free && "Free"], ["Calendar", data.calendars.length > 1 && esc(cal.name)]].filter(x => x[1]);
@@ -188,13 +190,17 @@ async function drop(e, rid = "") {
 const dlg = $("#evdlg"), el = dlg.elements, here = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const TEXT = ["summary", "location", "notes", "guests", "link"], PRESETS = ["", "FREQ=DAILY", "FREQ=WEEKLY", "FREQ=WEEKLY;INTERVAL=2", "FREQ=MONTHLY", "FREQ=YEARLY"];
 const ALERTS = [0, -5, -10, -15, -30, -60, -120, -1440, -2880, -10080], DAY_ALERTS = [540, -900, -2340, -9540]; // a whole day's are at nine
+const LEAVING = ["go0", "go-5", "go-10", "go-15", "go-30", "go-60"]; // counted from when you have to leave, when there's a way to go
 let editing = null, was = {}, long = 0, from0 = ""; // long, from0: how long it is and the day it starts, as last seen
 let rule = null, alerts = [], files = []; // rule: a custom one's parts; files: those it has (with a key), and new ones
+let spots = {}, going = null; // location and from as { text, at }, once they're on the map; going: the way being worked out
 const allDay = () => el.start.type == "date", length = () => el.end.valueAsNumber - el.start.valueAsNumber;
 const status = (t, err) => { const s = dlg.querySelector("[role=status]"); s.textContent = t; s.className = "grow" + (err ? " err" : ""); };
 const typedRule = () => ({ ...rule, every: Number(el.every.value) || 1, freq: el.freq.value, nth: el.nth.value, on: el.on.value });
 const repeat = () => (el.repeat.value == "custom" ? repeatRule(typedRule()) : el.repeat.value);
-const values = () => ({ ...Object.fromEntries([...TEXT, "start", "end", "zone", "until"].map(f => [f, el[f].value])), days: allDay(), repeat: repeat(), alerts, travel: Number(el.travel.value), free: !!el.free.value, files: files.map(f => f.key || "") });
+const way = () => (allDay() ? 0 : Number(el.travel.value) || 0);
+const values = () => ({ ...Object.fromEntries([...TEXT, "start", "end", "zone", "until"].map(f => [f, el[f].value])), days: allDay(), repeat: repeat(), alerts: way() ? alerts : alerts.map(minutesOf),
+  place: spots.location?.at || "", from: mapped() ? { ...spots.from, by: el.by.value } : null, travel: way(), free: !!el.free.value, files: files.map(f => f.key || "") });
 const touched = () => { const now = values(); return Object.keys(now).filter(k => JSON.stringify(now[k]) != JSON.stringify(was[k])); };
 export const typing = () => !dlg.hidden && touched().length > 0; // app.js: a click beside the form doesn't lose it
 // A list to choose from, with what's chosen in it even when it isn't one of the usual ones.
@@ -206,7 +212,7 @@ const wall = (t, zone) => new Date(t).toLocaleString("sv", { timeZone: zone }).s
 const known = zone => { try { return zone && wall(0, zone) && zone; } catch { return ""; } };
 function asDays(days) {
   for (const x of [el.start, el.end]) x.type = days ? "date" : "datetime-local"; // and their values are gone
-  el.allday.setAttribute("aria-pressed", days); $("#evzone").hidden = days;
+  el.allday.setAttribute("aria-pressed", days); $("#evzone").hidden = $("#evtravel").hidden = days;
 }
 // at: when a new one starts, if not at the next full hour (today) or at nine (another day).
 export async function editEvent(e = {}, at) {
@@ -220,11 +226,13 @@ export async function editEvent(e = {}, at) {
   long = length(); from0 = el.start.value.slice(0, 10);
   el.all.value = ""; el.until.value = e.until || ""; el.free.value = e.free ? "1" : "";
   choose(el.zone, Intl.supportedValuesOf("timeZone"), z => z.replace(/_/g, " "), zone);
-  choose(el.travel, [0, 5, 15, 30, 60, 90, 120], m => (m ? amount(m) : "None"), e.travel || 0);
+  const from = e.from || store.get("from") || data?.list.find(x => x.from)?.from; // as the last time
+  spots = { location: e.place && { text: e.location, at: e.place }, from }; el.location.value = flat(e.location); el.from.value = flat(from?.text); el.by.value = from?.by || "car";
+  drawTravel(e.travel || 0);
   const now = repeatPlain(e.repeat || "", from0);
   choose(el.repeat, [...PRESETS, now, "custom"], r => (r == "custom" ? "Custom…" : r ? repeatText(r) : "Never"), now);
-  drawRepeat(); drawAlerts(); drawFiles(); was = values();
-  dlg.classList.toggle("full", zone != here || !!(e.travel || e.free || e.link || e.files?.length));
+  drawRepeat(); drawFiles(); was = values();
+  dlg.classList.toggle("full", zone != here || !!((e.travel && !e.place) || e.free || e.link || e.files?.length));
   status(e.mine && e.people?.length ? "Everyone invited may hear of the change." : "");
   $("#evall").hidden = !e.rid; $("#evcal").hidden = true; offers();
   dlg.hidden = false; dlg.scrollTop = 0; cover(true); menu.back = document.activeElement;
@@ -268,13 +276,49 @@ $("#evpicks").onclick = e => {
   const on = $$("#evpicks [aria-pressed=true]").map(x => x.value); if (on.length) rule[b.dataset.set] = on; else b.setAttribute("aria-pressed", true); // one stays
 };
 
+// Where it is, and where you set out from: places on the map, found as you type. Then the way works itself out, and an
+// alert can say when to leave. What isn't on the map stays as you typed it.
+const flat = (text = "") => text.replace(/\n/g, ", "); // name and address, on one line
+const mapped = () => spots.location && spots.from && !allDay();
+function drawTravel(m) {
+  $("#evfrom").hidden = !spots.location || allDay(); $("#evtravel").classList.toggle("rare", !spots.location);
+  choose(el.travel, [0, ...(mapped() ? ["map"] : []), ...[...new Set([5, 15, 30, 60, 90, 120, m || 5])].sort((a, b) => a - b)], x => (x == "map" ? "By the map" : x ? amount(x) : "None"), m);
+  drawAlerts();
+}
+async function findWay() {
+  const { location, from } = spots, by = el.by.value, same = () => spots.location == location && spots.from == from && el.by.value == by;
+  store.set("from", { ...from, by }); status("Working out the way…");
+  try {
+    const { minutes } = await api(`/api/calendar/way?${q$({ from: from.at, to: location.at, by })}`); if (!same()) return;
+    drawTravel(Math.max(5, Math.ceil(minutes / 5) * 5)); status(`${minutes} min without traffic`);
+  } catch (err) { if (same()) { drawTravel(0); status(`${err.message}. Choose how long it takes.`, true); } }
+}
+const go = () => { going = mapped() ? findWay() : status(""); };
+for (const [f, other] of [["location", "from"], ["from", "location"]]) {
+  const put = spot => { spots[f] = spot; drawTravel(0); go(); };
+  suggestIn(el[f], {
+    at: f == "from" ? 0 : -1, foot: "<p>© OpenStreetMap</p>",
+    async look(input) {
+      const q = input.value.trim(); await new Promise(ok => setTimeout(ok, 300)); // not at each letter
+      if (input.value.trim() != q || q.length < 3) return [];
+      const [lat, lon] = (spots[other]?.at || "").split(",").map(x => Number(x).toFixed(1)); // those around first, by ten kilometres or so
+      try { return placesIn((await (await fetch(`https://photon.komoot.io/api/?${q$({ q, limit: 6, ...(lon && { lat, lon }) })}`, { signal: AbortSignal.timeout(8000) })).json()).features); }
+      catch { status("Can't reach the map", true); return []; }
+    },
+    pick({ name, address, at }) { const text = [name, address].filter(Boolean).join("\n"); el[f].value = flat(text); put({ text, at }); },
+  });
+  el[f].addEventListener("input", () => { if (spots[f] && el[f].value != flat(spots[f].text)) put(null); }); // another place now
+}
+el.by.onchange = go;
+el.travel.onchange = () => (el.travel.value == "map" ? go() : drawTravel(Number(el.travel.value)));
+
 function drawAlerts(focus) {
-  const days = allDay(), box = $("#evalerts"), list = days ? DAY_ALERTS : ALERTS;
+  const days = allDay(), box = $("#evalerts"), list = days ? DAY_ALERTS : [...(el.travel.value == "0" ? [] : LEAVING), ...ALERTS];
   box.innerHTML = Array.from({ length: Math.max(alerts.length, Math.min(2, alerts.length + 1)) }, (_, i) => `<label><span>${["Alert", "Second"][i] || ""}</span><select aria-label="Alert ${i + 1}"></select></label>`).join("");
   box.querySelectorAll("select").forEach((x, i) => { choose(x, ["", ...list], m => (m === "" ? "None" : alertText(m, days)), alerts[i] ?? ""); if (i == focus) x.focus(); });
 }
 $("#evalerts").onchange = e => {
-  const all = $$("#evalerts select"); alerts = [...new Set(all.map(x => x.value).filter(Boolean).map(Number))]; drawAlerts(all.indexOf(e.target));
+  const all = $$("#evalerts select"); alerts = [...new Set(all.map(x => x.value).filter(Boolean).map(v => (isNaN(v) ? v : Number(v))))]; drawAlerts(all.indexOf(e.target));
 };
 function drawFiles() {
   $("#evkept").innerHTML = files.map(({ name }, i) => `<span class="chip" title="${esc(name)}">${fileName(name)}<button type="button" value="${i}" aria-label="Remove ${esc(name)}" title="Remove">×</button></span>`).join("");
@@ -289,7 +333,7 @@ el.allday.onclick = () => {
   const days = !allDay(), [a, b] = [el.start, el.end].map(x => x.value.slice(0, 10)); if (!a || !b) return;
   asDays(days);
   el.start.value = days ? a : `${a}T09:00`; el.end.value = days ? b : `${b}T10:00`;
-  long = length(); alerts = [...new Set(alerts.map(m => alertFor(m, days)))]; drawAlerts();
+  long = length(); alerts = [...new Set(alerts.map(m => alertFor(m, days)))]; drawTravel(way()); if (spots.location) go();
 };
 // It keeps its length as you move the start, and repeats on the new day if it was on the old one's.
 el.start.onchange = () => {
@@ -304,12 +348,15 @@ dlg.onsubmit = async ev => {
   ev.preventDefault();
   const e = editing, save = dlg.querySelector(".send"), a = acct; if (save.disabled) return;
   if (length() < 0) return status("It ends before it starts", true);
+  await going;
   const now = values(), keys = touched(), is = (...k) => !e.id || k.some(x => keys.includes(x)), all = !!el.all.value, repeats = !e.rid || all;
   const timed = is("start", "end", "days", "zone") || (repeats && is("repeat")), body = { id: e.id, rid: e.rid, all, cal: el.cal.value };
-  for (const k of [...TEXT, "alerts", "travel", "free", "files"]) if (is(k)) body[k] = now[k];
+  for (const k of [...TEXT, "alerts", "free", "files"]) if (is(k)) body[k] = now[k];
   if (timed) Object.assign(body, { zone: now.zone, start: { at: now.start }, end: { at: now.days ? addDays(now.end, 1) : now.end } }); // a day's end is the day after
   if (repeats && (is("repeat", "until") || (timed && repeatParts(now.repeat)))) Object.assign(body, { repeat: now.repeat, until: now.until });
   const news = files.filter(f => !f.key); body.files &&= body.files.filter(Boolean);
+  if (is("location", "place")) Object.assign(body, { location: spots.location?.text || now.location, place: now.place });
+  if (is("travel", "from")) Object.assign(body, { travel: now.travel, from: now.from });
   save.disabled = true; status("Saving…");
   try {
     const r = await api("/api/calendar/save", body); let failed = "";

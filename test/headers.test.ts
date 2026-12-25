@@ -8,7 +8,7 @@ const page = new Map(headersFor(rules, "/"));
 test("the page gets a strict policy: its own scripts and Cloudflare's analytics, nothing inline", () => {
   const csp = page.get("Content-Security-Policy")!;
   expect(csp).toContain("script-src 'self' https://static.cloudflareinsights.com;");
-  expect(csp).toContain("connect-src 'self';"); // automatic Web Analytics reports to /cdn-cgi/rum on this domain
+  expect(csp).toContain("connect-src 'self' https://photon.komoot.io;"); // places for an event; automatic Web Analytics reports to /cdn-cgi/rum on this domain
   expect(csp).not.toMatch(/script-src[^;]*'unsafe-inline'/);
   expect(page.get("X-Frame-Options")).toBe("DENY");
   expect(page.get("Cache-Control")).toBe("no-cache");

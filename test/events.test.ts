@@ -102,6 +102,25 @@ describe("the rest of the form", () => {
     for (const s of ["ACTION:NONE", "RELATED=END", "X-MINE:kept", "URL:message://x", "X-THEIRS:1"]) expect(String(vcal)).toContain(s);
   });
 
+  test("a place on the map, the way there, and alerts that count from when you leave, as Apple writes them", () => {
+    const HOME = { text: "Złota 44\n00-120 Warszawa, Polska", at: "52.2309,21.0025", by: "car" }, text = (v: unknown) => String(v).replace(/\r\n /g, "");
+    let vcal = made({ ...E, location: "Pałac Kultury\nPlac Defilad 1, 00-901 Warszawa", place: "52.2318,21.006", from: HOME, travel: 25, alerts: ["go-10", "go0", 0] });
+    expect(all(vcal)[0]).toMatchObject({ location: "Pałac Kultury\nPlac Defilad 1, 00-901 Warszawa", place: "52.2318,21.006", from: HOME, travel: 25, alerts: [0, "go0", "go-10"] });
+    for (const s of ["LOCATION:Pałac Kultury\\nPlac Defilad 1\\, 00-901 Warszawa", 'X-APPLE-STRUCTURED-LOCATION;X-ADDRESS="Plac Defilad 1, 00-901 Warszawa";X-APPLE-RADIUS=100;X-TITLE=Pałac Kultury;VALUE=URI:geo:52.2318,21.006',
+      "X-APPLE-TRAVEL-START;ROUTING=CAR;X-ADDRESS=\"00-120 Warszawa, Polska\"", "TRIGGER;X-APPLE-RELATED-TRAVEL=-PT10M:-PT35M", "TRIGGER;X-APPLE-RELATED-TRAVEL=PT0S:-PT25M", "X-APPLE-TRAVEL-ADVISORY-BEHAVIOR:AUTOMATIC"]) expect(text(vcal)).toContain(s);
+    vcal = change(vcal, { travel: 40, from: { ...HOME, by: "foot" } }); // the way takes longer: they ring earlier
+    expect(all(vcal)[0]).toMatchObject({ travel: 40, from: { by: "foot" }, alerts: [0, "go0", "go-10"] }); expect(text(vcal)).toContain("X-APPLE-RELATED-TRAVEL=-PT10M:-PT50M"); expect(text(vcal).match(/BEGIN:VALARM/g)!.length).toBe(3);
+    vcal = change(vcal, { travel: 0, from: null }); expect(all(vcal)[0]).toMatchObject({ travel: 0, from: null }); expect(all(vcal)[0].alerts.sort()).toEqual([-10, 0, 0]); expect(text(vcal)).not.toMatch(/RELATED-TRAVEL|TRAVEL-START/);
+    vcal = change(vcal, { location: "At home", place: "" }); expect(all(vcal)[0]).toMatchObject({ location: "At home", place: "" }); expect(text(vcal)).not.toContain("STRUCTURED");
+    for (const e of [{ location: "x", place: "1,2;X=3" }, { alerts: ["gone"] }, { travel: 5, from: { text: "x", at: "here", by: "car" } }]) expect(why(() => made({ ...E, ...e }))).toMatch(/^400 Pick/);
+  });
+
+  test("the same, from an iPhone", () => {
+    const more = ["LOCATION:My Title\\nMy Address", "X-APPLE-STRUCTURED-LOCATION;VALUE=URI;X-ADDRESS=My Address;X-APPLE-RADIUS=40;X-TITLE=My Title:geo:52.063921,5.128511", "X-APPLE-TRAVEL-DURATION;VALUE=DURATION:PT15M",
+      'X-APPLE-TRAVEL-START;ROUTING=TRANSIT;VALUE=URI;X-ADDRESS="1 Road\\\\n2 Town";X-TITLE=Home:geo:52.1,5.1', "BEGIN:VALARM", "TRIGGER;X-APPLE-RELATED-TRAVEL=-PT30M:-PT45M", "ACTION:AUDIO", "END:VALARM", "END:VEVENT"].join("\r\n");
+    expect(all(parse(String(made(E)).replace("END:VEVENT", more)))[0]).toMatchObject({ location: "My Title\nMy Address", place: "52.063921,5.128511", travel: 15, alerts: ["go-30"], from: { at: "52.1,5.1", by: "" } });
+  });
+
   test("guests: asked in your name, kept as they answered, and with the last one gone it's yours alone", () => {
     let vcal = made({ ...E, guests: '"Ellis, Nora" <nora@example.com>, ben@example.com, Sam <sam@icloud.com>' });
     expect(all(vcal)[0]).toMatchObject({ mine: true, edit: true, organizer: "", people: [{ name: "Ellis, Nora", address: "nora@example.com", status: "needs-action" }, { name: "ben@example.com", address: "ben@example.com", status: "needs-action" }] });

@@ -1,8 +1,8 @@
 // The sample mailbox on the home page: this site's mailbox page at /demo, talking to a pretend server that lives in
 // this file. The page itself (app.js, compose.js) runs as it is; what it talks to is replaced before it starts:
-// fetch for /api/*, the live WebSocket, localStorage and IndexedDB (so the real mailbox's copies on this site are
-// never read or touched), history (so the frame adds no steps to the home page's back button), notifications and the
-// service worker. Nothing leaves the browser and nothing is kept: a reload starts the sample afresh.
+// fetch for /api/* and for places on the map, the live WebSocket, localStorage and IndexedDB (so the real mailbox's
+// copies on this site are never read or touched), history (so the frame adds no steps to the home page's back button),
+// notifications and the service worker. Nothing leaves the browser and nothing is kept: a reload starts the sample afresh.
 import { addDays, dayAt, dayKey, KINDS, repeatParts, weekdayOf } from "./lib.js";
 import { paint } from "./landing/paint.js";
 
@@ -243,8 +243,13 @@ const until = new Map([[council.mid, morning(((8 - new Date().getDay()) % 7) || 
 
 // ---- the calendar: Sam's, and the studio's ----
 const CALENDARS = [{ id: "/sam/", name: "Sam", write: true }, { id: "/studio/", name: "Studio", write: true }];
+// A small town by the sea, for places found as you type.
+const PLACES = [["Mabel's", "3 Harbour Street", 50.8201, -0.1372], ["Quay Dental", "14 Quay Road", 50.8312, -0.1604], ["The mill", "Mill Lane 2", 50.8644, -0.0921], ["Studio, second floor", "27 Harbour Street", 50.8209, -0.1391],
+  ["Central station", "Station Square", 50.829, -0.1411], ["Botanic garden", "88 Park Avenue", 50.8433, -0.1702], ["5 Fern Close", "", 50.8267, -0.1523]].map(([name, address, lat, lon]) => ({ location: [name, address].filter(Boolean).join("\n"), place: `${lat},${lon}`, name, address }));
+const photon = q => ({ features: PLACES.filter(x => x.location.toLowerCase().includes(q.toLowerCase())).map(x => ({ properties: { name: x.name, street: x.address }, geometry: { coordinates: x.place.split(",").map(Number).reverse() } })) });
+const HOME = { text: PLACES[6].location, at: PLACES[6].place, by: "car" };
 const next7 = weekday => ((weekday + 7 - new Date().getDay()) % 7) || 7; // days until the next one, never today
-const event = (cal, summary, start, end, more = {}) => ({ id: `${cal}${newMid()}`, cal, summary, location: "", notes: "", link: "", start, end, zone: "", repeat: "", until: "", skip: [], alerts: [], travel: 0, free: false, files: [], people: [], organizer: "", ...more });
+const event = (cal, summary, start, end, more = {}) => ({ id: `${cal}${newMid()}`, cal, summary, location: "", notes: "", link: "", start, end, zone: "", place: "", from: null, repeat: "", until: "", skip: [], alerts: [], travel: 0, free: false, files: [], people: [], organizer: "", ...more });
 const hour = (days, h, minutes, long) => { const t = morning(days, h) + minutes * MIN; return [{ at: new Date(t).toISOString(), tz: "", allDay: false }, { at: new Date(t + long * MIN).toISOString(), tz: "", allDay: false }]; };
 const whole = (days, n = 1) => [days, days + n].map(d => ({ at: local(morning(d)).slice(0, 10), tz: "", allDay: true }));
 let events = [
@@ -255,7 +260,7 @@ let events = [
   event("/studio/", "Proofs back to the printer", ...hour(0, 16, 0, 30), { notes: "Page eight: check the shadows in the harbour photo." }),
   event("/studio/", "Last pass on the layout", ...hour(0, 10, 30, 90), { location: "Studio, second floor" }),
   event("/studio/", "Call with Leo", ...hour(0, 11, 0, 45), { notes: "The invoice, and what comes after the November pieces." }),
-  event("/sam/", "Dentist", ...hour(-1, 8, 30, 45), { travel: 30, alerts: [-60] }),
+  event("/sam/", "Dentist", ...hour(-1, 8, 30, 45), { ...PLACES[1], from: HOME, travel: 15, alerts: ["go-10"] }),
   event("/studio/", "Paper samples", ...hour(-2, 13, 0, 60), { location: "At the mill" }),
   event("/sam/", "Oskar comes for the bike", ...hour(2, 17, 30, 30)),
   event("/sam/", "Lisbon", ...whole(next7(5) + 7, 4), { notes: "The boarding pass is in the Archive: “Your trip to Lisbon”." }),
@@ -292,6 +297,10 @@ function between(from, to) {
 const instant = (at, zone) => { const t = Date.parse(`${at}Z`), ahead = x => Date.parse(`${new Date(x).toLocaleString("sv", { timeZone: zone }).replace(" ", "T")}Z`) - x; return new Date(t - ahead(t - ahead(t))).toISOString(); };
 function calendarRoute(path, p, b) {
   if (!path) return { calendars: CALENDARS, guests: true, files: true, list: between(+new Date(p.get("from")), +new Date(p.get("to"))) };
+  if (path == "/way") {
+    const [[a, x], [c, y]] = ["from", "to"].map(k => p.get(k).split(",").map(Number)), km = 1.3 * Math.hypot((a - c) * 111, (x - y) * 70);
+    return { minutes: Math.ceil(km / { car: 30, bike: 15, foot: 5 }[p.get("by")] * 60) };
+  }
   if (path == "/attach") { events.find(e => e.id == p.get("id")).files.push({ key: newMid(), name: b.get("file").name, link: URL.createObjectURL(b.get("file")) }); return { ok: true }; }
   const was = JSON.stringify(events), old = events.find(e => e.id == b.id);
   if (path == "/restore") { events = JSON.parse(b.was); return { ok: true }; }
@@ -570,10 +579,11 @@ async function route(url, init) {
 const realFetch = window.fetch.bind(window);
 window.fetch = async (input, init = {}) => {
   const url = new URL(typeof input == "string" ? input : input.url, location.href);
-  if (url.origin != location.origin || !url.pathname.startsWith("/api/")) return realFetch(input, init);
+  const places = url.hostname == "photon.komoot.io";
+  if (!places && (url.origin != location.origin || !url.pathname.startsWith("/api/"))) return realFetch(input, init);
   await wait(30 + Math.random() * 60); // about as quick as minimail on a good day
   let status = 200, out;
-  try { out = await route(url, init); } catch (e) { status = e.status || 500; out = { error: e.message }; }
+  try { out = places ? photon(url.searchParams.get("q")) : await route(url, init); } catch (e) { status = e.status || 500; out = { error: e.message }; }
   return new Response(JSON.stringify(out ?? {}), { status, headers: { "Content-Type": "application/json" } });
 };
 
