@@ -252,6 +252,7 @@ iframe { position: absolute; top: 0; left: 0; display: block; width: 100%; borde
 .invite b { display: block; font-weight: 600; }
 .invite .when { color: var(--muted); font-size: 13px; }
 .invite .iacts { display: flex; align-items: center; gap: 18px; margin-top: 8px; }
+body:not(.cal) .iacts [data-day] { display: none; }
 .invite .iacts button { min-height: var(--tap); color: var(--text); }
 .invite .iacts span { color: var(--dim); font-size: 13px; }
 .atts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 18px; }

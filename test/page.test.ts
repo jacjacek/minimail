@@ -61,6 +61,10 @@ describe("dates", () => {
     const span = eventSpan({ start: { at: "2026-12-01T09:00:00", tz: "", allDay: false }, end: { at: "2026-12-01T10:00:00", tz: "", allDay: false } });
     expect(span).toEndWith("09:00–10:00");
     expect(span).not.toContain("Invalid");
+    // The end gets a date when it's on another day here, not in Greenwich.
+    const span2 = (from: Date, to: Date) => eventSpan({ start: { at: from.toISOString() }, end: { at: to.toISOString() } });
+    for (const h of [0, 1, 12, 22]) expect(span2(new Date(2026, 11, 1, h, 15), new Date(2026, 11, 1, h + 1, 45))).toEndWith(`${String(h).padStart(2, "0")}:15–${String(h + 1).padStart(2, "0")}:45`);
+    for (const h of [18, 23]) expect(span2(new Date(2026, 11, 1, h, 30), new Date(2026, 11, 2, 0, 30))).toEndWith("2 grudnia, 00:30");
     expect(eventTime({ at: "2026-12-01", tz: "", allDay: true })).not.toContain(":");
     expect(eventTime({ at: "2026-12-01T09:00:00", tz: "America/New_York", allDay: false }, true, "Europe/Warsaw")).toBe("09:00 (America/New_York)");
   });

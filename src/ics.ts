@@ -1,4 +1,6 @@
 // Calendar invitations (.ics): read the event, and write the reply that accepts or declines it (iTIP, RFC 5546).
+import ICAL from "ical.js";
+
 type Prop = { name: string; params: Record<string, string>; value: string; raw: string };
 export type When = { at: string; tz: string; allDay: boolean };
 
@@ -36,21 +38,41 @@ function read(ics: string) {
 }
 const text = (v = "") => v.replace(/\\n/gi, "\n").replace(/\\([,;\\])/g, "$1");
 const addr = (v = "") => v.replace(/^mailto:/i, "").trim();
-function when(p?: Prop): When | undefined {
+// ---- time zones ----
+const zones = new Map<string, ICAL.Timezone>(); // by how they're written: each file brings its own copy, and working one out takes longer than reading the rest
+const YEARLY = /^(?=.*FREQ=YEARLY)(?=.*BYMONTH=\d+(;|$))((FREQ=YEARLY|BYMONTH=\d+|(BYDAY|BYMONTHDAY|UNTIL|WKST)=[-+\w,]+)(;|$))+$/;
+/** The zone of that name as a file writes it. Not one with rules clocks don't have: whoever sent the file could say every
+ *  second since 1601, and that would take forever. */
+export function zoneIn(vcal: ICAL.Component, id: string) {
+  const z = vcal.getAllSubcomponents("vtimezone").find(z => z.getFirstPropertyValue("tzid") == id), k = String(z ?? ""), parts = z?.getAllSubcomponents() || [];
+  if (!parts.length || k.length > 20_000 || !parts.every(c => c.getAllProperties("rrule").every(r => YEARLY.test(String(r.getFirstValue()))))) return;
+  if (!zones.has(k)) zones.set(k, new ICAL.Timezone(z));
+  return zones.get(k);
+}
+// The moment it's this time in a zone: by the rules in the file (Outlook has zones of its own), or by the zone's name.
+function moment(at: string, id: string, tz: string[]) {
+  try {
+    const zone = tz.length ? zoneIn(ICAL.Component.fromString(["BEGIN:VCALENDAR", ...tz, "END:VCALENDAR"].join("\r\n")), id) : undefined;
+    if (zone) { const t = ICAL.Time.fromString(at, undefined as any); t.zone = zone; return t.toJSDate().toISOString(); }
+    const utc = Date.parse(`${at}Z`), ahead = (t: number) => Date.parse(`${new Date(t).toLocaleString("sv", { timeZone: id }).replace(" ", "T")}Z`) - t;
+    return new Date(utc - ahead(utc - ahead(utc))).toISOString();
+  } catch { return at; } // nobody can tell: as it's written, and the page says in which zone
+}
+function when(tz: string[], p?: Prop): When | undefined {
   const m = p?.value.trim().match(/^(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d)(\d\d)(Z)?)?$/);
   if (!m) return;
-  const allDay = !m[4];
-  return { at: `${m[1]}-${m[2]}-${m[3]}${allDay ? "" : `T${m[4]}:${m[5]}:${m[6]}${m[7] ? "Z" : ""}`}`, tz: p!.params.TZID || "", allDay };
+  const allDay = !m[4], id = p!.params.TZID || "", at = `${m[1]}-${m[2]}-${m[3]}${allDay ? "" : `T${m[4]}:${m[5]}:${m[6]}${m[7] || ""}`}`;
+  return { at: id && !allDay && !m[7] ? moment(at, id, tz) : at, tz: id, allDay };
 }
 
 export function readInvite(ics: string) {
-  const { method, event } = read(ics);
+  const { method, event, tz } = read(ics);
   if (!event.length) return;
   const get = (n: string) => event.find(p => p.name == n);
   const org = get("ORGANIZER");
   return {
     method, uid: get("UID")?.value || "", summary: text(get("SUMMARY")?.value), location: text(get("LOCATION")?.value),
-    start: when(get("DTSTART")), end: when(get("DTEND")),
+    start: when(tz, get("DTSTART")), end: when(tz, get("DTEND")),
     organizer: org ? { name: org.params.CN || "", address: addr(org.value) } : undefined,
     attendees: event.filter(p => p.name == "ATTENDEE").map(p => ({ name: p.params.CN || "", address: addr(p.value), status: p.params.PARTSTAT || "" })),
   };
