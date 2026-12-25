@@ -154,7 +154,7 @@ svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width:
 :is(.month, .dnames) i { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; font-size: 14px; font-style: normal; font-variant-numeric: tabular-nums; line-height: 1; transition: background 140ms; }
 .month .in i { background: var(--surface); } /* the days shown beside it */
 @media (hover: hover) { .month button:not(.on, .now):hover i { background: var(--surface); } }
-:is(.month, .dnames) .on i { background: var(--surface2); }
+:is(.month, .dnames) .on i, #evpicks [aria-pressed=true] { background: color-mix(in srgb, var(--text) 34%, var(--bg)); color: var(--text); font-weight: 600; }
 :is(.month, .dnames) .now i { background: var(--text); color: var(--bg); font-weight: 600; }
 /* the days, side by side: a strip each, with what's on where it is by the clock */
 .spans { display: flex; gap: 2px; }
@@ -261,7 +261,7 @@ body:not(.cal) .iacts [data-day] { display: none; }
 @media (hover: hover) { .chip:hover { background: var(--surface2); } }
 /* every attachment the same width; a long name gives way in the middle (the whole of it on hover) */
 .atts .chip:not(.err) { width: min(240px, 100%); }
-.chip .nm { display: flex; flex: 1; min-width: 0; white-space: nowrap; }
+.chip .nm { display: flex; flex: 1; min-width: 0; white-space: pre; }
 .chip .nm > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .chip .nm > :last-child { flex-shrink: 0; }
 .chip .sz { color: var(--dim); white-space: nowrap; }
@@ -290,7 +290,7 @@ body:not(.cal) .iacts [data-day] { display: none; }
 .send { height: 36px; padding: 0 18px; border-radius: 999px; background: var(--text); color: var(--bg) !important; font-weight: 600; flex-shrink: 0; }
 @media (hover: hover) { .send:hover { opacity: .88; } }
 #status { font-size: 13px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#sugg { position: fixed; z-index: 12; max-height: 240px; overflow-y: auto; padding: 4px; border-radius: var(--r); background: var(--popup); box-shadow: var(--shadow); }
+#sugg { position: fixed; z-index: 27; max-height: 240px; overflow-y: auto; padding: 4px; border-radius: var(--r); background: var(--popup); box-shadow: var(--shadow); }
 #sugg button { display: block; width: 100%; text-align: left; padding: 6px 10px; border-radius: 6px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #sugg button.on { background: var(--surface); }
 #sugg small { color: var(--dim); margin-left: 6px; }
@@ -362,7 +362,8 @@ body:not(.cal) .iacts [data-day] { display: none; }
 .fields [name=summary] { font-size: 16px; font-weight: 600; }
 .fields label { display: flex; align-items: center; gap: 12px; padding-left: 12px; }
 .fields label span { width: 56px; flex-shrink: 0; color: var(--dim); font-size: 13px; }
-.fields label :is(input:not([type=checkbox]), select) { flex: 1; min-width: 0; height: 38px; padding: 0 12px; border-radius: var(--r); background: var(--surface); appearance: none; -webkit-appearance: none; text-align: left; }
+.fields label :where(input:not([type=checkbox]), select) { flex: 1; min-width: 0; height: 38px; padding: 0 12px; border-radius: var(--r); background: var(--surface); appearance: none; -webkit-appearance: none; text-align: left; }
+.fields label select { padding-right: 30px; text-overflow: ellipsis; background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='m1 1 4 4 4-4' fill='none' stroke='%23888' stroke-width='1.5'/%3E%3C/svg%3E") right 13px center / 10px no-repeat; }
 .fields textarea { height: 84px; flex-shrink: 0; resize: vertical; }
 .fields footer { position: sticky; bottom: -8px; display: flex; align-items: center; gap: 18px; margin-bottom: -8px; padding: 6px 4px 10px 12px; background: var(--popup); } /* in sight above a phone's keyboard, too */
 .fields footer button:not(.send) { min-height: var(--tap); white-space: nowrap; }
@@ -370,6 +371,18 @@ body:not(.cal) .iacts [data-day] { display: none; }
 .fields .grow { color: var(--dim); font-size: 13px; line-height: 1.35; }
 .fields .send:disabled { opacity: .5; cursor: default; }
 .fields h2 { margin: 6px 12px 4px; font-size: 15px; }
+#evdlg > * { flex-shrink: 0; }
+#evdlg > div { display: flex; flex-direction: column; gap: 6px; }
+#evdlg [name=every] { flex: 0 1 64px; }
+#evdlg:not(.full) .rare, #evdlg.full [name=more] { display: none; }
+#evdlg [name=more] { align-self: flex-start; min-height: var(--tap); margin-left: 80px; color: var(--muted); }
+#evpicks { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin-left: 80px; }
+#evpicks button { min-height: max(32px, var(--tap)); border-radius: var(--r); font-size: 13px; }
+#evpicks:has([data-set=months]) { grid-template-columns: repeat(6, 1fr); }
+#evdlg #evfiles { flex-flow: row wrap; align-items: center; gap: 6px 14px; padding-left: 12px; }
+#evkept { display: contents; }
+#evfiles .vh { height: 1px; padding: 0; }
+#evfiles label { position: relative; padding: 0; min-height: max(30px, var(--tap)); cursor: pointer; }
 #accdlg h2:not(:first-child) { margin-top: 16px; }
 #alist > div:not(.ask) { display: flex; align-items: center; gap: 16px; min-height: max(30px, var(--tap)); padding: 0 12px; }
 #alist span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -382,9 +395,7 @@ body:not(.cal) .iacts [data-day] { display: none; }
 #ahint { margin: 2px 12px 0 80px; color: var(--dim); font-size: 13px; line-height: 1.4; }
 #ahint a { color: var(--text); text-decoration: underline; }
 .secret:not(:placeholder-shown) { -webkit-text-security: disc; }
-#ruledlg .pick { position: relative; margin-top: 10px; }
-#ruledlg .pick::after { content: ""; position: absolute; right: 16px; top: 50%; width: 6px; height: 6px; margin-top: -5px; border: solid var(--dim); border-width: 0 1.5px 1.5px 0; rotate: 45deg; pointer-events: none; }
-#ruledlg .pick select { padding-right: 32px; text-overflow: ellipsis; }
+#ruledlg .pick { margin-top: 10px; }
 #ruledlg .check { gap: 10px; min-height: max(30px, var(--tap)); cursor: pointer; }
 #ruledlg .check span { width: auto; color: var(--text); font-size: 14px; }
 #ruledlg [type=checkbox] { width: 16px; height: 16px; margin: 0; flex-shrink: 0; accent-color: var(--text); }
@@ -609,11 +620,27 @@ body:not(.cal) .iacts [data-day] { display: none; }
 <div id="sigdlg" class="dialog" role="dialog" aria-label="Signature" hidden><textarea placeholder="Your signature, added below new messages and replies"></textarea><footer><button data-cmd="sigcancel">Cancel</button><button class="send" data-cmd="sigsave">Save</button></footer></div>
 <form id="evdlg" class="dialog fields" role="dialog" aria-label="Event" hidden>
   <input name="summary" placeholder="New event" aria-label="Title" autocomplete="off" required>
+  <label id="evall"><span>Change</span><select name="all"><option value="">Only this one</option><option value="1">All of them</option></select></label>
   <label><span>Starts</span><input name="start" type="datetime-local" required></label>
   <label><span>Ends</span><input name="end" type="datetime-local" required></label>
+  <label id="evrep"><span>Repeat</span><select name="repeat"></select></label>
+  <div id="evrule">
+    <label><span>Every</span><input name="every" type="number" min="1" max="99" value="1" aria-label="Every how many"><select name="freq" aria-label="Unit"></select></label>
+    <label id="evnth"><span>On</span><select name="nth" aria-label="Which"></select><select name="on" aria-label="Day"></select></label>
+    <div id="evpicks"></div>
+  </div>
+  <label id="evuntil"><span>Until</span><input name="until" type="date"></label>
   <label><span>Where</span><input name="location" autocomplete="off"></label>
+  <label id="evguests"><span>Invite</span><input name="guests" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <div id="evalerts"></div>
   <label id="evcal" hidden><span>Calendar</span><select name="cal"></select></label>
+  <label class="rare" id="evzone"><span>Zone</span><select name="zone"></select></label>
+  <label class="rare"><span>Travel</span><select name="travel"></select></label>
+  <label class="rare"><span>Show as</span><select name="free"><option value="">Busy</option><option value="1">Free</option></select></label>
+  <label class="rare"><span>Link</span><input name="link" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <div class="rare" id="evfiles"><span id="evkept"></span><label class="btn">Attach<input type="file" name="files" class="vh" multiple></label></div>
   <textarea name="notes" placeholder="Notes" aria-label="Notes"></textarea>
+  <button type="button" name="more">More options</button>
   <footer><button type="button" name="allday" aria-pressed="false">All day</button><span class="grow" role="status"></span><button type="button" data-cmd="sigcancel">Cancel</button><button class="send">Save</button></footer>
 </form>
 <form id="ruledlg" class="dialog fields" role="dialog" aria-labelledby="rtitle" hidden>

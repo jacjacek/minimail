@@ -188,8 +188,7 @@ function take(i) {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 function closeSugg() { $("#sugg").hidden = true; sugg.input = null; }
-for (const name of ["to", "cc", "bcc"]) {
-  const input = form[name];
+export function suggestIn(input) {
   input.addEventListener("focus", loadContacts);
   input.addEventListener("input", e => { if (e.isTrusted) suggest(input); });
   input.addEventListener("blur", () => setTimeout(() => sugg.input === input && document.activeElement !== input && closeSugg(), 150));
@@ -203,6 +202,7 @@ for (const name of ["to", "cc", "bcc"]) {
     if (e.key == "Escape") { e.stopPropagation(); closeSugg(); }
   });
 }
+for (const name of ["to", "cc", "bcc"]) suggestIn(form[name]);
 $("#sugg").onpointerdown = e => e.preventDefault(); // keep the focus in the field
 $("#sugg").onclick = e => { const b = e.target.closest("[data-i]"); if (b) take(Number(b.dataset.i)); };
 
