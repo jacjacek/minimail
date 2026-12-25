@@ -1,6 +1,6 @@
 // The page: folders, the list of conversations, the reader, menus, keys and touch. Writing is in compose.js,
 // the server and this browser's storage in net.js, and everything that only computes in lib.js.
-import { calendarClick, calendarKey, deleteEvent, editEvent, editOpen, forgetCalendar, loadCalendar, showCalendar, showsEvent, typing } from "./calendar.js";
+import { calendarClick, calendarKey, calendarViews, closeEvent, deleteEvent, editEvent, editOpen, forgetCalendar, loadCalendar, showCalendar, showsEvent, typing } from "./calendar.js";
 import { closeCompose, editDraft, form, format, offerBackups, signature, write } from "./compose.js";
 import {
   $, $$, answer, attRefs, css, cycle, darkBg, day, dayKey, esc, eventSpan, fileName, full, fuzzy, linkify, LOCALE, localInput, lum, morning, others, over, q$, quickTimes, readableOn, rgba, sinks, size, splitQuote, stamp, when, who,
@@ -810,7 +810,7 @@ function openCard(el, m, { hover = false } = {}) {
   c.innerHTML = `<div class="ch">${avatar(a)}<div class="cn">${name ? `<b>${esc(name)}</b>` : ""}<span>${esc(addr)}</span></div></div>
     ${rows.length ? `<dl>${rows.map(([k, v, bad]) => `<dt>${k}</dt><dd${k == "History" ? ' class="hist"' : ""}${bad ? ' class="err"' : ""}>${esc(v)}</dd>`).join("")}</dl>` : ""}
     <div class="cacts">${a.me ? "" : '<button data-c="write">Write</button>'}<button data-c="copy">Copy address</button>${a.me ? "" : '<button data-c="find">Find mail</button>'}${sender && b?.unsubscribe ? '<button data-c="unsub">Unsubscribe</button>' : ""}</div>`;
-  c.className = sheet ? "sheet" : ""; c.hidden = false;
+  c.className = sheet ? "sheet" : ""; c.hidden = false; c.setAttribute("aria-label", "Contact");
   cardState.el = el; cardState.pinned = false;
   if (!sheet) place(c, el);
   if (!hover) pinCard(sheet);
@@ -829,6 +829,17 @@ function openCard(el, m, { hover = false } = {}) {
     const parts = [p.from && `${p.from} from them`, p.to && `${p.to} from you`].filter(Boolean);
     h.textContent = sender && p.from <= 1 && !p.to ? "The first message from this address" : parts.length ? parts.join(" · ") + (since ? `, since ${since}` : "") : "No other mail";
   }, () => { const h = c.querySelector(".hist"); if (h) h.closest("dd").previousElementSibling.remove(), h.remove(); });
+}
+// A card about something else (calendar.js), beside it where there's room.
+export function showCard(el, html, label) {
+  closeMenus();
+  const c = $("#card"), sheet = isPhone(), r = el.getBoundingClientRect();
+  c.innerHTML = html; c.className = sheet ? "sheet" : ""; c.hidden = false; c.setAttribute("aria-label", label); c.onclick = null;
+  if (!sheet) {
+    const w = c.offsetWidth, x = [r.right + 6, r.left - w - 6].find(x => x >= $("#reader").offsetLeft && x + w <= innerWidth - 8);
+    if (x == null) place(c, el); else { c.style.left = x + "px"; c.style.top = Math.max(8, Math.min(r.top, innerHeight - c.offsetHeight - 8)) + "px"; }
+  }
+  cardState.el = el; pinCard(sheet);
 }
 // Opened for good: a click outside closes it, as with menus, and the keyboard goes into it.
 function pinCard(sheet) {
@@ -1114,7 +1125,7 @@ function selMenu(at) {
 const KEYS = [["j / k", "Next / previous conversation"], ["n / p", "Next / previous message in the conversation"], ["o", "Open or fold the message"],
   ["e", "Archive"], ["# or ⌫", "Delete"], ["!", "Spam"], ["v", "Move to…"], ["s", "Star"], ["b", "Snooze"], ["u", "Read / unread"], ["x", "Select (shift-click selects a range)"],
   ["z", "Undo"], ["r / a / f", "Reply / reply all / forward"], ["c", "New message"], ["/", "Search"],
-  ["g then i / s / d / a", "Go to Inbox / Sent / Drafts / Archive"], ["g then c", "Calendar: ← / → day, n / p month, t today, j / k events, c new, e edit"], ["⌘K", "Commands"], ["⌘↵", "Send"], ["⌘B / ⌘K", "Bold / link, while writing"], ["Esc", "Close"], ["?", "This list"]];
+  ["g then i / s / d / a", "Go to Inbox / Sent / Drafts / Archive"], ["g then c", "Calendar: 1 / 3 / 7 days at a time, ← / → day (⇧: all of them), n / p month, t today, j / k events, c new, e edit"], ["⌘K", "Commands"], ["⌘↵", "Send"], ["⌘B / ⌘K", "Bold / link, while writing"], ["Esc", "Close"], ["?", "This list"]];
 function showHelp() {
   closeMenus();
   $("#help").innerHTML = "<h2>Keyboard shortcuts</h2>" + KEYS.filter(([k]) => (k != "s" || starsOn()) && (k != "g then c" || hasCalendar)).map(([k, d]) => `<div><kbd>${esc(k)}</kbd><span>${esc(d)}</span></div>`).join("");
@@ -1134,6 +1145,7 @@ function commands() {
     hasCalendar && { label: "Go to Calendar", k: "g c", run: () => showCalendar() },
     { label: "New rule", k: spot == "rules" && "c", run: () => newRule() },
     hasCalendar && { label: "New event", k: spot == "calendar" && "c", run: () => editEvent() },
+    ...calendarViews(),
     { label: "Search", k: "/", run: openSearch },
     t && { label: "Show original", run: () => original(lastHere(t)) },
     t && likeThis(t),
@@ -1354,7 +1366,7 @@ let swallowClick = false;
 // ---- clicks ----
 const CMD = {
   new: () => (spot == "calendar" ? editEvent() : spot == "rules" ? newRule() : write()), calendar: () => showCalendar(), eventedit: editOpen, eventdelete: el => deleteEvent(el), folders: openDrawer, search: openSearch, cancelsearch: cancelSearch,
-  listmenu: el => listMenu(el), threadmenu: el => threadMenu(el), selmenu: el => selMenu(el), more: showMore, back,
+  listmenu: el => listMenu(el), threadmenu: el => threadMenu(el), selmenu: el => selMenu(el), more: showMore, back: () => (isPhone() ? back() : spot == "calendar" ? closeEvent() : clear()),
   selclear: () => { checked.clear(); render(); }, signature: editSignature, rules: showRules, notify: toggleNotify, logout,
   sigcancel: closeMenus, sigsave: () => { store.set("signature", $("#sigdlg textarea").value.replace(/\s+$/, "")); closeMenus(); toast("Signature saved"); },
   viewclose: closeViewer, devices: openDevices,
@@ -1449,7 +1461,7 @@ document.onkeydown = e => {
     if (use && path(use)) { e.preventDefault(); pickFolder(path(use)); }
     return;
   }
-  if (spot == "calendar" && calendarKey(e.key)) return e.preventDefault();
+  if (spot == "calendar" && calendarKey(e)) return e.preventDefault();
   if (spot && !["c", "z", "/", "?", "g", "Escape"].includes(e.key)) return;
   if (e.key == "Enter" && e.target.closest?.(".item")) { e.preventDefault(); return open(e.target.closest(".item").dataset.id); }
   const i = threads.findIndex(t => t.id == sel), move = d => { const t = threads[i < 0 ? 0 : Math.max(0, Math.min(threads.length - 1, i + d))]; if (t) open(t.id); };

@@ -90,10 +90,11 @@ export const dayAt = k => new Date(`${k}T00:00`);
 export const addDays = (k, n) => { const d = dayAt(k); d.setDate(d.getDate() + n); return dayKey(d); };
 // The first day of the month n months away.
 export const addMonths = (k, n) => { const d = dayAt(k); return dayKey(new Date(d.getFullYear(), d.getMonth() + n, 1)); };
+const monday = k => addDays(k, -((dayAt(k).getDay() + 6) % 7));
 // The weeks a month is on, Monday to Sunday, with the days around it that fill them.
 export function monthDays(k) {
-  const first = addMonths(k, 0), next = addMonths(k, 1), out = [];
-  for (let d = addDays(first, -((dayAt(first).getDay() + 6) % 7)); d < next || out.length % 7; d = addDays(d, 1)) out.push(d);
+  const next = addMonths(k, 1), out = [];
+  for (let d = monday(addMonths(k, 0)); d < next || out.length % 7; d = addDays(d, 1)) out.push(d);
   return out;
 }
 // The first and the last day an event is on. One that ends at midnight isn't on the day that starts then.
@@ -118,6 +119,42 @@ export function eventWhen(e) {
   if (a == b) return date(a) + (e.start.allDay ? "" : `, ${hours(e)}`);
   return e.start.allDay ? `${date(a)} – ${date(b)}` : `${date(a)}, ${hm(new Date(e.start.at))} – ${date(dayKey(new Date(e.end.at)))}, ${hm(new Date(e.end.at))}`;
 }
+// The days shown side by side: the whole week the day is in, or so many from it on.
+export const daysFrom = (k, n) => Array.from({ length: n }, (_, i) => addDays(n == 7 ? monday(k) : k, i));
+// What they're called together: "21–27 grudnia 2026"; one by itself, "piątek, 25 grudnia 2026".
+export function daysName(days) {
+  const f = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "long", year: "numeric", ...(days.length == 1 && { weekday: "long" }) });
+  return f.formatRange(dayAt(days[0]), dayAt(days.at(-1)));
+}
+// What lasts a day or longer goes over them, each in a bar from its first day to its last one here, in as few rows as it takes.
+const lasts = e => e.start.allDay || new Date(e.end.at) - new Date(e.start.at) >= 864e5;
+export function dayBars(list, days) {
+  const rows = [], out = [], n = days.length;
+  const all = list.filter(lasts).map(e => [e, ...eventDays(e)]).filter(([, a, b]) => b >= days[0] && a <= days[n - 1]);
+  for (const [e, a, b] of all.sort((x, y) => (x[1] < y[1] ? -1 : x[1] > y[1] ? 1 : x[2] > y[2] ? -1 : 1))) {
+    const from = Math.max(0, days.indexOf(a)), to = b > days[n - 1] ? n - 1 : days.indexOf(b);
+    let row = rows.findIndex(end => end < from); if (row < 0) row = rows.length;
+    rows[row] = to; out.push({ e, from, to, row, before: a < days[0], after: b > days[n - 1] });
+  }
+  return out;
+}
+// The rest goes in a day by the clock: from and to in minutes since midnight, and what's on at the same time shares the
+// width (of: how many, lane: which one). Something short takes the room of half an hour, or there'd be nothing to read.
+const ROOM = 30;
+export function dayBlocks(list, k) {
+  const mins = (w, other) => { const d = new Date(w.at), on = dayKey(d); return on == k ? d.getHours() * 60 + d.getMinutes() : on < k ? 0 : other; };
+  const out = onDay(list, k).filter(e => !lasts(e)).map(e => { const from = Math.min(mins(e.start, 0), 1440 - ROOM); return { e, from, to: Math.max(from + ROOM, mins(e.end, 1440)) }; })
+    .sort((x, y) => x.from - y.from || y.to - x.to);
+  let ends = [], group = []; // the ones that touch each other, one way or another
+  for (const x of out) {
+    if (ends.length && x.from >= Math.max(...ends)) { ends = []; group = []; }
+    x.lane = ends.findIndex(end => end <= x.from); if (x.lane < 0) x.lane = ends.length;
+    ends[x.lane] = x.to; group.push(x);
+    for (const y of group) y.of = ends.length;
+  }
+  return out;
+}
+export const clock = m => hm(new Date(2026, 0, 1, 0, m)); // minutes since midnight as an hour
 // Over a day's events: "today, 25 grudnia", "poniedziałek, 28 grudnia".
 export function dayName(k, now = new Date()) {
   const n = daysBetween(now, dayAt(k)), d = dayAt(k), date = d.toLocaleDateString(LOCALE, { day: "numeric", month: "long" });
