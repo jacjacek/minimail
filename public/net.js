@@ -18,6 +18,12 @@ export const store = {
   get(k) { try { return JSON.parse(localStorage.getItem(store.key(k))); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(store.key(k), JSON.stringify(v)); } catch {} },
   del(k) { localStorage.removeItem(store.key(k)); },
+  /** Forgets what's kept of accounts other than these: they were removed. */
+  keepOnly(list) {
+    const gone = Object.keys(localStorage).filter(k => { const a = k.match(/^mm:a(\d+):/)?.[1]; return a && !list.includes(Number(a)); });
+    for (const k of gone) localStorage.removeItem(k);
+    if (gone.length) kept.clear();
+  },
   clear(only = "") { for (const k of Object.keys(localStorage)) if (k.startsWith("mm:" + only)) localStorage.removeItem(k); },
 };
 

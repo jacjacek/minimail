@@ -1,16 +1,16 @@
 // Everything behind /api, shared by the Bun server and the Durable Object: accounts, sign-in, scheduled jobs
 // (send later, snooze), rules, live updates and push. The host gives it a Store and a way to be woken up later.
+import { ADDED, accountsFrom, accountTyped, type Env } from "./accounts";
 import { route } from "./api";
 import { createAuth, type Who } from "./auth";
-import { calendarRoute, createCalendar } from "./calendar";
+import { calendarRoute, createCalendar, type Calendar } from "./calendar";
 import { createMailbox, messageCache, SNOOZED, type Config, type Item, type Mailbox, type Moved, type PreviewStore, type Rescue } from "./core";
-import { fail, json, jsonBody } from "./http";
+import { fail, json, jsonBody, within } from "./http";
 import { picture } from "./picture";
 import { createPush } from "./push";
-import { createRules } from "./rules";
+import { createRules, queue } from "./rules";
 import type { Host } from "./store";
 
-export type Env = Record<string, string | undefined>;
 /** The Inbox as it was last read (see lastInbox below); `at`: when. */
 type Last = { at: number; list: { msgs: Item[] }[]; more: boolean };
 type Unread = Awaited<ReturnType<Mailbox["unread"]>>;
@@ -18,22 +18,6 @@ type Job = { id: string; at: number; a: number; tries?: number; error?: string }
   & ({ kind: "send"; mid: string } | { kind: "unsnooze"; folder: string; moved: Moved[] });
 
 const CHECK_EVERY = 2 * 60_000; // how often to look for new mail while there are rules, or devices that want push notifications
-const FIELDS = ["EMAIL", "PASSWORD", "FROM", "ALIASES", "NAME", "IMAP_HOST", "IMAP_PORT", "SMTP_HOST", "SMTP_PORT",
-  "CALDAV_URL", "CALDAV_USER", "CALDAV_PASSWORD"] as const;
-
-// Account 1 is EMAIL, PASSWORD, …; account 2 is EMAIL_2, PASSWORD_2, … and so on up to 9. One of these without its password
-// yet is left out: on Cloudflare each secret you add restarts minimail, and the other accounts go on working meanwhile.
-export function accountsFrom(env: Env): Config[] {
-  const list: Config[] = [];
-  for (let i = 1; i <= 9; i++) {
-    const s = i == 1 ? "" : `_${i}`;
-    if (!env[`EMAIL${s}`] || (i > 1 && !env[`PASSWORD${s}`])) continue;
-    const c: Record<string, string | undefined> = { SMTP_DEBUG: env.SMTP_DEBUG };
-    for (const k of FIELDS) c[k] = env[`${k}${s}`];
-    list.push(c as Config);
-  }
-  return list.length ? list : [env as unknown as Config]; // createMailbox explains what's missing
-}
 
 // A time for send later or snooze: in the future, and within a year.
 function later(at: unknown) {
@@ -61,37 +45,48 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
   // One preview store for every account: a Message-ID is the same message whichever mailbox it reached.
   const keep = opts.keepPreviews ? keepIn("pv:") : undefined;
   const cache = messageCache(opts.cacheBytes);
-  const accounts = opts.mailboxes || accountsFrom(env).map((cfg, a) => createMailbox(cfg, {
+  const mailbox = (a: number, cfg: Config) => createMailbox(cfg, {
     idleMs: opts.idleMs, cache, keep, backToInbox: mids => rules.keep(a, mids), toSpam: keys => ours(a, keys),
-  }));
-  // The calendar beside each mailbox, if it has one. It's asked only when you look at it.
-  const calendars = accountsFrom(env).map((cfg, a) => createCalendar(cfg, address => accounts[a].identities.some(x => x.address.toLowerCase() == address.toLowerCase())));
+  });
+  // By number: those in the settings are 0, 1, … in their order; one added in the app gets the next number from ADDED up,
+  // and none is used twice. So what's kept by number (jobs, a page's own copies) never passes to another account.
+  // The calendar beside each mailbox, if it has one, is asked only when you look at it.
+  const accounts = new Map<number, Mailbox>(), calendars = new Map<number, Calendar | undefined>();
+  const pages = new Map<(msg: string) => void, Map<number, () => void>>(); // open pages, for live updates: how to stop watching each account
+  const unwatch = (a: number) => { for (const stops of pages.values()) { stops.get(a)?.(); stops.delete(a); } };
+  function open(a: number, mb: Mailbox, cfg?: Config) {
+    unwatch(a); // it's there already, with the password it had
+    accounts.set(a, mb);
+    calendars.set(a, cfg && createCalendar(cfg, address => mb.identities.some(x => x.address.toLowerCase() == address.toLowerCase())));
+    for (const [send, stops] of pages) watch(a, send, stops);
+  }
   const rules = createRules(store, accounts);
   const sort = (a: number) => rules.sort(a).catch(e => (console.error("rules:", e.message), 0));
-  const auth = createAuth(store, { password: env.APP_PASSWORD, label: accounts[0].email });
+  const settings = accountsFrom(env);
+  (opts.mailboxes || settings.map((cfg, a) => mailbox(a, cfg))).forEach((mb, a) => open(a, mb, settings[a]));
+  const auth = createAuth(store, { password: env.APP_PASSWORD, label: accounts.get(0)!.email });
   const push = createPush(store);
-  const pages = new Set<(msg: string) => void>(); // open pages, for live updates
-  const tell = (msg: object) => { const s = JSON.stringify(msg); pages.forEach(p => p(s)); };
+  const tell = (msg: object) => { const s = JSON.stringify(msg); for (const send of pages.keys()) send(s); };
 
   // ---- the Inbox as last read, per account ----
   // Reading it takes seconds when the mail connection has to open first. So the last one is kept: a page shows it at
   // once and then asks for a fresh one, and a push brings it along (sw.js), so the mail a notification is about is in
   // the list before you see the notification. Anything done to the mail here (touched) drops it: what's kept is never
   // behind what you did.
-  const lastKey = (a: number) => `last:${accounts[a].email}`;
-  const touches = accounts.map(() => 0);
+  const lastKey = (a: number) => `last:${accounts.get(a)?.email}`;
+  const touches: Record<number, number> = {};
   const news = new Map<number, Unread & { at: number }>(); // what the look for new mail (check) just found, for the push it sends
   async function touched(a: number) {
-    touches[a]++; news.delete(a);
+    touches[a] = (touches[a] || 0) + 1; news.delete(a);
     await store.delete(lastKey(a));
   }
   const lastInbox = async (a: number) => {
     const last = await store.get<Last>(lastKey(a));
     return last && { age: Date.now() - last.at, list: last.list, more: last.more }; // its age: a phone's clock may differ
   };
-  async function keepInbox(a: number, last: Last, touch: number) {
+  async function keepInbox(a: number, last: Last, touch: number | undefined) {
     const was = await store.get<Last>(lastKey(a));
-    if (touch == touches[a] && (was?.at || 0) <= last.at) await store.put(lastKey(a), last); // else it's behind already
+    if (touch == touches[a] && (was?.at || 0) <= last.at && accounts.has(a)) await store.put(lastKey(a), last); // else it's behind already
   }
 
   // ---- jobs: send later and snooze, run when due. A job is kept under job:<id>. ----
@@ -117,7 +112,7 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
     if (times.length) await host.wakeAt(Math.max(Date.now() + 1000, Math.min(...times)));
   }
   async function run(j: Job) {
-    const mb = accounts[j.a];
+    const mb = accounts.get(j.a);
     try {
       if (!mb) throw new Error("That account is gone");
       if (j.kind == "send") {
@@ -141,7 +136,7 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
   async function check() {
     let fresh = 0;
     const rescue = await rescuing(), devices = await push.count();
-    for (const [a, mb] of accounts.entries()) {
+    for (const [a, mb] of [...accounts]) {
       try {
         if (rescue) {
           const was = (await store.get<Rescue>(`rescue:${a}`)) || {}, mine = (await store.get<string[]>(`rescue:${a}:ours`)) || [];
@@ -167,6 +162,7 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
   function wake() {
     return (waking ??= (async () => {
       try {
+        await ready();
         for (const j of await jobs()) if (j.at <= Date.now()) await run(j);
         if (await looking() && ((await store.get<number>("check:next")) || 0) <= Date.now()) {
           await store.put("check:next", Date.now() + CHECK_EVERY);
@@ -219,15 +215,18 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
       const managed = await auth.manage(req, who);
       if (managed) return managed;
       if (path == "/api/img") return await picture(url.searchParams.get("u") || "", { lookup: opts.lookup }); // a mail's picture, for its pixels
-      const asked = Number(url.searchParams.get("a") ?? req.headers.get("x-account") ?? 0) || 0;
-      const a = Math.min(accounts.length - 1, Math.max(0, asked)), mb = accounts[a];
+      const a = Number(url.searchParams.get("a") ?? req.headers.get("x-account") ?? 0) || 0, mb = accounts.get(a)!; // none: refused below
 
       if (path == "/api/accounts") {
         // The counts tell several accounts apart; with one, the page has it from its folders.
-        const list = await Promise.all(accounts.map(async (m, i) => (
-          { a: i, name: m.name, email: m.email, unseen: accounts.length > 1 ? await m.unseen().catch(() => 0) : 0 })));
+        const list = await Promise.all([...accounts].map(async ([i, m]) => (
+          { a: i, name: m.name, email: m.email, added: i >= ADDED, unseen: accounts.size > 1 ? await within(10_000, m.unseen()).catch(() => 0) : 0 })));
         return json({ list, keepOutOfSpam: await rescuing() });
       }
+      if (post && path == "/api/accounts/add") { const b = await jsonBody(req); return json(await changing(0, () => add(b))); }
+      if (post && path == "/api/accounts/remove") { const b = await jsonBody(req); return json(await changing(0, () => remove(Number(b.a)))); }
+      // Removed on another device, say. Never another account in its place: what's asked is about this one's mail.
+      if (!mb && !/^\/api\/(spam|push|notify)\b/.test(path)) throw fail(404, "This account isn't in minimail any more");
       if (path == "/api/inbox") return json((await lastInbox(a)) || {}); // as last read, at once
       if (post && path == "/api/spam") { // { keep }. Turned on, it starts from what's in Spam then.
         const keep = !!(await jsonBody(req)).keep;
@@ -269,7 +268,7 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
         }
         return json({ ok: true });
       }
-      if (path.startsWith("/api/calendar")) return await calendarRoute(req, calendars[a]);
+      if (path.startsWith("/api/calendar")) return await calendarRoute(req, calendars.get(a));
       if (path == "/api/rules") {
         if (!post) return json({ list: await rules.list(a) });
         const b = await jsonBody(req), saved = await rules.save(a, b.rule, typeof b.at == "number" ? b.at : undefined);
@@ -301,12 +300,12 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
           const b = await jsonBody(req);
           await push.landed(String(b.got || ""), b.mine, req.headers.get("user-agent") || "").catch(e => console.error("push:", e.message));
         }
-        const all = await Promise.all(accounts.map(async (m, i) => {
+        const all = await Promise.all([...accounts].map(async ([i, m]) => {
           const found = news.get(i); // by the look that sent this push, a moment ago: nothing to ask the mailbox
           return { i, name: m.name, u: found && Date.now() - found.at < 60_000 ? found : await m.unread(0, 3).catch(() => null) };
         }));
         const count = all.reduce((n, x) => n + (x.u?.count || 0), 0);
-        const latest = all.flatMap(x => (x.u?.latest || []).map(l => ({ ...l, account: accounts.length > 1 ? x.name : "", a: x.i })));
+        const latest = all.flatMap(x => (x.u?.latest || []).map(l => ({ ...l, account: accounts.size > 1 ? x.name : "", a: x.i })));
         const inbox = []; // the lists that show the newest of these, for the page to open with
         for (const { i, u } of all) {
           const uid = u?.latest[0]?.uid, last = uid && (await lastInbox(i));
@@ -314,7 +313,7 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
         }
         return json({ count, latest, inbox });
       }
-      try { return await route(req, noted(mb, a), { local: !!who.local, calendar: calendars[a] }); }
+      try { return await route(req, noted(mb, a), { local: !!who.local, calendar: calendars.get(a) }); }
       finally { if (post && path != "/api/msgs" && path != "/api/logout") await touched(a); } // done, or perhaps in part
     } catch (e: any) {
       console.error(path, e.message);
@@ -325,25 +324,73 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
   // A page subscribes to changes in every account's Inbox (seen through IMAP IDLE) and to finished jobs. New mail is
   // sorted by the rules before the page hears of it, and what came while no page was open, as one opens.
   function live(send: (msg: string) => void) {
-    pages.add(send);
-    const say = (a: number, kind: string) => send(JSON.stringify({ type: "changed", a, kind }));
-    const stops = accounts.map((mb, a) => mb.watch(kind => {
-      if (kind != "exists") return say(a, kind);
-      sort(a).then(() => say(a, kind));
+    const stops = new Map<number, () => void>();
+    pages.set(send, stops);
+    send(JSON.stringify({ type: "hello", accounts: accounts.size }));
+    for (const a of accounts.keys()) watch(a, send, stops);
+    return () => { pages.delete(send); stops.forEach(stop => stop()); };
+  }
+  function watch(a: number, send: (msg: string) => void, stops: Map<number, () => void>) {
+    const say = (kind: string) => send(JSON.stringify({ type: "changed", a, kind }));
+    stops.set(a, accounts.get(a)!.watch(kind => {
+      if (kind != "exists") return say(kind);
+      sort(a).then(() => say(kind));
       soon().catch(() => {});
     }));
-    send(JSON.stringify({ type: "hello", accounts: accounts.length }));
-    accounts.forEach((_, a) => sort(a).then(n => n && say(a, "sorted")));
-    return () => { pages.delete(send); stops.forEach(s => s()); };
+    sort(a).then(n => n && say("sorted"));
+  }
+
+  // ---- accounts added in the app, kept under account:<number> with their password, which only goes to the mail server ----
+  let reading: Promise<void> | undefined;
+  /** The accounts added in the app are open too. Everything that comes from outside waits for this. */
+  const ready = () => (reading ??= (async () => {
+    const list = [...await store.list<Config>("account:")].map(([k, cfg]) => [Number(k.slice(8)), cfg] as const);
+    for (const [a, cfg] of list.sort(([x], [y]) => x - y)) open(a, mailbox(a, cfg), cfg);
+  })().catch(e => { reading = undefined; throw e; }));
+  const changing = queue(); // one change to the accounts at a time: tapped twice, the second finds what the first did
+  const sameAddress = (email: string) => [...accounts].filter(([, m]) => m.email.toLowerCase() == email.toLowerCase()).map(([a]) => a);
+
+  // Adds an account, once the mail server has let it in. An address added before gets the new password.
+  async function add(b: any) {
+    const [was] = sameAddress(String(b?.email || "").trim());
+    if (was < ADDED) throw fail(400, "This account is in minimail already, set on the server");
+    const cfg = accountTyped(b, was && await store.get<Config>(`account:${was}`) || undefined);
+    const a = was || Math.max(ADDED, (await store.get<number>("account-next")) || 0), mb = mailbox(a, cfg);
+    await mb.check();
+    if (!was) await store.put("account-next", a + 1);
+    await store.put(`account:${a}`, cfg);
+    open(a, mb, cfg);
+    await soon(); // from now on: new mail is what comes after this look
+    tell({ type: "accounts" });
+    return { ok: true, a, email: mb.email, again: !!was };
+  }
+  // Removes one, with everything kept about it here. Its mail stays where it is, and what was snoozed goes back to the
+  // Inbox now, as nothing would bring it back later (left: how many messages couldn't, with the mailbox out of reach).
+  async function remove(a: number) {
+    const mb = accounts.get(a);
+    if (!mb) return { ok: true, left: 0 }; // removed already
+    if (a < ADDED) throw fail(400, "This account is set on the server, so it's removed there");
+    let left = 0;
+    for (const j of await jobs()) {
+      if (j.a != a) continue;
+      if (j.kind == "unsnooze" && (left || !(await within(20_000, mb.unsnooze(j.folder, j.moved)).then(() => true, e => (console.error("unsnooze:", e.message), false))))) left += j.moved.length;
+      await dropJob(j);
+    }
+    await touched(a);
+    if (sameAddress(mb.email).length == 1) await rules.forget(a); // kept by address: the settings may have it too
+    for (const k of [`rescue:${a}`, `rescue:${a}:ours`, `check:top:${a}`, `account:${a}`]) await store.delete(k);
+    unwatch(a); accounts.delete(a); calendars.delete(a);
+    tell({ type: "accounts" });
+    return { ok: true, left };
   }
 
   /** Checks the sign-in: a Response to send right away, or who is asking. */
-  const gate = (req: Request, { ip = "" } = {}) => auth.gate(req, { ip, trustLoopback: opts.trustLoopback });
+  const gate = async (req: Request, { ip = "" } = {}) => { await ready(); return auth.gate(req, { ip, trustLoopback: opts.trustLoopback }); };
   /** Signs the request in, then answers it. /api/live is answered by the host (it needs a WebSocket). */
   async function fetch(req: Request, { ip = "" } = {}) {
     const who = await gate(req, { ip });
     return who instanceof Response ? who : handle(req, who);
   }
-  return { fetch, gate, wake, live, accounts };
+  return { fetch, gate, wake, live, ready, accounts };
 }
 export type App = ReturnType<typeof createApp>;

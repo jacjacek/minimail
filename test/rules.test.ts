@@ -85,7 +85,7 @@ function fake(folders = FOLDERS) {
 }
 
 test("new mail is sorted: marked first, then moved; the first look only marks where the Inbox ends", async () => {
-  const f = fake(), rules = createRules(memoryStore(), [f.mb]);
+  const f = fake(), rules = createRules(memoryStore(), new Map([[0, f.mb]]));
   f.mail("news"); // already there: yours to sort
   await rules.save(0, { q: "from:news", act: "archive", read: true, star: true });
   expect(await rules.sort(0)).toBe(0);
@@ -96,7 +96,7 @@ test("new mail is sorted: marked first, then moved; the first look only marks wh
 });
 
 test("mail minimail put back, and mail that came long before, are left alone", async () => {
-  const store = memoryStore(), f = fake(), rules = createRules(store, [f.mb]);
+  const store = memoryStore(), f = fake(), rules = createRules(store, new Map([[0, f.mb]]));
   await rules.keep(0, ["<a@x>"]); // no rules yet: nothing to remember
   expect(await store.get("rules-kept:me@x")).toBeUndefined();
   await rules.save(0, { q: "from:news", act: "archive" });
@@ -108,7 +108,7 @@ test("mail minimail put back, and mail that came long before, are left alone", a
 });
 
 test("a rule never deletes for good, and one whose folder is gone leaves the move to the next", async () => {
-  const store = memoryStore(), f = fake(), rules = createRules(store, [f.mb]); // no Trash
+  const store = memoryStore(), f = fake(), rules = createRules(store, new Map([[0, f.mb]])); // no Trash
   await store.put("rules:me@x", [
     { id: "1", q: "from:a", act: "move", to: "Gone" }, { id: "2", q: "from:a is:unread", act: "trash" }, { id: "3", q: "from:a newer:1y", act: "archive" },
     { id: "4", q: "from:b", act: "trash", read: true },
@@ -120,7 +120,7 @@ test("a rule never deletes for good, and one whose folder is gone leaves the mov
 });
 
 test("one sort at a time for each account, and one that failed doesn't stop the next", async () => {
-  const f = fake(), rules = createRules(memoryStore(), [f.mb]);
+  const f = fake(), rules = createRules(memoryStore(), new Map([[0, f.mb]]));
   await rules.save(0, { q: "from:news", act: "archive" });
   f.fail();
   const runs = await Promise.allSettled([rules.sort(0), rules.sort(0), rules.sort(0)]);

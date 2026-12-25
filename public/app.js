@@ -1,5 +1,6 @@
 // The page: folders, the list of conversations, the reader, menus, keys and touch. Writing is in compose.js,
 // the server and this browser's storage in net.js, and everything that only computes in lib.js.
+import { listAccounts, showAccounts, typingAccount } from "./accounts.js";
 import { calendarClick, calendarKey, deleteEvent, editEvent, editOpen, forgetCalendar, loadCalendar, showCalendar, showsEvent, typing } from "./calendar.js";
 import { closeCompose, editDraft, form, format, offerBackups, signature, write } from "./compose.js";
 import {
@@ -53,7 +54,7 @@ let local = false;
 let f = "INBOX", threads = [], more = false, want = 100, ready = false, sel = null, q = "", curKey = null;
 const checked = new Set(), bodies = {}, got = {}, unfolded = new Set(), quotes = new Set(), details = new Set(); // details: messages showing who they're from and to
 let lastUndo = null, anchor = null;
-let accounts = []; // every account (net.js says which one is open)
+export let accounts = []; // every account (net.js says which one is open)
 let keepOutOfSpam = false;
 export let spot = ""; // what's where the list is instead of a folder's mail: "rules" (rules.js) or "calendar" (calendar.js)
 let hasCalendar = false; // the mailbox has one beside it
@@ -1035,13 +1036,13 @@ function place(el, at, { right = false } = {}) {
   el.style.top = (r.bottom + 4 + h < innerHeight - 8 ? r.bottom + 4 : Math.max(8, r.top - h - 4)) + "px";
 }
 export function closeMenus() {
-  const was = ["#menu", "#palette", "#help", "#sigdlg", "#evdlg", "#ruledlg", "#card"].some(s => !$(s).hidden);
-  for (const s of ["#menu", "#palette", "#help", "#sigdlg", "#evdlg", "#ruledlg", "#catch"]) $(s).hidden = true;
+  const was = ["#menu", "#palette", "#help", "#sigdlg", "#evdlg", "#ruledlg", "#accdlg", "#card"].some(s => !$(s).hidden);
+  for (const s of ["#menu", "#palette", "#help", "#sigdlg", "#evdlg", "#ruledlg", "#accdlg", "#catch"]) $(s).hidden = true;
   closeCard();
   if (was && menu.back?.isConnected) menu.back.focus({ preventScroll: true });
   return was;
 }
-const begun = () => typing() || typingRule(); // an event or a rule you're typing: a click beside it leaves it there, and the caret in it
+const begun = () => typing() || typingRule() || typingAccount(); // an event, a rule or an account you're typing: a click beside it leaves it there, and the caret in it
 $("#catch").onclick = () => begun() || closeMenus();
 $("#catch").onmousedown = e => { if (begun()) e.preventDefault(); };
 $("#scrim").onclick = closeDrawer;
@@ -1092,6 +1093,7 @@ const general = at => [
   q && searchRule() && { label: "Rule for this search…", run: () => newRule(searchRule()) },
   { label: "Mark all as read", run: readAll },
   { label: "Refresh", run: refresh },
+  { label: "Accounts…", run: showAccounts },
   { label: "Signature…", run: editSignature },
   { label: "Rules", run: showRules },
   { label: notifyOn() ? "Turn off notifications" : "Turn on notifications", run: toggleNotify },
@@ -1355,7 +1357,7 @@ let swallowClick = false;
 const CMD = {
   new: () => (spot == "calendar" ? editEvent() : spot == "rules" ? newRule() : write()), calendar: () => showCalendar(), eventedit: editOpen, eventdelete: el => deleteEvent(el), folders: openDrawer, search: openSearch, cancelsearch: cancelSearch,
   listmenu: el => listMenu(el), threadmenu: el => threadMenu(el), selmenu: el => selMenu(el), more: showMore, back,
-  selclear: () => { checked.clear(); render(); }, signature: editSignature, rules: showRules, notify: toggleNotify, logout,
+  selclear: () => { checked.clear(); render(); }, signature: editSignature, accounts: showAccounts, rules: showRules, notify: toggleNotify, logout,
   sigcancel: closeMenus, sigsave: () => { store.set("signature", $("#sigdlg textarea").value.replace(/\s+$/, "")); closeMenus(); toast("Signature saved"); },
   viewclose: closeViewer, devices: openDevices,
   searchall: () => { q = $("#q").value = `${q} in:all`.trim(); $(".listpane").classList.add("searching"); load(); },
@@ -1439,7 +1441,7 @@ document.onkeydown = e => {
     if (e.key == "Escape") closeMenus();
     return;
   }
-  if (!$("#palette").hidden || !$("#help").hidden || !$("#sigdlg").hidden || !$("#evdlg").hidden || !$("#ruledlg").hidden) { if (e.key == "Escape") closeMenus(); return; }
+  if (!$("#palette").hidden || !$("#help").hidden || !$("#sigdlg").hidden || !$("#evdlg").hidden || !$("#ruledlg").hidden || !$("#accdlg").hidden) { if (e.key == "Escape") closeMenus(); return; }
   if (cmdK) { e.preventDefault(); return palette(); }
   if (e.target.matches("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return;
   if (gWait) {
@@ -1512,17 +1514,25 @@ async function unsnooze(id) {
 }
 
 // ---- accounts: shown above the folders when there's more than one ----
-async function loadAccounts() {
-  try { const r = await api("/api/accounts"); accounts = r.list; keepOutOfSpam = !!r.keepOutOfSpam; } catch { return; }
+let accountsAsked = 0;
+export async function loadAccounts() {
+  const asked = ++accountsAsked;
+  try {
+    const r = await api("/api/accounts"); if (asked != accountsAsked) return; // an older answer may lack the account you just added
+    accounts = r.list; keepOutOfSpam = !!r.keepOutOfSpam;
+  } catch { return; }
+  store.keepOnly(accounts.map(x => x.a));
+  listAccounts();
   const el = $("#accounts");
   el.hidden = accounts.length < 2;
   el.innerHTML = accounts.length < 2 ? "" : accounts.map(x => `<button class="folder ${x.a == acct ? "on" : ""} ${x.unseen && x.a != acct ? "new" : ""}" data-acct="${x.a}" title="${esc(x.email)}">${I.at}<span>${esc(x.name)}${x.unseen && x.a != acct ? `<span class="n">${x.unseen}</span>` : ""}</span></button>`).join("");
+  if (accounts.length && !accounts.some(x => x.a == acct)) switchAcct(accounts[0].a).then(live, () => {}); // removed, here or on another device
 }
 $("#accounts").onclick = e => {
   const b = e.target.closest("[data-acct]"); if (!b || Number(b.dataset.acct) == acct) return;
   switchAcct(Number(b.dataset.acct));
 };
-function switchAcct(a) {
+export function switchAcct(a) {
   setAcct(a); forgetRules(); forgetCalendar();
   for (const k in bodies) delete bodies[k];
   for (const k in got) delete got[k];
@@ -1574,6 +1584,7 @@ function live() {
   ws.onopen = () => { if (sockTries) poll(); sockTries = 0; }; // back after losing it: what changed meanwhile came to no one
   ws.onmessage = e => {
     let m; try { m = JSON.parse(e.data); } catch { return; }
+    if (m.type == "accounts") return loadAccounts(); // one was added or removed
     if (m.type != "changed") return;
     if (m.a == acct) poll();
     if (accounts.length > 1) loadAccounts();
@@ -1634,6 +1645,7 @@ $("#pk").onclick = async () => {
 // ---- sign in ----
 // auth: what /api/auth said, if it was just asked.
 function showLogin(auth) {
+  closeMenus();
   store.clear("threads:"); store.del("folders"); store.del("calendar"); kept.clear(); $("#app").hidden = true; form.hidden = true; $("#settings").hidden = true; $("#login").hidden = false; $("#pw").focus();
   sock?.close();
   (auth ? Promise.resolve(auth) : signedIn()).then(a => { $("#pk").hidden = !(a.passkeys && window.PublicKeyCredential); }).catch(() => {});
@@ -1672,7 +1684,7 @@ early(pushed());
 (cachedF ? Promise.resolve({}) : signedIn().catch(() => ({}))).then(auth => {
   if (auth.signedIn === false) return showLogin(auth);
   started = true;
-  loadAccounts().then(() => { if (acct >= Math.max(1, accounts.length)) setAcct(0); });
+  loadAccounts();
   seenNotices();
   early(lastRead());
   load().then(sent => { if (sent) { notice = null; live(); } return loadFolders(); }).then(() => { live(); offerBackups(); renewPush(); }).catch(e => {

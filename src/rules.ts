@@ -92,9 +92,23 @@ async function apply(mb: Mailbox, rules: Rule[], uids?: number[]) {
   return { n: items(x => x.read || x.star || x.rule).length, undo };
 }
 
-export function createRules(store: Store, accounts: Mailbox[]) {
+// One at a time for each account: asked while one runs, the next starts once it's done.
+export function queue() {
+  const last = new Map<number, Promise<unknown>>();
+  return <T>(a: number, fn: () => Promise<T>) => {
+    const run = (last.get(a) || Promise.resolve()).catch(() => {}).then(fn);
+    last.set(a, run);
+    return run;
+  };
+}
+
+export function createRules(store: Store, accounts: Map<number, Mailbox>) {
+  const box = (a: number) => {
+    const mb = accounts.get(a); if (!mb) throw new Error("that account is gone");
+    return mb;
+  };
   // By address, not by place: accounts can be reordered in the settings.
-  const k = (a: number) => accounts[a].email.toLowerCase();
+  const k = (a: number) => box(a).email.toLowerCase();
   const list = async (a: number) => once((await store.get<Rule[]>(`rules:${k(a)}`)) || []);
   const has = async (a: number) => (await list(a)).length > 0;
   const any = async () => {
@@ -102,21 +116,12 @@ export function createRules(store: Store, accounts: Mailbox[]) {
     return false;
   };
 
-  // One at a time for each account: asked while one runs, the next starts once it's done.
-  function queue() {
-    const last = new Map<number, Promise<unknown>>();
-    return <T>(a: number, fn: () => Promise<T>) => {
-      const run = (last.get(a) || Promise.resolve()).catch(() => {}).then(fn);
-      last.set(a, run);
-      return run;
-    };
-  }
   const changing = queue(), inTurn = queue(); // changes to the list don't wait for a run over the mail, which can take a while
 
   // A new rule goes last (or at `at`: undo of a delete); a changed one stays where it was. A new one for a search that
   // has a rule already changes that one, so a rule saved twice is still one. was: the rule as it was before.
   async function save(a: number, x: any, at?: number) {
-    const rule = checkRule(x, x?.act == "move" ? (await accounts[a].folders()).map(f => f.path) : []);
+    const rule = checkRule(x, x?.act == "move" ? (await box(a).folders()).map(f => f.path) : []);
     return changing(a, async () => {
       const rules = await list(a), own = rules.findIndex(r => r.id == rule.id), same = rules.findIndex(r => finds(r.q) == finds(rule.q));
       if (own >= 0 && same >= 0 && same != own) throw fail(400, "Another rule already looks for this mail");
@@ -150,19 +155,22 @@ export function createRules(store: Store, accounts: Mailbox[]) {
     if (!rules.length) return 0;
     const since = await store.get<Mark>(`rules-mark:${k(a)}`), now = Date.now();
     const kept = (await store.get<Record<string, number>>(`rules-kept:${k(a)}`)) || {};
-    const { mark, list: news } = await accounts[a].arrivals(since);
+    const { mark, list: news } = await box(a).arrivals(since);
     const fresh = news.filter(m => !(kept[m.mid] > now) && m.date >= (since?.at || 0) - LATE).map(m => m.uid);
-    const { n } = fresh.length ? await apply(accounts[a], rules, fresh) : { n: 0 };
+    const { n } = fresh.length ? await apply(box(a), rules, fresh) : { n: 0 };
     await store.put(`rules-mark:${k(a)}`, mark);
     return n;
   });
   // One rule on everything in the Inbox now ("Also the 3 in the Inbox now").
-  const sortAll = (a: number, rule: Rule) => inTurn(a, () => apply(accounts[a], [rule]));
+  const sortAll = (a: number, rule: Rule) => inTurn(a, () => apply(box(a), [rule]));
   // What a search finds in the Inbox now, for the form of a rule: how many, and the newest few.
   async function look(a: number, q: string) {
-    const uids = (await accounts[a].find("INBOX", q)).sort((x, y) => y - x);
-    return { n: uids.length, some: uids.length ? await accounts[a].peek("INBOX", uids.slice(0, 3)) : [] };
+    const uids = (await box(a).find("INBOX", q)).sort((x, y) => y - x);
+    return { n: uids.length, some: uids.length ? await box(a).peek("INBOX", uids.slice(0, 3)) : [] };
   }
 
-  return { list, any, save, remove, keep, sort, sortAll, look };
+  /** The account is being removed: nothing about it stays. */
+  const forget = async (a: number) => { for (const x of ["rules", "rules-mark", "rules-kept"]) await store.delete(`${x}:${k(a)}`); };
+
+  return { list, any, save, remove, keep, sort, sortAll, look, forget };
 }

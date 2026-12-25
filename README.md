@@ -45,14 +45,18 @@ For iCloud, open **Sign-In and Security → App-Specific Passwords** in your [Ap
 | `NAME` | Account name in the sidebar. Defaults to `EMAIL`. |
 | `HOST`, `PORT` | Local listening address and port. Default to `127.0.0.1` and `8025`. |
 | `APP_PASSWORD` | Password for signing in to minimail. Required on Cloudflare and when listening beyond loopback. |
-| `DATA_DIR` | Local storage directory for sessions, passkeys, notification devices, rules and scheduled jobs. Defaults to `.minimail`. |
+| `DATA_DIR` | Local storage directory for sessions, passkeys, notification devices, rules, scheduled jobs and accounts added in the app. Defaults to `.minimail`. |
 | `SMTP_DEBUG` | Set to `1` for SMTP logs when diagnosing send errors. |
 
-For another mailbox, add `EMAIL_2` and `PASSWORD_2`. You can suffix the sender, alias, name, mail server and calendar settings the same way, up to account 9. An account without its password is left out. See [.env.example](.env.example).
+<a name="accounts"></a>
+
+For another mailbox, open **Accounts** in the sidebar and type its address and an app password. minimail signs in to it first, and the account opens at once, with nothing to set on the server and no restart. Gmail and iCloud need nothing else; for another provider, the form also asks for its IMAP and SMTP servers. The same dialog changes the password later or removes the account.
+
+You can set more accounts on the server instead, as `EMAIL_2` and `PASSWORD_2`. They have settings the form doesn't, such as aliases and a calendar. You can suffix the sender, alias, name, mail server and calendar settings the same way, up to account 9. An account without its password is left out. See [.env.example](.env.example).
 
 <a name="gmail"></a>
 
-For Gmail, turn on 2-Step Verification in your [Google Account](https://myaccount.google.com/security), create a password for minimail under [App passwords](https://myaccount.google.com/apppasswords) and use it as `PASSWORD_2`. With `EMAIL_2`, that's all it needs. For Google Workspace on your own domain, also set `IMAP_HOST_2` to `imap.gmail.com` and `SMTP_HOST_2` to `smtp.gmail.com`. Gmail's labels show as folders. Archiving takes a message out of the Inbox and leaves it in **All Mail**, and snoozed mail waits under a label called **Snoozed in minimail**.
+For Gmail, turn on 2-Step Verification in your [Google Account](https://myaccount.google.com/security), create a password for minimail under [App passwords](https://myaccount.google.com/apppasswords) and type it in **Accounts** with your address, or set it as `PASSWORD` next to `EMAIL`. For Google Workspace on your own domain, the servers are `imap.gmail.com` and `smtp.gmail.com`. Gmail's labels show as folders. Archiving takes a message out of the Inbox and leaves it in **All Mail**, and snoozed mail waits under a label called **Snoozed in minimail**.
 
 <a name="deliverability"></a>
 
@@ -73,7 +77,7 @@ For a custom sender domain, iCloud signs outgoing mail with DKIM. To publish a m
    bunx wrangler secret put APP_PASSWORD
    ```
 
-3. Set any optional mailbox settings and more accounts (`EMAIL_2`, `PASSWORD_2`, …) the same way, or in the Cloudflare dashboard under the Worker's **Settings → Variables and Secrets**. Then open your domain and sign in. For local Worker development, put the same values in `.dev.vars` and run `bunx wrangler dev`.
+3. Set any optional mailbox settings the same way, or in the Cloudflare dashboard under the Worker's **Settings → Variables and Secrets**. Then open your domain and sign in. Add more mailboxes there, under [**Accounts**](#accounts). For local Worker development, put the same values in `.dev.vars` and run `bunx wrangler dev`.
 
 GitHub Actions checks every push and pull request. Pushes to `master` also deploy when the repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are configured.
 
@@ -153,7 +157,7 @@ Run `bun run check` for TypeScript checks, tests and a dry-run Worker build.
 - <a name="design"></a>[public/](public/) holds the single-page interface, composer and service worker. The desktop layout has three columns for folders, conversations and the reader. On a phone you see one view at a time, with the folders in a drawer under the list. Light and dark themes follow the system.
 - [src/core.ts](src/core.ts) talks to IMAP and SMTP. Saving a draft replaces the previous version in Drafts and keeps its message ID. The server copies existing attachments when you save.
 - [src/calendar.ts](src/calendar.ts) reads and writes events over CalDAV. They stay on the calendar's own server, and the browser keeps the month you last looked at for offline reading.
-- [src/app.ts](src/app.ts) handles accounts, sign-in, live updates, snooze and scheduled sends. [src/rules.ts](src/rules.ts) keeps the rules and runs them when IMAP IDLE reports new mail, when a page opens, and every two minutes. They act only on mail that arrived since their last run. Mail you move back to the Inbox stays there. [minimail.ts](minimail.ts) runs it locally with Bun. On Cloudflare, [src/worker.ts](src/worker.ts) serves the page and routes the API to a Durable Object that manages the mail connection and scheduled jobs.
+- [src/accounts.ts](src/accounts.ts) reads the accounts from the settings and from the form. [src/app.ts](src/app.ts) handles accounts, sign-in, live updates, snooze and scheduled sends. [src/rules.ts](src/rules.ts) keeps the rules and runs them when IMAP IDLE reports new mail, when a page opens, and every two minutes. They act only on mail that arrived since their last run. Mail you move back to the Inbox stays there. [minimail.ts](minimail.ts) runs it locally with Bun. On Cloudflare, [src/worker.ts](src/worker.ts) serves the page and routes the API to a Durable Object that manages the mail connection and scheduled jobs.
 - The server keeps each account's Inbox list as it last read it. A page shows that list at once and then asks the mailbox for a fresh one. A notification brings the list along, so the new mail is there when you open minimail.
 - The browser opens minimail from its own copy of the page, then looks for a newer version and offers to reload when there is one. It also remembers folder lists and up to 600 fetched messages for offline reading. If the server is unavailable while you write, the browser keeps a copy of the draft.
 
@@ -162,7 +166,7 @@ Run `bun run check` for TypeScript checks, tests and a dry-run Worker build.
 <details>
 <summary><a name="security-notes"></a>Security and privacy</summary>
 
-- Mailbox credentials stay on the server in `.env` or Cloudflare secrets. Both `.env` and `.dev.vars` are git-ignored.
+- Mailbox passwords stay on the server and are never sent back to the page. Those you set are in `.env` or Cloudflare secrets; both `.env` and `.dev.vars` are git-ignored. Those of accounts added in the app are kept with minimail's other data: in the Durable Object's storage on Cloudflare, or in `.minimail/data.json`, which only your user can read. Removing the account deletes its password.
 - Sign in with a password or register a passkey. Sessions last a year and can be revoked individually in **Settings**. For sign-in, the server stores only token hashes, and it limits repeated password attempts. HTTPS session cookies use `HttpOnly`, `Secure` and `SameSite=Strict`.
 - Besides your settings, the server stores the senders, subjects and previews of your Inbox list, so it can show the list at once. The messages themselves stay in your mailbox.
 - HTML mail renders in a sandbox. Scripts and forms are blocked. Remote images load as they would in most mail apps.

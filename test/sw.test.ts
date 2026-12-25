@@ -112,5 +112,5 @@ test("the page starts from the copy kept here; a new version is kept whole, and 
   await b.send("message", { data: { type: "loaded" } });
   expect(b.told).toEqual([{ type: "version" }]);
   expect(await (await b.load("/app")).text()).toBe(app(2));
-  for (const f of ["/app.js", "/calendar.js", "/compose.js", "/lib.js", "/net.js", "/rules.js"]) expect(await (await b.load(f)).text()).toBe(`${f} 2`);
+  for (const f of ["/accounts.js", "/app.js", "/calendar.js", "/compose.js", "/lib.js", "/net.js", "/rules.js"]) expect(await (await b.load(f)).text()).toBe(`${f} 2`);
 });

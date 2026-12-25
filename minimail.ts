@@ -9,7 +9,7 @@ const env = Bun.env as Record<string, string | undefined>;
 const dir = import.meta.dir, pub = `${dir}/public`;
 const hostname = env.HOST || "127.0.0.1", trustLoopback = ["127.0.0.1", "localhost", "::1"].includes(hostname);
 
-// What minimail remembers besides your mail (sessions, passkeys, push devices, rules, scheduled jobs): .minimail/data.json.
+// What minimail remembers besides your mail (sessions, passkeys, push devices, rules, scheduled jobs, accounts added in the app): .minimail/data.json.
 const dataDir = env.DATA_DIR || `${dir}/.minimail`, file = `${dataDir}/data.json`;
 mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 const store = memoryStore(existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {}, data => {
@@ -33,6 +33,7 @@ const host: Host = {
 };
 // A mail's picture is fetched only from a public address, and a name may point into this computer's network.
 const app = createApp(env, host, { trustLoopback, lookup: h => lookup(h, { all: true }).then(a => a.map(x => x.address)) });
+await app.ready();
 
 // The page's headers come from public/_headers, the same file Cloudflare reads.
 const rules = parseHeaders(existsSync(`${pub}/_headers`) ? readFileSync(`${pub}/_headers`, "utf8") : "");
@@ -70,4 +71,4 @@ const server = Bun.serve<{ stop?: () => void }>({
   },
 });
 app.wake().catch(e => console.error("wake:", e.message)); // jobs that came due while minimail was off
-console.log(`minimail → ${server.url} · ${app.accounts.map(a => a.email).join(", ")}`);
+console.log(`minimail → ${server.url} · ${[...app.accounts.values()].map(a => a.email).join(", ")}`);

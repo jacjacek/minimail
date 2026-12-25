@@ -11,3 +11,9 @@ export async function jsonBody(req: Request): Promise<any> {
   if (req.headers.get("content-type")?.split(";")[0] != "application/json") throw fail(415, "Expected JSON");
   return req.json();
 }
+
+/** What a promise gives, or an error if it takes longer than this. */
+export function within<T>(ms: number, p: Promise<T>): Promise<T> {
+  let t: ReturnType<typeof setTimeout>;
+  return Promise.race([p, new Promise<never>((_, no) => { t = setTimeout(() => no(new Error("no answer")), ms); })]).finally(() => clearTimeout(t));
+}
