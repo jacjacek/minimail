@@ -24,7 +24,7 @@ export function ruleName(q) {
 }
 export const q$ = o => new URLSearchParams(o).toString();
 export const who = a => (a ? a.name || a.address : "");
-export const full = a => (a ? (a.name ? `${a.name} <${a.address}>` : a.address) : "");
+export const full = a => (!a ? "" : a.name && a.name != a.address ? `${/[",;<>]/.test(a.name) ? `"${a.name.replace(/"/g, "")}"` : a.name} <${a.address}>` : a.address);
 export const size = n => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.ceil(n / 1024)} KB` : `${(n / 1048576).toFixed(1).replace(/\.0$/, "")} MB`;
 // A file's name cut in the middle when it doesn't fit: the start ends in "…", the end with its extension stays.
 export const fileName = n => {
@@ -156,6 +156,49 @@ export function dayName(k, now = new Date()) {
   const n = daysBetween(now, dayAt(k)), d = dayAt(k), date = say(d, { day: "numeric", month: "long" });
   return `${n == 0 ? "today" : n == 1 ? "tomorrow" : say(d, { weekday: "long" })}, ${date}`;
 }
+
+// How an event repeats, as its file says it ("FREQ=MONTHLY;BYDAY=-1FR"), and as the form does:
+// { freq, every, days: ["MO"], dates: ["15"], months: ["6"], nth: "-1", on: "FR" }; nth: the first … the last Friday, weekday.
+export const WEEK = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"], KINDS = { day: WEEK, weekday: WEEK.slice(0, 5), "weekend day": WEEK.slice(5) };
+export const NTH = { 1: "first", 2: "second", 3: "third", 4: "fourth", 5: "fifth", "-1": "last" }, UNITS = { DAILY: "day", WEEKLY: "week", MONTHLY: "month", YEARLY: "year" };
+const ruleOf = rule => Object.fromEntries(rule.split(";").map(x => x.split("=")));
+export function repeatRule({ freq, every, days, dates, months, nth, on }) {
+  const month = freq == "MONTHLY", year = freq == "YEARLY";
+  return Object.entries({ FREQ: freq, INTERVAL: every > 1 && every, BYMONTH: year && months, BYMONTHDAY: month && !nth && dates,
+    BYDAY: freq == "WEEKLY" ? days : (month || year) && nth && (KINDS[on] || nth + on), BYSETPOS: (month || year) && KINDS[on] && nth }).filter(([, v]) => v && `${v}`).map(x => x.join("=")).join(";");
+}
+// null for none, or a rule another app made that the form can't say.
+export function repeatParts(rule) {
+  const p = ruleOf(rule), list = k => p[k]?.split(",") || [], [, n, d] = p.BYDAY?.match(/^(-?\d)(..)$/) || [], sorted = x => [...x].sort().join();
+  const kind = p.BYSETPOS && Object.keys(KINDS).find(k => sorted(KINDS[k]) == sorted(list("BYDAY")));
+  const parts = { freq: p.FREQ, every: Number(p.INTERVAL) || 1, days: p.FREQ == "WEEKLY" ? list("BYDAY") : [], dates: list("BYMONTHDAY"), months: list("BYMONTH"), nth: n || (kind && p.BYSETPOS) || "", on: d || kind || "MO" };
+  const same = s => sorted(s.replace(/;WKST=..|;INTERVAL=1(?!\d)/g, "").split(/[;=,]/)); // whatever the order
+  return rule && same(repeatRule(parts)) == same(rule) && (p.FREQ != "YEARLY" || !parts.nth || p.BYMONTH) ? parts : null;
+}
+// What the day it starts on says anyway; and a rule without that: "every week on Monday", when it's a Monday. Then it moves with it.
+export const weekdayOf = d => WEEK[(d.getDay() + 6) % 7];
+export const repeatOn = (k, d = dayAt(k)) => ({ days: [weekdayOf(d)], dates: [`${d.getDate()}`], months: [`${d.getMonth() + 1}`] });
+export function repeatPlain(rule, k) {
+  const r = rule && repeatParts(rule), own = repeatOn(k);
+  return r && !r.nth && Object.keys(own).every(x => r[x].every(y => y == own[x])) ? repeatRule({ ...r, days: "", dates: "", months: "" }) : rule;
+}
+export const weekday = (id, how = "short") => say(dayAt(`2024-01-0${WEEK.indexOf(id) + 1}`), { weekday: how }), monthName = n => say(new Date(2024, n - 1), { month: "short" }); // a year that starts on a Monday
+export function repeatText(rule) {
+  const { FREQ, INTERVAL: n, COUNT } = ruleOf(rule), r = repeatParts(rule);
+  const on = r?.nth ? `the ${NTH[r.nth]} ${KINDS[r.on] ? r.on : weekday(r.on, "long")}` : r && [...r.days.map(x => weekday(x)), ...r.dates].join(", ");
+  return `Every ${n > 1 ? `${n} ${UNITS[FREQ]}s` : UNITS[FREQ]}${on ? ` on ${on}` : ""}${r?.months.length ? ` in ${r.months.map(monthName).join(", ")}` : ""}${COUNT ? `, ${COUNT} times` : ""}`;
+}
+// "15 min", "2 hours", "1 day"; and an alert so long from the start, or from the midnight a day starts with.
+export function amount(m) {
+  const [x, unit] = [[10080, "week"], [1440, "day"], [60, "hour"], [1, "min"]].find(([x]) => m % x == 0);
+  return `${m / x} ${unit}${m == x || x == 1 ? "" : "s"}`;
+}
+export function alertText(m, days) {
+  const far = days ? Math.floor(m / 1440) * 1440 : m, text = far ? `${amount(Math.abs(far))} ${far < 0 ? "before" : "after"}` : days ? "On the day" : "When it starts";
+  return days ? `${text}, ${new Date(2024, 0, 1, 0, m - far).toTimeString().slice(0, 5)}` : text;
+}
+// The same alert when the event turns into a whole day (at nine), or back into hours.
+export const alertFor = (m, days) => (days ? Math.ceil(m / 1440) * 1440 + 540 : m - 540);
 
 // ---- reading and answering ----
 // Plain text, split into what was written and the quoted history at the end ("On …, someone wrote:" and the "> " lines).

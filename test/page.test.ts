@@ -1,6 +1,6 @@
 // The page's own logic (public/lib.js): quoting, replies, dates, matching. Dates are built in local time.
 import { describe, expect, test } from "bun:test";
-import { addDays, addMonths, answer, b64, contrast, cycle, darkBg, day, dayAt, dayBars, dayBlocks, dayKey, dayName, daysFrom, daysName, esc, eventDays, eventHours, eventSpan, eventTime, eventWhen, fuzzy, linkify, monthDays, onDay, others, quickTimes, readableOn, rgba, ruleFields, ruleName, ruleQuery, sinks, size, splitQuote, token, when } from "../public/lib.js";
+import { addDays, addMonths, alertFor, alertText, amount, answer, b64, contrast, cycle, darkBg, day, dayAt, dayBars, dayBlocks, dayKey, dayName, daysFrom, daysName, esc, eventDays, eventHours, eventSpan, eventTime, eventWhen, fuzzy, linkify, monthDays, onDay, others, quickTimes, readableOn, rgba, ruleFields, ruleName, ruleQuery, sinks, size, splitQuote, token, when, full, repeatParts, repeatPlain, repeatRule, repeatText } from "../public/lib.js";
 
 describe("reading", () => {
   test("quoted history at the end folds away, with its 'On …, someone wrote:'", () => {
@@ -207,5 +207,37 @@ describe("the calendar", () => {
     expect(eventWhen(days("2026-12-29", "2027-01-02"))).toBe("wtorek, 29 grudnia 2026 – piątek, 1 stycznia 2027");
     const now = new Date("2026-12-25T23:30");
     expect(["2026-12-25", "2026-12-26", "2026-12-28"].map(k => dayName(k, now))).toEqual(["today, 25 grudnia", "tomorrow, 26 grudnia", "poniedziałek, 28 grudnia"]);
+  });
+});
+
+describe("the form for an event", () => {
+  test("how it repeats: into the form's fields and back, whatever the order", () => {
+    for (const r of ["FREQ=DAILY", "FREQ=DAILY;INTERVAL=3", "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE", "FREQ=MONTHLY;BYMONTHDAY=1,15", "FREQ=MONTHLY;BYDAY=-1FR", "FREQ=MONTHLY;BYDAY=2TU",
+      "FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1", "FREQ=YEARLY;BYMONTH=1,6", "FREQ=YEARLY;BYMONTH=11;BYDAY=4TH"]) expect(repeatRule(repeatParts(r)!)).toBe(r);
+    expect(repeatRule(repeatParts("FREQ=WEEKLY;WKST=SU;BYDAY=WE,MO;INTERVAL=1")!)).toBe("FREQ=WEEKLY;BYDAY=WE,MO");
+    for (const r of ["FREQ=WEEKLY;COUNT=5", "FREQ=MONTHLY;BYDAY=MO", "FREQ=MONTHLY;BYDAY=MO,TU;BYSETPOS=1", "FREQ=YEARLY;BYDAY=20MO", "FREQ=YEARLY;BYDAY=1MO", "FREQ=MONTHLY;BYDAY=1MO,3MO"]) expect(repeatParts(r)).toBeNull(); // more than the form can say
+    expect(repeatParts("")).toBeFalsy();
+  });
+
+  test("what the start's day says anyway isn't said twice", () => {
+    expect(repeatPlain("FREQ=WEEKLY;BYDAY=MO", "2027-01-04")).toBe("FREQ=WEEKLY"); expect(repeatPlain("FREQ=WEEKLY;BYDAY=TU", "2027-01-04")).toBe("FREQ=WEEKLY;BYDAY=TU");
+    expect(repeatPlain("FREQ=MONTHLY;INTERVAL=2;BYMONTHDAY=4", "2027-01-04")).toBe("FREQ=MONTHLY;INTERVAL=2"); expect(repeatPlain("FREQ=MONTHLY;BYDAY=1MO", "2027-01-04")).toBe("FREQ=MONTHLY;BYDAY=1MO");
+    expect(repeatPlain("FREQ=WEEKLY;COUNT=5", "2027-01-04")).toBe("FREQ=WEEKLY;COUNT=5"); expect(repeatPlain("", "2027-01-04")).toBe("");
+  });
+
+  test("said in words", () => {
+    expect(["FREQ=DAILY", "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE", "FREQ=MONTHLY;BYDAY=-1FR", "FREQ=MONTHLY;BYDAY=SA,SU;BYSETPOS=1", "FREQ=YEARLY;BYMONTH=6;BYDAY=2SU", "FREQ=WEEKLY;COUNT=5"].map(repeatText))
+      .toEqual(["Every day", "Every 2 weeks on pon., śr.", "Every month on the last piątek", "Every month on the first weekend day", "Every year on the second niedziela in cze", "Every week, 5 times"]);
+    expect([5, 60, 90, 120, 1440, 10080].map(amount)).toEqual(["5 min", "1 hour", "90 min", "2 hours", "1 day", "1 week"]);
+    expect([0, -15, -1440, 5].map(m => alertText(m, false))).toEqual(["When it starts", "15 min before", "1 day before", "5 min after"]);
+    expect([540, -900, -9540, -15].map(m => alertText(m, true))).toEqual(["On the day, 09:00", "1 day before, 09:00", "1 week before, 09:00", "1 day before, 23:45"]);
+  });
+
+  test("alerts keep their day when hours come and go", () => {
+    expect([0, -15, -1440, -2880].map(m => alertFor(m, true))).toEqual([540, 540, -900, -2340]); expect([540, -900].map(m => alertFor(m, false))).toEqual([0, -1440]);
+  });
+
+  test("an address whose name has a comma stays one address", () => {
+    expect([{ name: "Ellis, Nora", address: "n@x.org" }, { name: "Ben", address: "b@x.org" }, { name: "c@x.org", address: "c@x.org" }].map(full)).toEqual(['"Ellis, Nora" <n@x.org>', "Ben <b@x.org>", "c@x.org"]);
   });
 });

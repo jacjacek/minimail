@@ -3,6 +3,7 @@
 // fetch for /api/*, the live WebSocket, localStorage and IndexedDB (so the real mailbox's copies on this site are
 // never read or touched), history (so the frame adds no steps to the home page's back button), notifications and the
 // service worker. Nothing leaves the browser and nothing is kept: a reload starts the sample afresh.
+import { addDays, dayAt, dayKey, KINDS, repeatParts, weekdayOf } from "./lib.js";
 import { paint } from "./landing/paint.js";
 
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -243,42 +244,72 @@ const until = new Map([[council.mid, morning(((8 - new Date().getDay()) % 7) || 
 // ---- the calendar: Sam's, and the studio's ----
 const CALENDARS = [{ id: "/sam/", name: "Sam", write: true }, { id: "/studio/", name: "Studio", write: true }];
 const next7 = weekday => ((weekday + 7 - new Date().getDay()) % 7) || 7; // days until the next one, never today
-const event = (cal, summary, start, end, more = {}) => ({ id: `${cal}${newMid()}`, cal, summary, location: "", notes: "", link: "", start, end, every: 0, skip: [], people: [], organizer: "", ...more });
+const event = (cal, summary, start, end, more = {}) => ({ id: `${cal}${newMid()}`, cal, summary, location: "", notes: "", link: "", start, end, zone: "", repeat: "", until: "", skip: [], alerts: [], travel: 0, free: false, files: [], people: [], organizer: "", ...more });
 const hour = (days, h, minutes, long) => { const t = morning(days, h) + minutes * MIN; return [{ at: new Date(t).toISOString(), tz: "", allDay: false }, { at: new Date(t + long * MIN).toISOString(), tz: "", allDay: false }]; };
 const whole = (days, n = 1) => [days, days + n].map(d => ({ at: local(morning(d)).slice(0, 10), tz: "", allDay: true }));
 let events = [
   event("/sam/", "Lunch with Nora and Theo", ...hour(next7(6), 12, 30, 120), { location: "Mabel's, the window table", notes: "Six of us, and a high chair." }),
   event("/sam/", "June's birthday", ...whole(1)),
-  event("/sam/", "Water June's plants", ...hour(next7(3) - 14, 18, 0, 30), { every: 7, notes: "The spare keys are in the blue bowl by the door. The fern by the window likes a little extra." }),
-  event("/studio/", "Studio breakfast", ...hour(next7(1) - 14, 9, 30, 45), { every: 7, location: "Studio, second floor", people: [P.priya, P.mia].map(p => ({ name: p.name, status: "accepted" })) }),
+  event("/sam/", "Water June's plants", ...hour(next7(3) - 14, 18, 0, 30), { repeat: "FREQ=WEEKLY", notes: "The spare keys are in the blue bowl by the door. The fern by the window likes a little extra." }),
+  event("/studio/", "Studio breakfast", ...hour(next7(1) - 14, 9, 30, 45), { repeat: "FREQ=WEEKLY", location: "Studio, second floor", alerts: [-10], people: [P.priya, P.mia].map(p => ({ name: p.name, address: p.address, status: "accepted" })) }),
   event("/studio/", "Proofs back to the printer", ...hour(0, 16, 0, 30), { notes: "Page eight: check the shadows in the harbour photo." }),
   event("/studio/", "Last pass on the layout", ...hour(0, 10, 30, 90), { location: "Studio, second floor" }),
   event("/studio/", "Call with Leo", ...hour(0, 11, 0, 45), { notes: "The invoice, and what comes after the November pieces." }),
-  event("/sam/", "Dentist", ...hour(-1, 8, 30, 45)),
+  event("/sam/", "Dentist", ...hour(-1, 8, 30, 45), { travel: 30, alerts: [-60] }),
   event("/studio/", "Paper samples", ...hour(-2, 13, 0, 60), { location: "At the mill" }),
   event("/sam/", "Oskar comes for the bike", ...hour(2, 17, 30, 30)),
   event("/sam/", "Lisbon", ...whole(next7(5) + 7, 4), { notes: "The boarding pass is in the Archive: “Your trip to Lisbon”." }),
 ];
+// Whether an event that starts on one day happens on another too, by its rule (lib.js: repeatParts).
+function repeatsOn(rule, first, k) {
+  const r = repeatParts(rule), a = dayAt(first), d = dayAt(k), days = Math.round((d - a) / 864e5), months = (d.getFullYear() - a.getFullYear()) * 12 + d.getMonth() - a.getMonth(), date = d.getDate();
+  const on = weekdayOf(d), last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(), each = n => n % r.every == 0;
+  if (r.nth) { // the first weekday, the last Friday: those of the month, counted
+    const kinds = KINDS[r.on] || [r.on], all = Array.from({ length: last }, (_, i) => i + 1).filter(n => kinds.includes(weekdayOf(new Date(d.getFullYear(), d.getMonth(), n))));
+    if (all.at(r.nth > 0 ? r.nth - 1 : -1) != date) return false;
+  }
+  return { DAILY: () => each(days), WEEKLY: () => (r.days.length ? r.days.includes(on) : days % 7 == 0) && each(Math.floor((days + (a.getDay() + 6) % 7) / 7)),
+    MONTHLY: () => each(months) && (r.nth || (r.dates.length ? r.dates.includes(String(date)) : date == a.getDate())),
+    YEARLY: () => each(d.getFullYear() - a.getFullYear()) && (r.months.length ? r.months.includes(String(d.getMonth() + 1)) : d.getMonth() == a.getMonth()) && (r.nth || date == a.getDate()) }[r.freq]();
+}
+const shift = (w, days) => { if (w.allDay) return { ...w, at: addDays(w.at, days) }; const d = new Date(w.at); d.setDate(d.getDate() + days); return { ...w, at: d.toISOString() }; };
+const dayOf = w => (w.allDay ? w.at : dayKey(new Date(w.at)));
 function between(from, to) {
-  const out = [];
-  for (const { every, skip, ...e } of events) for (let n = 0; n < 200; n++) {
-    const [start, end] = [e.start, e.end].map(w => { const d = new Date(w.at); d.setDate(d.getDate() + n * every); return { ...w, at: w.allDay ? w.at : d.toISOString() }; });
-    if (+new Date(start.at) >= to) break;
-    if (+new Date(end.at) > from && !skip.includes(start.at)) out.push({ ...e, start, end, rid: every ? start.at : "", repeats: !!every, edit: true, mine: true });
-    if (!every) break;
+  const out = [], until = dayKey(new Date(to));
+  for (const { skip, ...e } of events) {
+    const first = dayOf(e.start), more = { edit: true, mine: true, repeats: !!e.repeat, rid: "" };
+    for (let n = 0, k = first; k <= until && (!e.until || k <= e.until); k = addDays(first, ++n)) {
+      if (!n || repeatsOn(e.repeat, first, k)) {
+        const start = shift(e.start, n), end = shift(e.end, n);
+        if (+new Date(end.at) > from && +new Date(start.at) < to && !skip.includes(start.at)) out.push({ ...e, ...more, start, end, ...(e.repeat && { rid: start.at }) });
+      }
+      if (!e.repeat) break;
+    }
   }
   return out;
 }
+// The time it is on a zone's clocks, as an instant.
+const instant = (at, zone) => { const t = Date.parse(`${at}Z`), ahead = x => Date.parse(`${new Date(x).toLocaleString("sv", { timeZone: zone }).replace(" ", "T")}Z`) - x; return new Date(t - ahead(t - ahead(t))).toISOString(); };
 function calendarRoute(path, p, b) {
-  if (!path) return { calendars: CALENDARS, list: between(+new Date(p.get("from")), +new Date(p.get("to"))) };
+  if (!path) return { calendars: CALENDARS, guests: true, files: true, list: between(+new Date(p.get("from")), +new Date(p.get("to"))) };
+  if (path == "/attach") { events.find(e => e.id == p.get("id")).files.push({ key: newMid(), name: b.get("file").name, link: URL.createObjectURL(b.get("file")) }); return { ok: true }; }
   const was = JSON.stringify(events), old = events.find(e => e.id == b.id);
   if (path == "/restore") { events = JSON.parse(b.was); return { ok: true }; }
   if (b.id && !old) throw fail(404, "That event is gone");
-  const one = old?.every && b.rid;
+  const one = old?.repeat && b.rid && !b.all;
   if (one) old.skip.push(b.rid); else events = events.filter(e => e != old);
   if (path == "/remove") return { id: b.id, was };
-  if (!b.summary?.trim()) throw fail(400, "Give it a title");
-  const { id, rid, cal, ...typed } = b, now = event(old?.cal || CALENDARS.find(c => c.id == cal)?.id || "/sam/", "", null, null, { ...(old && !one && old), ...typed });
+  const { id, rid, cal, all, guests, files, start, end, ...typed } = b, had = old ? { ...old, ...(one && { id: `${old.cal}${newMid()}`, repeat: "", until: "", skip: [], ...between(+new Date(rid) - 864e5, +new Date(rid) + 864e5).find(e => e.rid == rid) }) } : {};
+  const now = event(old?.cal || CALENDARS.find(c => c.id == cal)?.id || "/sam/", "", null, null, { ...had, ...typed });
+  if (!now.summary.trim()) throw fail(400, "Give it a title");
+  if (start) [now.start, now.end] = [start, end].map(({ at }) => ({ at: at.length > 10 ? instant(at, b.zone) : at, tz: "", allDay: at.length == 10 }));
+  if (start && all && b.repeat !== "") { const n = Math.round((dayAt(dayOf(old.start)) - dayAt(rid.length > 10 ? dayKey(new Date(rid)) : rid)) / 864e5); now.start = shift(now.start, n); now.end = shift(now.end, n); now.skip = []; }
+  if (now.repeat) { // it starts on the first day the rule means
+    const first = dayOf(now.start), n = Array.from({ length: 800 }, (_, i) => i).find(i => repeatsOn(now.repeat, first, addDays(first, i))) || 0;
+    now.start = shift(now.start, n); now.end = shift(now.end, n);
+  }
+  if (files) now.files = now.files.filter(f => files.includes(f.key));
+  if (guests !== undefined) now.people = guests.split(/[,;]\s*/).filter(x => x.includes("@")).map(x => { const [, name, address] = x.match(/^(.*?)\s*<(.+)>$/) || [, "", x.trim()]; return now.people.find(p => p.address == address) || { name: name || address, address, status: "needs-action" }; });
   events.push(now);
   return { id: now.id, was };
 }

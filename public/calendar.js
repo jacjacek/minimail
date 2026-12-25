@@ -3,8 +3,10 @@
 // the days themselves: one, three or a week; on a phone they take the month's place. An event opens in a card. The
 // events are the ones your phone has: the server reads and writes them where they are (src/calendar.ts).
 import { closeMenus, cover, ghosts, goTo, ib, isPhone, lb, menu, offerUndo, reveal, showCard, spot, tip, toast } from "./app.js";
+import { suggestIn } from "./compose.js";
 import {
-  $, $$, addDays, addMonths, dayAt, dayBars, dayBlocks, dayKey, dayName, daysFrom, daysName, esc, eventDays, eventHours, eventWhen, linkify, localInput, monthDays, onDay, q$, say,
+  $, $$, addDays, addMonths, alertFor, alertText, amount, dayAt, dayBars, dayBlocks, dayKey, dayName, daysFrom, daysName, esc, eventDays, eventHours, eventWhen, fileName, full, KINDS, linkify,
+  localInput, monthDays, monthName, NTH, onDay, q$, repeatOn, repeatParts, repeatPlain, repeatRule, repeatText, say, UNITS, WEEK, weekday,
 } from "./lib.js";
 import { acct, api, store } from "./net.js";
 
@@ -19,7 +21,8 @@ const find = k => data?.list.find(e => key(e) == k), calOf = e => data.calendars
 
 export function showCalendar(k = today()) {
   goTo("calendar");
-  data ??= store.get("calendar"); // the month last looked at: there at once, without a connection too
+  const last = store.get("calendar"); // the month last looked at: there at once, without a connection too
+  if (last && "guests" in last) data ??= last; // not one an older version kept, without all that's shown now
   day = ""; placed = false; pick(k);
 }
 // Another account, or something changed: what was read before is no good now.
@@ -146,10 +149,13 @@ const SAID = { declined: " (declined)", tentative: " (maybe)" };
 function openEvent(b) {
   const e = find(b.dataset.ev), cal = e && calOf(e); if (!cal) return;
   const act = (cmd, icon, label, k) => `<button data-cmd="${cmd}" title="${esc(tip(label, k))}">${lb(icon, label)}</button>`;
-  const facts = [["Where", linkify(e.location)], ["Link", linkify(e.link)], ["From", esc(e.organizer)],
-    ["With", esc(e.people.map(p => p.name + (SAID[p.status] || "")).join(", "))], ["Calendar", data.calendars.length > 1 && esc(cal.name)]].filter(x => x[1]);
+  const files = e.files.map(f => `<a href="${esc(f.link || `/api/calendar/file?${q$({ id: e.id, rid: e.rid, key: f.key, a: acct })}`)}" target="_blank" rel="noopener">${esc(f.name)}</a>`).join("<br>");
+  const facts = [["Where", linkify(e.location)], ["Travel", e.travel && amount(e.travel)], ["Link", linkify(e.link)], ["From", esc(e.organizer)],
+    ["With", esc(e.people.map(p => p.name + (SAID[p.status] || "")).join(", "))], ["Alert", e.alerts.map(m => alertText(m, e.start.allDay)).join("\n")], ["Files", files],
+    ["Zone", known(e.zone) && wall(e.start.at, e.zone) != wall(e.start.at, here) && `${wall(e.start.at, e.zone).slice(11)} ${esc(e.zone.replace(/_/g, " "))}`],
+    ["Shows as", e.free && "Free"], ["Calendar", data.calendars.length > 1 && esc(cal.name)]].filter(x => x[1]);
   carded = key(e);
-  showCard(b, `<div class="event"><b>${esc(title(e))}</b>${esc(eventWhen(e))}${e.repeats ? "<span>Repeats</span>" : ""}</div>
+  showCard(b, `<div class="event"><b>${esc(title(e))}</b>${esc(eventWhen(e))}${e.repeats ? `<span>${e.repeat ? repeatText(e.repeat) : "Repeats"}${e.until ? `, until ${say(dayAt(e.until), { day: "numeric", month: "long", year: "numeric" })}` : ""}</span>` : ""}</div>
     ${facts.length ? `<dl>${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>` : ""}${e.notes ? `<div class="text">${linkify(words(e.notes))}</div>` : ""}
     <div class="cacts">${e.edit ? act("eventedit", "pen", "Edit", "e") : ""}${cal.write ? act("eventdelete", "trash", "Delete", "#") : ""}</div>`, "Event", { beside: true });
 }
@@ -177,62 +183,145 @@ async function drop(e, rid = "") {
   changed();
 }
 
-// The form for a new event, or an open one. It keeps the length as you move the start, and what you didn't touch goes
-// back exactly as it came.
-const dlg = $("#evdlg"), el = dlg.elements, TEXT = ["summary", "location", "notes"], FIELDS = [...TEXT, "start", "end"].map(f => el[f]);
-let editing = null, long = 0;
+// ---- the form for a new event, or an open one ----
+// Only what you change goes to the server, so the rest stays as it's written there. What's used less waits behind "More".
+const dlg = $("#evdlg"), el = dlg.elements, here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const TEXT = ["summary", "location", "notes", "guests", "link"], PRESETS = ["", "FREQ=DAILY", "FREQ=WEEKLY", "FREQ=WEEKLY;INTERVAL=2", "FREQ=MONTHLY", "FREQ=YEARLY"];
+const ALERTS = [0, -5, -10, -15, -30, -60, -120, -1440, -2880, -10080], DAY_ALERTS = [540, -900, -2340, -9540]; // a whole day's are at nine
+let editing = null, was = {}, long = 0, from0 = ""; // long, from0: how long it is and the day it starts, as last seen
+let rule = null, alerts = [], files = []; // rule: a custom one's parts; files: those it has (with a key), and new ones
 const allDay = () => el.start.type == "date", length = () => el.end.valueAsNumber - el.start.valueAsNumber;
 const status = (t, err) => { const s = dlg.querySelector("[role=status]"); s.textContent = t; s.className = "grow" + (err ? " err" : ""); };
+const typedRule = () => ({ ...rule, every: Number(el.every.value) || 1, freq: el.freq.value, nth: el.nth.value, on: el.on.value });
+const repeat = () => (el.repeat.value == "custom" ? repeatRule(typedRule()) : el.repeat.value);
+const values = () => ({ ...Object.fromEntries([...TEXT, "start", "end", "zone", "until"].map(f => [f, el[f].value])), days: allDay(), repeat: repeat(), alerts, travel: Number(el.travel.value), free: !!el.free.value, files: files.map(f => f.key || "") });
+const touched = () => { const now = values(); return Object.keys(now).filter(k => JSON.stringify(now[k]) != JSON.stringify(was[k])); };
+export const typing = () => !dlg.hidden && touched().length > 0; // app.js: a click beside the form doesn't lose it
+// A list to choose from, with what's chosen in it even when it isn't one of the usual ones.
+function choose(x, list, label, value) {
+  x.innerHTML = [...new Set([...list, value])].map(v => `<option value="${esc(v)}">${esc(label(v))}</option>`).join(""); x.value = value;
+}
+// A moment on the clocks of a zone, as the form's fields have it.
+const wall = (t, zone) => new Date(t).toLocaleString("sv", { timeZone: zone }).slice(0, 16).replace(" ", "T");
+const known = zone => { try { return zone && wall(0, zone) && zone; } catch { return ""; } };
 function asDays(days) {
   for (const x of [el.start, el.end]) x.type = days ? "date" : "datetime-local"; // and their values are gone
-  el.allday.setAttribute("aria-pressed", days);
+  el.allday.setAttribute("aria-pressed", days); $("#evzone").hidden = days;
 }
 // at: when a new one starts, if not at the next full hour (today) or at nine (another day).
 export async function editEvent(e = {}, at) {
   closeMenus();
-  editing = e;
-  const { start, end } = e, days = !!start?.allDay, k = spot == "calendar" ? day : today(), soon = new Date(); soon.setHours(soon.getHours() + 1, 0, 0, 0);
+  editing = e; rule = null; alerts = e.alerts || []; files = [...(e.files || [])];
+  const { start, end } = e, days = !!start?.allDay, zone = known(e.zone) || here, k = spot == "calendar" ? day : today(), soon = new Date(); soon.setHours(soon.getHours() + 1, 0, 0, 0);
   asDays(days);
-  el.start.value = days ? start.at : start ? localInput(new Date(start.at)) : at || (k == today() ? localInput(soon) : `${k}T09:00`);
-  if (end) el.end.value = days ? eventDays(e)[1] : localInput(new Date(end.at)); else el.end.valueAsNumber = el.start.valueAsNumber + 36e5;
-  for (const f of TEXT) el[f].value = e[f] || "";
-  for (const x of FIELDS) x.was = x.value;
-  long = length();
-  status(e.repeats ? "It repeats. This changes only this one." : e.mine && e.people?.length ? "Everyone invited may hear of the change." : "");
-  $("#evcal").hidden = true;
-  dlg.hidden = false; cover(true); menu.back = document.activeElement;
+  el.start.value = days ? start.at : start ? wall(start.at, zone) : at || (k == today() ? localInput(soon) : `${k}T09:00`);
+  if (end) el.end.value = days ? eventDays(e)[1] : wall(end.at, zone); else el.end.valueAsNumber = el.start.valueAsNumber + 36e5;
+  for (const f of TEXT) el[f].value = f == "guests" ? (e.people || []).map(full).join(", ") : e[f] || "";
+  long = length(); from0 = el.start.value.slice(0, 10);
+  el.all.value = ""; el.until.value = e.until || ""; el.free.value = e.free ? "1" : "";
+  choose(el.zone, Intl.supportedValuesOf("timeZone"), z => z.replace(/_/g, " "), zone);
+  choose(el.travel, [0, 5, 15, 30, 60, 90, 120], m => (m ? amount(m) : "None"), e.travel || 0);
+  const now = repeatPlain(e.repeat || "", from0);
+  choose(el.repeat, [...PRESETS, now, "custom"], r => (r == "custom" ? "Custom…" : r ? repeatText(r) : "Never"), now);
+  drawRepeat(); drawAlerts(); drawFiles(); was = values();
+  dlg.classList.toggle("full", zone != here || !!(e.travel || e.free || e.link || e.files?.length));
+  status(e.mine && e.people?.length ? "Everyone invited may hear of the change." : "");
+  $("#evall").hidden = !e.rid; $("#evcal").hidden = true; offers();
+  dlg.hidden = false; dlg.scrollTop = 0; cover(true); menu.back = document.activeElement;
   el.summary.focus();
   // Which calendar a new one goes to, when there are several: the server's own choice first.
   if (e.id) return;
   if (!data) await loadCalendar({ quiet: true });
   const to = (data?.calendars || []).filter(c => c.write);
   el.cal.innerHTML = to.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("");
-  $("#evcal").hidden = to.length < 2;
+  $("#evcal").hidden = to.length < 2; offers();
 }
-export const typing = () => !dlg.hidden && FIELDS.some(x => x.value != x.was); // app.js: a click beside the form doesn't lose it
+// Guests and files only where the calendar's server takes care of them: it sends the invitations, and keeps the files.
+function offers() { $("#evguests").hidden = !data?.guests && !editing.people?.length; el.files.parentNode.hidden = !data?.files; }
+
+// How it repeats: for a new event, one that doesn't yet, or all the days of one that does.
+function drawRepeat() {
+  const on = !editing.rid || !!el.all.value, custom = el.repeat.value == "custom";
+  $("#evrep").hidden = !on; $("#evrule").hidden = !on || !custom; $("#evuntil").hidden = !on || !el.repeat.value || /COUNT/.test(el.repeat.value);
+  if (!custom) return;
+  const own = repeatOn(from0), f = el.freq.value, nth = el.nth.value, set = { WEEKLY: "days", MONTHLY: "dates", YEARLY: "months" }[f];
+  for (const k in own) if (!rule[k].length) rule[k] = own[k]; // the start's own day, until you say otherwise
+  choose(el.freq, Object.keys(UNITS), u => UNITS[u] + (el.every.value > 1 ? "s" : ""), f);
+  choose(el.nth, ["", ...Object.keys(NTH)], n => (n ? `the ${NTH[n]}` : f == "YEARLY" ? "the same day" : "these days"), nth);
+  $("#evnth").hidden = !/^[MY]/.test(f); el.on.hidden = !nth;
+  const count = n => Array.from({ length: n }, (_, i) => `${i + 1}`), label = { days: x => weekday(x, "narrow"), dates: String, months: monthName }[set];
+  $("#evpicks").innerHTML = !set || (f == "MONTHLY" && nth) ? "" : { days: WEEK, dates: count(31), months: count(12) }[set]
+    .map(v => `<button type="button" data-set="${set}" value="${v}" aria-pressed="${rule[set].includes(v)}"${set == "days" ? ` aria-label="${weekday(v, "long")}"` : ""}>${label(v)}</button>`).join("");
+}
+choose(el.freq, Object.keys(UNITS), u => UNITS[u], "WEEKLY"); choose(el.nth, [""], String, ""); choose(el.on, [...WEEK, ...Object.keys(KINDS)], x => (KINDS[x] ? x : weekday(x, "long")), "MO");
+el.repeat.onchange = () => {
+  if (el.repeat.value == "custom") {
+    rule = repeatParts(was.repeat) || repeatParts("FREQ=WEEKLY");
+    el.every.value = rule.every; el.freq.value = rule.freq; el.on.value = rule.on; choose(el.nth, [""], String, rule.nth);
+  }
+  drawRepeat();
+};
+el.all.onchange = el.freq.onchange = el.nth.onchange = el.every.oninput = drawRepeat;
+$("#evpicks").onclick = e => {
+  const b = e.target.closest("button"); if (!b) return;
+  b.setAttribute("aria-pressed", b.ariaPressed != "true");
+  const on = $$("#evpicks [aria-pressed=true]").map(x => x.value); if (on.length) rule[b.dataset.set] = on; else b.setAttribute("aria-pressed", true); // one stays
+};
+
+function drawAlerts(focus) {
+  const days = allDay(), box = $("#evalerts"), list = days ? DAY_ALERTS : ALERTS;
+  box.innerHTML = Array.from({ length: Math.max(alerts.length, Math.min(2, alerts.length + 1)) }, (_, i) => `<label><span>${["Alert", "Second"][i] || ""}</span><select aria-label="Alert ${i + 1}"></select></label>`).join("");
+  box.querySelectorAll("select").forEach((x, i) => { choose(x, ["", ...list], m => (m === "" ? "None" : alertText(m, days)), alerts[i] ?? ""); if (i == focus) x.focus(); });
+}
+$("#evalerts").onchange = e => {
+  const all = $$("#evalerts select"); alerts = [...new Set(all.map(x => x.value).filter(Boolean).map(Number))]; drawAlerts(all.indexOf(e.target));
+};
+function drawFiles() {
+  $("#evkept").innerHTML = files.map(({ name }, i) => `<span class="chip" title="${esc(name)}">${fileName(name)}<button type="button" value="${i}" aria-label="Remove ${esc(name)}" title="Remove">×</button></span>`).join("");
+}
+el.files.onchange = () => { files.push(...el.files.files); el.files.value = ""; drawFiles(); };
+$("#evkept").onclick = e => { const b = e.target.closest("button"); if (b) { files.splice(b.value, 1); drawFiles(); } };
+el.more.onclick = () => { dlg.classList.add("full"); dlg.querySelector(".rare:not([hidden]) select").focus(); };
+suggestIn(el.guests);
+el.guests.addEventListener("input", () => status(el.guests.value.includes("@") ? "Save sends an invitation." : ""));
+
 el.allday.onclick = () => {
   const days = !allDay(), [a, b] = [el.start, el.end].map(x => x.value.slice(0, 10)); if (!a || !b) return;
   asDays(days);
   el.start.value = days ? a : `${a}T09:00`; el.end.value = days ? b : `${b}T10:00`;
-  long = length();
+  long = length(); alerts = [...new Set(alerts.map(m => alertFor(m, days)))]; drawAlerts();
 };
-el.start.onchange = () => { if (el.start.value) el.end.valueAsNumber = el.start.valueAsNumber + long; };
+// It keeps its length as you move the start, and repeats on the new day if it was on the old one's.
+el.start.onchange = () => {
+  if (!el.start.value) return;
+  el.end.valueAsNumber = el.start.valueAsNumber + long;
+  if (rule) rule = repeatParts(repeatPlain(repeatRule(typedRule()), from0));
+  from0 = el.start.value.slice(0, 10); drawRepeat();
+};
 el.end.onchange = () => { if (length() >= 0) long = length(); };
 dlg.onkeydown = e => { if (e.key == "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); dlg.requestSubmit(); } };
 dlg.onsubmit = async ev => {
   ev.preventDefault();
-  const e = editing, days = allDay(), save = dlg.querySelector(".send"), a = acct; if (save.disabled) return;
+  const e = editing, save = dlg.querySelector(".send"), a = acct; if (save.disabled) return;
   if (length() < 0) return status("It ends before it starts", true);
-  const text = f => (el[f].value == el[f].was ? e[f] : el[f].value);
-  const time = f => { const { value: v, was } = el[f]; return { allDay: days, at: e[f] && v == was ? e[f].at : !days ? new Date(v).toISOString() : f == "end" ? addDays(v, 1) : v }; }; // a day's end is the day after
-  const now = { start: time("start"), end: time("end") };
+  const now = values(), keys = touched(), is = (...k) => !e.id || k.some(x => keys.includes(x)), all = !!el.all.value, repeats = !e.rid || all;
+  const timed = is("start", "end", "days", "zone") || (repeats && is("repeat")), body = { id: e.id, rid: e.rid, all, cal: el.cal.value };
+  for (const k of [...TEXT, "alerts", "travel", "free", "files"]) if (is(k)) body[k] = now[k];
+  if (timed) Object.assign(body, { zone: now.zone, start: { at: now.start }, end: { at: now.days ? addDays(now.end, 1) : now.end } }); // a day's end is the day after
+  if (repeats && (is("repeat", "until") || (timed && repeatParts(now.repeat)))) Object.assign(body, { repeat: now.repeat, until: now.until });
+  const news = files.filter(f => !f.key); body.files &&= body.files.filter(Boolean);
   save.disabled = true; status("Saving…");
   try {
-    const r = await api("/api/calendar/save", { id: e.id, rid: e.rid, cal: el.cal.value, ...Object.fromEntries(TEXT.map(f => [f, text(f)])), ...now });
+    const r = await api("/api/calendar/save", body); let failed = "";
+    for (const file of news) {
+      if (editing == e) status(`Adding ${file.name}…`);
+      const fd = new FormData(); fd.append("file", file, file.name);
+      await api(`/api/calendar/attach?${q$({ id: r.id, rid: (!all && e.rid) || "" })}`, fd).catch(err => { failed = err.message; });
+    }
     if (editing == e) closeMenus();
-    offerUndo(e.id ? "Saved" : "In your calendar", undoing(r));
+    offerUndo(e.id ? "Saved" : "In your calendar", undoing(r)); if (failed) toast(`Saved, but: ${failed}`, { err: true });
     if (a != acct) return;
-    const [k] = eventDays(now); if (spot == "calendar" && !e.id && !shown().includes(k)) day = k;
+    const k = now.start.slice(0, 10); if (spot == "calendar" && !e.id && !shown().includes(k)) day = k;
     changed();
   } catch (err) { editing == e && !dlg.hidden ? status(err.message, true) : toast(err.message, { err: true }); }
   finally { save.disabled = false; }

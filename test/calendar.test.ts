@@ -2,8 +2,9 @@
 // in CDATA, and the calendars on another host than the one asked first.
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { createApp } from "../src/app";
-import { calendarUrl, createCalendar, xml, type Edit } from "../src/calendar";
+import { calendarUrl, createCalendar, xml } from "../src/calendar";
 import type { Config, Mailbox } from "../src/core";
+import { type Edit } from "../src/events";
 import { readInvite } from "../src/ics";
 import { memoryStore } from "../src/store";
 
@@ -17,7 +18,7 @@ const WARSAW = ["BEGIN:VTIMEZONE", "TZID:Europe/Warsaw", "BEGIN:DAYLIGHT", "DTST
 const YOGA = ics(["UID:yoga", "SUMMARY:Yoga", "DTSTART;TZID=Europe/Warsaw:20261005T180000", "DTEND;TZID=Europe/Warsaw:20261005T190000", "RRULE:FREQ=WEEKLY"]).replace("BEGIN:VEVENT", `${WARSAW}\r\nBEGIN:VEVENT`);
 
 const realFetch = globalThis.fetch;
-let files: Map<string, string>, asked: { method: string; url: string; headers: Headers }[], etag = 0, password = "secret", moved = "";
+let files: Map<string, string>, asked: { method: string; url: string; headers: Headers }[], etag = 0, password = "secret", moved = "", more = false; // more: it sends invitations and keeps files
 function server(req: Request, body: string): Response {
   const { host, pathname: path } = new URL(req.url), answer = (inner: string) => new Response(`<?xml version="1.0" encoding="UTF-8"?><multistatus xmlns="DAV:">${inner}</multistatus>`, { status: 207 });
   const one = (href: string, prop: string) => `<response><href>${href}</href><propstat><prop>${prop}</prop><status>HTTP/1.1 200 OK</status></propstat><propstat><prop><owner/></prop><status>HTTP/1.1 404 Not Found</status></propstat></response>`;
@@ -25,7 +26,8 @@ function server(req: Request, body: string): Response {
   if (req.method == "PROPFIND" && host == "caldav.icloud.com") {
     if (path == "/") return moved ? new Response(null, { status: 301, headers: { location: moved } }) : answer(one("/", "<current-user-principal><href>/123/principal/</href></current-user-principal>"));
     if (path == "/123/principal/") return answer(one(path, `<calendar-home-set xmlns="urn:ietf:params:xml:ns:caldav"><href xmlns="DAV:">https://p52-caldav.icloud.com:443${HOME}</href></calendar-home-set>
-      <calendar-user-address-set xmlns="urn:ietf:params:xml:ns:caldav"><href xmlns="DAV:">mailto:Sam.Lee@me.com</href></calendar-user-address-set>`));
+      <calendar-user-address-set xmlns="urn:ietf:params:xml:ns:caldav"><href xmlns="DAV:">mailto:Sam.Lee@me.com</href></calendar-user-address-set>
+      ${more ? '<schedule-outbox-URL xmlns="urn:ietf:params:xml:ns:caldav"><href xmlns="DAV:">/123/outbox/</href></schedule-outbox-URL>' : ""}`));
   }
   if (host != "p52-caldav.icloud.com") return new Response("", { status: 404 });
   const cal = (id: string, name: string, kind: string, can: string) => one(`${HOME}${id}/`, `<displayname>${name}</displayname><resourcetype><collection/><calendar xmlns="urn:ietf:params:xml:ns:caldav"/></resourcetype>
@@ -34,21 +36,28 @@ function server(req: Request, body: string): Response {
     + cal("home", "Home", "VEVENT", "<privilege><write/></privilege>") + cal("reminders", "Reminders", "VTODO", "<privilege><all/></privilege>")
     + one(`${HOME}inbox/`, `<resourcetype><collection/><schedule-inbox xmlns="urn:ietf:params:xml:ns:caldav"/></resourcetype><schedule-default-calendar-URL xmlns="urn:ietf:params:xml:ns:caldav"><href xmlns="DAV:">${HOME}home/</href></schedule-default-calendar-URL>`));
   if (req.method == "REPORT") return answer([...files].filter(([p]) => p.startsWith(path)).map(([p, s]) => one(p, `<calendar-data xmlns="urn:ietf:params:xml:ns:caldav"><![CDATA[${s}]]></calendar-data>`)).join(""));
+  if (req.method == "OPTIONS") return new Response("", { headers: { dav: `1, 3, calendar-access${more ? ", calendar-managed-attachments" : ""}` } });
+  if (path == "/att/1") return new Response(null, { status: 302, headers: { location: "https://content.example/plan" } }); // as iCloud hands out big files: from elsewhere
   const had = files.get(path), tag = had && `"${had.length}-${etag}"`;
   if (req.method == "GET") return had ? new Response(had, { headers: { etag: tag! } }) : new Response("", { status: 404 });
   if (req.method == "PUT") {
     if ((req.headers.get("if-none-match") == "*" && had) || (req.headers.has("if-match") && req.headers.get("if-match") != tag)) return new Response("", { status: 412 });
     files.set(path, body); return new Response("", { status: had ? 204 : 201 });
   }
+  if (req.method == "POST" && more && had) {
+    const name = decodeURIComponent(req.headers.get("content-disposition")!.split("UTF-8''")[1]); if (body.length > 9) return new Response("<error><max-attachment-size/></error>", { status: 403 });
+    files.set(path, had.replace("END:VEVENT", `ATTACH;MANAGED-ID=m1;FILENAME="${name}":https://p52-caldav.icloud.com/att/1\r\nEND:VEVENT`)); return new Response("", { status: 201 });
+  }
   if (req.method == "DELETE") return new Response(null, { status: files.delete(path) ? 204 : 404 });
   return new Response("", { status: 405 });
 }
 beforeEach(() => {
-  files = new Map(); asked = []; password = "secret"; moved = "";
+  files = new Map(); asked = []; password = "secret"; moved = ""; more = false;
   globalThis.fetch = (async (url: string, init: any) => {
     const req = new Request(url, { method: init.method, headers: init.headers });
     asked.push({ method: init.method, url, headers: req.headers });
-    return server(req, init.body || "");
+    if (url == "https://content.example/plan") return new Response("PLAN");
+    return server(req, typeof init.body == "string" ? init.body : new TextDecoder().decode(init.body));
   }) as any;
   spyOn(console, "error").mockImplementation(() => {});
 });
@@ -108,7 +117,7 @@ describe("events", () => {
     expect(files.get(made.id)).toMatch(/\r\nUID:[\dA-F-]{36}\r\n/);
     expect(await list(cal)).toEqual([{
       id: made.id, rid: "", cal: `${HOME}home/`, summary: "Zażółć, gęślą; jaźń", location: "Kraków, Rynek 1", notes: "one\ntwo", link: "", start: T("2026-12-28T09:00:00.000Z"), end: T("2026-12-28T10:00:00.000Z"),
-      repeats: false, edit: true, mine: true, people: [], organizer: "",
+      zone: "", repeats: false, repeat: "", until: "", alerts: [], travel: 0, free: false, files: [], edit: true, mine: true, people: [], organizer: "",
     }]);
     await cal.restore(made); expect(files.size).toBe(0);
   });
@@ -175,6 +184,40 @@ describe("events", () => {
   test("someone else's is theirs to change; you see who's coming", async () => {
     put("m", ics(["UID:m", "SUMMARY:Review", "ORGANIZER;CN=Ann:mailto:ann@example.com", "ATTENDEE;CN=Sam;PARTSTAT=ACCEPTED:mailto:sam@icloud.com", "ATTENDEE;CN=Leo;PARTSTAT=TENTATIVE:mailto:leo@example.com", "DTSTART:20261228T100000Z", "DTEND:20261228T110000Z"]));
     expect((await list())[0]).toMatchObject({ organizer: "Ann", mine: false, edit: false, people: [{ name: "Leo", status: "tentative" }] });
+  });
+});
+
+describe("what the server does for an event", () => {
+  const at = { start: { at: "2026-12-28T10:00" }, end: { at: "2026-12-28T11:00" }, zone: "Europe/Warsaw" };
+  test("guests and files are offered only where it takes care of them", async () => {
+    expect(await open().events(FROM, TO)).toMatchObject({ guests: false, files: false }); more = true; expect(await open().events(FROM, TO)).toMatchObject({ guests: true, files: true });
+  });
+
+  test("guests are asked in the name of the calendar's owner", async () => {
+    more = true; const { id } = await open().save({ summary: "Lunch", ...at, guests: "Nora <nora@example.com>" });
+    expect(files.get(id)!.replace(/\r\n /g, "")).toMatch(/ORGANIZER:mailto:Sam.Lee@me.com\r\n/); expect((await list())[0]).toMatchObject({ mine: true, edit: true, people: [{ name: "Nora", status: "needs-action" }] });
+  });
+
+  test("a file goes in and comes out, the password doesn't follow it elsewhere, and Undo takes it away", async () => {
+    more = true; const cal = open(), made = await cal.save({ summary: "Lunch", ...at }), { id } = made;
+    await cal.attach({ id }, new File(["hello"], "Plan zajęć.pdf", { type: "application/pdf" })); expect(asked.at(-1)!.url).toEndWith(".ics?action=attachment-add");
+    expect((await list(cal))[0].files).toEqual([{ key: "m1", name: "Plan zajęć.pdf", link: "" }]);
+    const got = await cal.file(id, "", "m1"); expect([got.name, new TextDecoder().decode(got.content)]).toEqual(["Plan zajęć.pdf", "PLAN"]);
+    expect(asked.slice(-2).map(a => [a.url, a.headers.has("authorization")])).toEqual([["https://p52-caldav.icloud.com/att/1", true], ["https://content.example/plan", false]]);
+    expect(await status(cal.file(id, "", "m2"))).toBe(404); expect(await status(cal.attach({ id }, new File(["far too much"], "x")))).toBe(413);
+    await cal.save({ id, files: [] }); expect((await list(cal))[0]).toMatchObject({ summary: "Lunch", files: [] }); await cal.restore(made); expect(files.size).toBe(0);
+  });
+
+  test("a file for one day of a repeating event says which", async () => {
+    more = true; const id = put("yoga", YOGA); await open().attach({ id, rid: "2026-12-14T17:00:00.000Z" }, new File(["a"], "a")); expect(asked.at(-1)!.url).toEndWith("yoga.ics?action=attachment-add&rid=20261214T170000Z");
+  });
+
+  test("only what you touched changes; every day of a repeating one at once", async () => {
+    const id = put("yoga", YOGA), cal = open(), rid = "2026-12-14T17:00:00.000Z", { was } = await cal.save({ id, rid, all: true, alerts: [-15] });
+    expect((await list(cal)).every(e => e.summary == "Yoga" && e.alerts[0] == -15 && e.repeat == "FREQ=WEEKLY")).toBe(true); expect(files.get(id)!.match(/BEGIN:VEVENT/g)!.length).toBe(1);
+    await cal.save({ id, rid, all: true, start: { at: "2026-12-15T19:00" }, end: { at: "2026-12-15T20:00" }, zone: "Europe/Warsaw", repeat: "FREQ=WEEKLY", until: "2026-12-22" });
+    expect(await starts(cal)).toEqual(["Yoga 2026-12-01T18:00:00.000Z", "Yoga 2026-12-08T18:00:00.000Z", "Yoga 2026-12-15T18:00:00.000Z", "Yoga 2026-12-22T18:00:00.000Z"]);
+    await cal.restore({ id, was }); expect((await starts(cal))[0]).toBe("Yoga 2026-12-07T17:00:00.000Z");
   });
 });
 

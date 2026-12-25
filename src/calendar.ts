@@ -1,21 +1,11 @@
 // The calendar that goes with the mailbox, over CalDAV: iCloud's by default, with the same app-specific password as the
-// mail. Events stay on that server, where your phone has them too; nothing is kept here. ical.js reads and writes them
-// (repeating events, time zones), and the few CalDAV requests it takes are made here.
+// mail. Events stay on that server, where your phone has them too; nothing is kept here. What's in their files is read and
+// written in events.ts, and the few CalDAV requests it takes are made here.
 import { Buffer } from "node:buffer";
 import ICAL from "ical.js";
 import { imapHost, type Config } from "./core";
+import { between, eventsIn, filesIn, isOne, kept, parse, ridOf, series, shape, single, skip, write, type Cal, type Edit } from "./events";
 import { fail, json, jsonBody } from "./http";
-import { zoneIn, type When } from "./ics";
-
-type Cal = { id: string; url: string; name: string; write: boolean };
-/** One event as the page shows it; each day of a repeating one is an event of its own. */
-export type CalEvent = {
-  id: string; // its file on the server
-  rid: string; // which day of a repeating event this is ("" when it doesn't repeat): when that one was to start
-  cal: string; summary: string; location: string; notes: string; link: string; start: When; end: When;
-  repeats: boolean; edit: boolean; people: { name: string; status: string }[]; organizer: string; mine: boolean;
-};
-export type Edit = Partial<Pick<CalEvent, "id" | "rid" | "cal" | "summary" | "location" | "notes">> & { start: When; end: When };
 
 /** Where an account's calendars are ("" for nowhere): CALDAV_URL, or iCloud's when its mail is there. Only then: the mail's
  *  password goes with it, and one from Google, say, is no business of Apple's. */
@@ -46,119 +36,23 @@ export function xml(s: string): Node {
 }
 const all = (n: Node, name: string): Node[] => n.kids.flatMap(k => (k.name == name ? [k] : all(k, name)));
 
-// ---- times: an instant ("…Z"), or a day or a time with no zone, as it's written ----
-const floating = (t: ICAL.Time) => t.zone == ICAL.Timezone.localTimezone;
-const when = (t: ICAL.Time): When => ({ at: t.isDate || floating(t) ? t.toString() : t.toJSDate().toISOString(), tz: "", allDay: t.isDate });
-const ms = (t: ICAL.Time) => t.toJSDate().getTime();
-function time(w: Pick<When, "at">, zone?: ICAL.Timezone) {
-  if (!/^\d{4}-\d\d-\d\d(T\d\d:\d\d(:\d\d(\.\d+)?Z?)?)?$/.test(w?.at) || isNaN(+new Date(w.at))) throw fail(400, "Pick a date and time");
-  if (!w.at.endsWith("Z")) return ICAL.Time.fromString(w.at.length == 16 ? `${w.at}:00` : w.at, undefined as any);
-  const t = ICAL.Time.fromJSDate(new Date(w.at), true);
-  return zone && zone != ICAL.Timezone.localTimezone && zone != ICAL.Timezone.utcTimezone ? t.convertToZone(zone) : t;
-}
-
-// ---- events in a file ----
-const MOST = 20_000; // repeats looked through, at most (50 years of days): a rule can say every second
-const parse = (ics: string) => {
-  const vcal = new ICAL.Component(ICAL.parse(ics) as any);
-  if (vcal.name != "vcalendar") throw fail(400, "That isn't a calendar event");
-  vcal.getTimeZoneByID = (id: string) => zoneIn(vcal, id) ?? null as any;
-  return vcal;
-};
-const eventsIn = (vcal: ICAL.Component) => vcal.getAllSubcomponents("vevent").map(c => new ICAL.Event(c, { exceptions: [] } as any));
-const isOne = (e: ICAL.Event) => e.isRecurrenceException(); // a day of a repeating event that was changed on its own
-const ridOf = (e: ICAL.Event) => (isOne(e) ? when(e.recurrenceId).at : ""); // which day that is
-type Found = { ev: ICAL.Event; start: ICAL.Time; end: ICAL.Time; rid?: ICAL.Time };
-/** What happens between two moments, each day of a repeating event by itself. */
-export function between(vcal: ICAL.Component, from: number, to: number): Found[] {
-  const out: Found[] = [], events = eventsIn(vcal), changed = new Set(events.filter(isOne).map(e => ms(e.recurrenceId)));
-  const add = (x: Found) => { const s = ms(x.start); if (s < to && (s >= from || ms(x.end) > from)) out.push(x); };
-  for (const ev of events) {
-    if (!ev.startDate) continue;
-    if (isOne(ev) || !ev.isRecurring()) { add({ ev, start: ev.startDate, end: ev.endDate, rid: isOne(ev) ? ev.recurrenceId : undefined }); continue; }
-    const long = ev.duration, first = from - long.toSeconds() * 1000 - 2 * 864e5, days = ev.iterator(); // two days: in any time zone
-    for (let i = 0, t; i < MOST && (t = days.next()); i++) {
-      if (Date.UTC(t.year, t.month - 1, t.day) < first) continue; // years of it, passed quickly: working out the moment takes a while
-      const start = t.clone(), end = t.clone(), at = ms(start);
-      if (at >= to) break;
-      end.addDuration(long);
-      if (!changed.has(at)) add({ ev, start, end, rid: start });
-    }
-  }
-  return out;
-}
-
-type Me = (address: string) => boolean;
-const address = (p: ICAL.Property) => String(p.getFirstParameter("email") || p.getFirstValue() || "").replace(/^mailto:/i, "").trim();
-const personName = (p: ICAL.Property) => String(p.getFirstParameter("cn") || address(p));
-function shape({ ev, start, end, rid }: Found, id: string, cal: Cal, me: Me): CalEvent | undefined {
-  const c = ev.component, text = (name: string) => String(c.getFirstPropertyValue(name) ?? "");
-  const people = c.getAllProperties("attendee"), org = c.getFirstProperty("organizer"), status = (p: ICAL.Property) => String(p.getFirstParameter("partstat") || "").toLowerCase();
-  if (text("status").toUpperCase() == "CANCELLED" || people.some(p => status(p) == "declined" && me(address(p)))) return;
-  const mine = !org || me(address(org)) || me(String(org.getFirstValue()));
-  return {
-    id, rid: rid ? when(rid).at : "", cal: cal.id, summary: text("summary"), location: text("location"), notes: text("description"),
-    link: /^https?:\/\//i.test(text("url")) ? text("url") : "", start: when(start), end: when(end), repeats: !!rid, mine, edit: cal.write && mine,
-    people: people.filter(p => !me(address(p))).map(p => ({ name: personName(p), status: status(p) })), organizer: org && !mine ? personName(org) : "",
-  };
-}
-
-// What you typed, on an event new or old. Times that stayed the same stay as they were written, zone and all.
-function write(ev: ICAL.Event, e: Edit) {
-  const c = ev.component, had = c.hasProperty("dtstart"), now = ICAL.Time.fromJSDate(new Date(), true);
-  const set = (name: string, v = "", ...goes: string[]) => { // goes: what another app keeps beside it, about the old one
-    if (v.trim() == String(c.getFirstPropertyValue(name) ?? "").trim()) return;
-    for (const n of [name, ...goes]) c.removeAllProperties(n);
-    if (v.trim()) c.addPropertyWithValue(name, v.trim());
-  };
-  if (!e.summary?.trim()) throw fail(400, "Give it a title");
-  set("summary", e.summary); set("location", e.location, "x-apple-structured-location"); set("description", e.notes, "x-alt-desc");
-  if (!had || when(ev.startDate).at != e.start?.at || when(ev.endDate).at != e.end?.at) {
-    const zone = had ? ev.startDate.zone : undefined, start = time(e.start, zone), end = time(e.end, zone);
-    if (start.isDate != end.isDate || ms(end) < ms(start) || (start.isDate && ms(end) == ms(start))) throw fail(400, "It ends before it starts");
-    ev.startDate = start; ev.endDate = end;
-    if (had) ev.sequence = (ev.sequence || 0) + 1;
-  }
-  c.updatePropertyWithValue("dtstamp", now); c.updatePropertyWithValue("last-modified", now);
-}
-// One day of a repeating event as an event of its own beside it, to change by itself.
-function single(vcal: ICAL.Component, rid: string) {
-  const events = eventsIn(vcal), had = events.find(e => ridOf(e) == rid), whole = events.find(e => !isOne(e));
-  if (had || !whole) return had;
-  const c = new ICAL.Component(structuredClone(whole.component.toJSON()) as any);
-  for (const p of ["rrule", "rdate", "exdate", "exrule"]) c.removeAllProperties(p);
-  vcal.addSubcomponent(c);
-  const one = new ICAL.Event(c), start = time({ at: rid }, whole.startDate.zone), end = start.clone();
-  end.addDuration(whole.duration);
-  one.recurrenceId = start; one.startDate = start.clone(); one.endDate = end;
-  return one;
-}
-// A repeating event without one of its days.
-function skip(vcal: ICAL.Component, rid: string) {
-  const events = eventsIn(vcal), whole = events.find(e => !isOne(e))!, t = time({ at: rid }, whole.startDate.zone);
-  for (const e of events) if (ridOf(e) == rid) vcal.removeSubcomponent(e.component);
-  const p = new ICAL.Property("exdate"), tzid = whole.component.getFirstProperty("dtstart")!.getFirstParameter("tzid");
-  if (t.isDate) p.resetType("date");
-  if (tzid) p.setParameter("tzid", tzid);
-  p.setValue(t); whole.component.addProperty(p);
-}
-
 // ---- the server ----
 const NS = 'xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"';
 const utc = (t: number) => new Date(t).toISOString().replace(/[-:]|\.\d+/g, "");
 const ASK_AGAIN = 10 * 60_000; // how long the list of calendars is good for
 
 // mine: whether an address is one of the mailbox's own.
-export function createCalendar(cfg: Config, mine: Me) {
+export function createCalendar(cfg: Config, mine: (address: string) => boolean) {
   const root = calendarUrl(cfg);
   if (!root) return undefined;
   const auth = "Basic " + Buffer.from(`${cfg.CALDAV_USER || cfg.EMAIL}:${cfg.CALDAV_PASSWORD || cfg.PASSWORD}`).toString("base64");
 
-  async function ask(method: string, url: string, { body, headers }: { body?: string; headers?: Record<string, string> } = {}) {
+  // only: which addresses get the password, when a redirect could lead anywhere.
+  async function ask(method: string, url: string, { body, headers, only }: { body?: string | Uint8Array<ArrayBuffer>; headers?: Record<string, string>; only?: (url: string) => boolean } = {}) {
     for (let hops = 0; ; hops++) {
       const res = await fetch(url, {
         method, body, redirect: "manual", signal: AbortSignal.timeout(20_000),
-        headers: { Authorization: auth, "User-Agent": "minimail", ...(body && { "Content-Type": "application/xml; charset=utf-8" }), ...headers },
+        headers: { ...((!only || only(url)) && { Authorization: auth }), "User-Agent": "minimail", ...(body && { "Content-Type": "application/xml; charset=utf-8" }), ...headers },
       }).catch(e => { console.error("calendar:", method, e.message); throw fail(502, "Can't reach the calendar server"); });
       const to = res.status >= 300 && res.status < 400 && res.headers.get("location");
       if (to && hops < 5) { url = safe(new URL(to, url).href); continue; }
@@ -189,16 +83,20 @@ export function createCalendar(cfg: Config, mine: Me) {
     for (const start of new Set([root, new URL("/.well-known/caldav", root).href])) try {
       const [first] = await props(start, "0", "<d:current-user-principal/>"), who = first && hrefs(all(first.props, "current-user-principal")[0])[0];
       if (!who) continue;
-      const me = safe(new URL(who, first.url).href), [d] = await props(me, "0", "<c:calendar-home-set/><c:calendar-user-address-set/>");
+      const me = safe(new URL(who, first.url).href), [d] = await props(me, "0", "<c:calendar-home-set/><c:calendar-user-address-set/><c:schedule-outbox-URL/>");
       const at = d && hrefs(all(d.props, "calendar-home-set")[0])[0];
-      if (at) return { url: safe(new URL(at, d.url).href), me: hrefs(all(d.props, "calendar-user-address-set")[0]).map(a => a.replace(/^mailto:/i, "").toLowerCase()) };
+      if (at) return { url: safe(new URL(at, d.url).href), me: hrefs(all(d.props, "calendar-user-address-set")[0]).map(a => a.replace(/^mailto:/i, "")), guests: hrefs(all(d.props, "schedule-outbox-URL")[0]).length > 0 };
     } catch (e: any) { failed ??= e; }
     throw failed || fail(502, "The calendar server showed no calendars");
   }
-  // Only calendars with events (iCloud lists reminders too), the one for new events first.
+  // Only calendars with events (iCloud lists reminders too), the one for new events first. And what the server does for
+  // them: sends invitations to an event's guests (RFC 6638), and keeps files (RFC 8607).
   async function find() {
-    const { url, me } = await home();
-    const list = await props(url, "1", "<d:displayname/><d:resourcetype/><d:current-user-privilege-set/><c:supported-calendar-component-set/><c:schedule-default-calendar-URL/>");
+    const { url, me, guests } = await home(), low = me.map(a => a.toLowerCase()), own = cfg.EMAIL.toLowerCase();
+    const [list, files] = await Promise.all([
+      props(url, "1", "<d:displayname/><d:resourcetype/><d:current-user-privilege-set/><c:supported-calendar-component-set/><c:schedule-default-calendar-URL/>"),
+      ask("OPTIONS", url).then(async ({ res }) => { await res.text(); return /calendar-managed-attachments/i.test(res.headers.get("dav") || ""); }).catch(() => false),
+    ]);
     const first = list.flatMap(x => hrefs(all(x.props, "schedule-default-calendar-URL")[0])).map(h => new URL(h, url).pathname)[0];
     const cals = list.filter(x => all(x.props, "calendar").length && (!all(x.props, "comp").length || all(x.props, "comp").some(c => /["']VEVENT["']/i.test(c.attrs)))).map((x): Cal => {
       const id = new URL(x.url).pathname, can = all(x.props, "privilege").flatMap(p => p.kids.map(k => k.name));
@@ -206,7 +104,7 @@ export function createCalendar(cfg: Config, mine: Me) {
         write: !can.length || can.some(k => ["all", "write", "write-content"].includes(k)) };
     });
     cals.sort((a, b) => Number(b.id == first) - Number(a.id == first) || Number(b.write) - Number(a.write));
-    return { cals, me: (a: string) => mine(a) || me.includes(a.toLowerCase()) };
+    return { cals, guests, files, me: { is: (a: string) => mine(a) || low.includes(a.toLowerCase()), address: me[low.indexOf(own)] || me.find(a => a.includes("@")) || cfg.EMAIL } };
   }
   let found: { at: number; is: ReturnType<typeof find> } | undefined;
   function calendars() {
@@ -219,26 +117,26 @@ export function createCalendar(cfg: Config, mine: Me) {
 
   async function events(from: number, to: number) {
     if (!(to > from) || to - from > 400 * 864e5) throw fail(400, "Ask for up to a year");
-    const { cals, me } = await calendars(), range = `<c:time-range start="${utc(from)}" end="${utc(to)}"/>`;
+    const { cals, me, guests, files } = await calendars(), range = `<c:time-range start="${utc(from)}" end="${utc(to)}"/>`;
     const query = `<c:calendar-query ${NS}><d:prop><c:calendar-data/></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT">${range}</c:comp-filter></c:comp-filter></c:filter></c:calendar-query>`;
     const lists = await Promise.all(cals.map(async cal => (await look("REPORT", cal.url, "1", query)).flatMap(x => {
       const ics = all(x.props, "calendar-data")[0]?.text; if (!ics) return [];
       try { return between(parse(ics), from, to).map(o => shape(o, new URL(x.url).pathname, cal, me)).filter(e => !!e); }
       catch (e: any) { console.error("calendar:", e.message); return []; } // one event nobody can read doesn't hide the rest
     }))).catch(e => { found = undefined; throw e; }); // a calendar may be gone: look for them again next time
-    return { calendars: cals.map(({ id, name, write }) => ({ id, name, write })), list: lists.flat() };
+    return { calendars: cals.map(({ id, name, write }) => ({ id, name, write })), guests, files, list: lists.flat() };
   }
 
-  // An event's file: only ever one in a calendar of yours that takes changes, and never the calendar itself, which a
-  // DELETE would take away whole.
-  async function fileAt(id: string) {
-    const { cals } = await calendars();
-    for (const c of cals) {
-      const u = new URL(id, c.url), at = u.origin + u.pathname;
-      if (c.write && at.startsWith(c.url) && /^[^/]+$/.test(at.slice(c.url.length))) return at;
+  // An event's file: only ever one in a calendar of yours, that takes changes unless it's to look at, and never the
+  // calendar itself, which a DELETE would take away whole.
+  async function fileIn(id: string, look = false) {
+    for (const cal of (await calendars()).cals) {
+      const u = new URL(id, cal.url), url = u.origin + u.pathname;
+      if ((look || cal.write) && url.startsWith(cal.url) && /^[^/]+$/.test(url.slice(cal.url.length))) return { url, cal };
     }
     throw fail(404, "That event isn't in a calendar you can change");
   }
+  const fileAt = async (id: string) => (await fileIn(id)).url;
   async function get(url: string) {
     const { res } = await ask("GET", url), was = await res.text();
     if (res.status == 404 || res.status == 410) return undefined;
@@ -259,19 +157,19 @@ export function createCalendar(cfg: Config, mine: Me) {
 
   // Each change answers with the event's file and what was in it before ("" for a new one), so it can be undone.
   async function save(e: Edit) {
+    const { cals, me } = await calendars();
     if (e.id) {
       const url = await fileAt(e.id), { was, vcal, etag } = await there(url);
-      const ev = e.rid ? single(vcal, e.rid) : eventsIn(vcal).find(x => !isOne(x));
-      if (!ev) throw fail(404, "That event is gone");
-      write(ev, e);
+      const ev = e.rid ? !e.all && single(vcal, e.rid) : eventsIn(vcal).find(x => !isOne(x));
+      if (ev) write(vcal, ev, e, me); else if (e.all) series(vcal, e, me); else throw fail(404, "That event is gone");
       await put(url, vcal.toString(), same(etag));
       return { id: e.id, was };
     }
-    const { cals } = await calendars(), cal = cals.find(c => c.write && c.id == e.cal) || cals.find(c => c.write);
+    const cal = cals.find(c => c.write && c.id == e.cal) || cals.find(c => c.write);
     if (!cal) throw fail(400, "None of your calendars takes new events");
     const vcal = new ICAL.Component("vcalendar"), ev = new ICAL.Event(), url = new URL(`${ev.uid = crypto.randomUUID().toUpperCase()}.ics`, cal.url);
-    vcal.addPropertyWithValue("version", "2.0"); vcal.addPropertyWithValue("prodid", "-//minimail//EN"); vcal.addSubcomponent(ev.component);
-    write(ev, e);
+    vcal.addPropertyWithValue("version", "2.0"); vcal.addPropertyWithValue("prodid", "-//minimail//EN");
+    write(vcal, ev, e, me); vcal.addSubcomponent(ev.component);
     await put(url.href, vcal.toString(), { "If-None-Match": "*" });
     return { id: url.pathname, was: "" };
   }
@@ -291,6 +189,25 @@ export function createCalendar(cfg: Config, mine: Me) {
     const url = await fileAt(id);
     await (was ? put(url, parse(was).toString()) : drop(url));
     return { ok: true };
+  }
+
+  // Files with an event, kept by the calendar's server: one added, to one day of a repeating event (rid) or to them all,
+  // and one given out. Taking one away is a change to the event like any other.
+  async function attach({ id = "", rid = "" }, file: File) {
+    const url = await fileAt(id), only = rid && `&rid=${rid.length > 10 ? utc(+new Date(rid)) : rid.replace(/-/g, "")}`;
+    const { res } = await ask("POST", `${url}?action=attachment-add${only}`, { body: new Uint8Array(await file.arrayBuffer()), headers: {
+      "Content-Type": file.type || "application/octet-stream", "Content-Disposition": `attachment; filename="${file.name.replace(/[^ -~]|["\\]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(file.name)}` } });
+    const said = await res.text();
+    if (!res.ok) throw res.status == 413 || res.status == 507 || /max-attachment/.test(said) ? fail(413, `${file.name} is too large for the calendar server`) : fail(502, `The calendar server didn't take ${file.name} (${res.status})`);
+    return { ok: true };
+  }
+  async function file(id: string, rid: string, key: string) {
+    const { url, cal } = await fileIn(id, true), events = eventsIn((await there(url)).vcal);
+    const ev = events.find(e => rid && ridOf(e) == rid) || events.find(e => !isOne(e)), f = ev && filesIn(ev.component).find(f => f.key == key);
+    if (!f || (f.link && !kept(f.link, cal))) throw fail(404, "That file isn't there any more");
+    if (!f.link) return { name: f.name, content: Buffer.from(String(f.value), "base64") as Uint8Array<ArrayBuffer> };
+    const { res } = await ask("GET", f.link, { only: url => kept(url, cal) }); if (!res.ok) throw fail(502, `The calendar server didn't give out the file (${res.status})`);
+    return { name: f.name, content: new Uint8Array(await res.arrayBuffer()) };
   }
 
   // An invitation you answered in the mail (core.ts: rsvp): accepted, it's in the calendar; declined, not any more.
@@ -322,7 +239,7 @@ export function createCalendar(cfg: Config, mine: Me) {
     return true;
   }
 
-  return { events, save, remove, restore, answered };
+  return { events, save, remove, restore, attach, file, answered };
 }
 export type Calendar = NonNullable<ReturnType<typeof createCalendar>>;
 
@@ -331,6 +248,15 @@ export async function calendarRoute(req: Request, cal: Calendar | undefined): Pr
   if (!cal) throw fail(404, "This mailbox has no calendar");
   const url = new URL(req.url), p = url.searchParams, path = url.pathname.slice("/api/calendar".length);
   if (req.method == "GET" && !path) return json(await cal.events(+new Date(p.get("from") || ""), +new Date(p.get("to") || "")));
+  if (req.method == "GET" && path == "/file") {
+    const { name, content } = await cal.file(p.get("id") || "", p.get("rid") || "", p.get("key") || "");
+    return new Response(content, { headers: { "Content-Type": "application/octet-stream", "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(name)}`, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store" } });
+  }
+  if (req.method == "POST" && path == "/attach") {
+    const file = (await req.formData()).get("file") as string | File | null; // Workers types say string
+    if (!file || typeof file == "string") throw fail(400, "Choose a file");
+    return json(await cal.attach({ id: p.get("id") || "", rid: p.get("rid") || "" }, file));
+  }
   if (req.method == "POST") {
     const change = { "/save": cal.save, "/remove": cal.remove, "/restore": cal.restore }[path];
     if (change) return json(await change(await jsonBody(req)));
