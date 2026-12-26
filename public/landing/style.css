@@ -188,6 +188,16 @@ h3 { font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
 .closing-card .actions { margin-top: 24px; }
 .foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 20px; max-width: calc(var(--max) + 2 * var(--gutter)); margin: 0 auto; padding: 36px var(--gutter) 44px; color: var(--faint); font-size: 13px; }
 .foot .brand { color: var(--ink); }
+.foot a, .copy .note a, .prose a { text-decoration: underline; text-underline-offset: 3px; }
+
+/* a page of words (privacy.html) */
+.prose { max-width: calc(680px + 2 * var(--gutter)); margin: 0 auto; padding: clamp(40px, 7vw, 80px) var(--gutter) 40px; }
+.prose h1 { font-size: clamp(30px, 4.6vw, 46px); font-weight: 650; line-height: 1.08; letter-spacing: -.035em; }
+.prose h2 { margin-top: 44px; font-size: 22px; letter-spacing: -.02em; }
+.prose p, .prose ul { margin-top: 14px; }
+.prose ul { display: grid; gap: 8px; padding-left: 20px; list-style: disc; }
+.prose li::marker { color: var(--faint); }
+.prose b { font-weight: 600; }
 
 /* things come in as they scroll into view */
 @keyframes rise { from { opacity: 0; translate: 0 10px; } }

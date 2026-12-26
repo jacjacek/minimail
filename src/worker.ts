@@ -71,7 +71,7 @@ async function page(req: Request, env: Env) {
 export default {
   fetch(req: Request, env: Env) {
     const url = new URL(req.url);
-    if (url.pathname == "/" || url.pathname == "/app" || url.pathname == "/demo") return page(req, env);
+    if (["/", "/app", "/demo", "/privacy"].includes(url.pathname)) return page(req, env);
     if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(req);
     url.pathname = "/v2" + url.pathname; // see Mailbox.fetch
     return env.MAILBOX.get(env.MAILBOX.idFromName("mailbox")).fetch(new Request(url, req));

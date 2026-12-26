@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#111111" media="(prefers-color-scheme: dark)">
+  <meta name="description" content="What minimail does with the mail and the Google data it's given.">
+  <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="icon" href="/icon.svg" sizes="any" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <link rel="stylesheet" href="/landing/style.css">
+  <title>Privacy policy — minimail</title>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="nav">
+    <a class="brand" href="/" aria-label="minimail home"><img src="/icon.svg" alt="" width="26" height="26"><span>minimail</span></a>
+    <span class="sections"></span>
+    <a class="button dark small" href="/app">Open mailbox</a>
+  </header>
+
+  <main id="main" class="prose">
+    <h1>Privacy policy</h1>
+    <p class="fine">Last changed on 26 December 2026</p>
+    <p>minimail at mail.walasek.xyz is a mail client that one person runs for their own mailboxes. Nobody else can open an account here. This page says what it does with the mail and the Google data it's given.</p>
+
+    <h2>What it gets from Google</h2>
+    <p>When a Google account is connected with <b>Sign in with Google</b>, minimail gets:</p>
+    <ul>
+      <li>the account's address and name, to know which mailbox to open and to put the name on the mail it sends;</li>
+      <li>access to the account's Gmail, to show, search, sort, write, send and delete mail.</li>
+    </ul>
+
+    <h2>What it does with it</h2>
+    <p>Only what the mailbox's owner asks for in the app, or sets up there: showing and sending mail, snoozing it, sorting it with rules and telling about new mail. The data isn't sold, used for ads or used to train AI, and no person other than the owner reads it.</p>
+    <p>minimail's use of information received from Google APIs follows the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including its Limited Use requirements.</p>
+
+    <h2>What is kept, and where</h2>
+    <ul>
+      <li><b>In Gmail:</b> the messages themselves.</li>
+      <li><b>On minimail's server, at Cloudflare:</b> the account's address and name, the token Google gave for it, settings and rules, and the senders, subjects and previews of the Inbox list. Messages pass through its memory and aren't stored there.</li>
+      <li><b>In the browser signed in to minimail:</b> settings, lists, unsaved drafts and up to 600 messages, so they open at once and offline. Signing out there clears them.</li>
+    </ul>
+
+    <h2>Who else gets something</h2>
+    <ul>
+      <li><b>Cloudflare</b> runs the server, so everything above passes through it.</li>
+      <li><b>The mail servers</b> of the people written to get the messages sent to them.</li>
+      <li><b>Gravatar</b> gets a hash of a sender's address, to find their picture.</li>
+      <li><b>The browser's push service</b> gets a wake-up for new mail, with nothing about the mail in it.</li>
+      <li><b>Photon, and OSRM or HERE,</b> get the places typed into a calendar event, to find them and the way there.</li>
+      <li><b>Pictures in a message</b> load from wherever its sender keeps them, as in most mail apps.</li>
+    </ul>
+
+    <h2>Ending it</h2>
+    <p>Removing an account under <b>Accounts</b> ends minimail's access at Google and deletes the token and what the server kept of the account. The mail stays in Gmail. Access can also be ended in the <a href="https://myaccount.google.com/connections">Google Account</a>.</p>
+
+    <h2>If you're only visiting</h2>
+    <p>The home page and the sample mailbox ask for nothing, and what you do in the sample stays in your browser. Cloudflare, which serves the site, gets your IP address and other technical data, as any host does, and uses it to deliver and protect the site and to count visits.</p>
+
+    <h2>Questions</h2>
+    <p>Ask on <a href="https://github.com/jacjacek/minimail/issues">GitHub</a>, where minimail's code is public too. If this policy changes, the new one will be on this page.</p>
+  </main>
+
+  <footer class="foot">
+    <span class="brand small"><img src="/icon.svg" alt="" width="18" height="18">minimail</span>
+    <span>A quiet mail client for the browser.</span>
+  </footer>
+</body>
+</html>
