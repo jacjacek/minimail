@@ -17,21 +17,21 @@ async function here(mode: "car" | "taxi", from: string, to: string, at: string, 
 }
 
 /** From one place to another ("52.231838,21.005995"), in minutes, to be there at a time ("2027-01-04T10:00") by the clocks
- *  of a zone. lanes: how many of them the bus lanes save. */
+ *  of a zone. lanes: how many of them the bus lanes save; travel: rounded up to five, as an event has it. */
 export async function findWay({ from = "", to = "", by = "", at = "", zone = "" }: Record<string, string>, key = "") {
   if (![from, to].every(x => AT.test(x)) || !BY.test(by)) throw fail(400, "Pick both places");
-  const ev = by == "ev", then = at && moment(at, zone, []).replace(".000", "");
+  const ev = by == "ev", answer = (minutes: number, traffic = false, lanes = 0) => ({ minutes, traffic, lanes, travel: Math.max(5, Math.ceil(minutes / 5) * 5) }), then = at && moment(at, zone, []).replace(".000", "");
   if (key && (ev || by == "car")) {
     const [car, taxi] = await Promise.allSettled((["car", "taxi"] as const).slice(0, ev ? 2 : 1).map(mode => here(mode, from, to, Date.parse(then) > Date.now() ? then : "", key)));
     for (const x of [car, taxi]) if (x?.status == "rejected") console.error("way: HERE:", x.reason.message);
     if (car.status == "fulfilled") {
       const minutes = Math.min(car.value, taxi?.status == "fulfilled" ? taxi.value : Infinity);
-      return { minutes, traffic: true, lanes: car.value - minutes };
+      return answer(minutes, true, car.value - minutes);
     }
   }
   const turned = (at: string) => at.split(",").reverse().join(); // it wants the longitude first
   const { code, routes } = await get(`https://routing.openstreetmap.de/routed-${ev ? "car" : by}/route/v1/driving/${turned(from)};${turned(to)}?overview=false`)
     .catch(e => { console.error("way:", e.message); throw fail(502, "Can't reach the map"); });
   if (!routes?.[0]) throw /^No/.test(code) ? fail(404, "There's no way there") : fail(502, "Can't reach the map");
-  return { minutes: Math.ceil(routes[0].duration / 60), traffic: false, lanes: 0 };
+  return answer(Math.ceil(routes[0].duration / 60));
 }

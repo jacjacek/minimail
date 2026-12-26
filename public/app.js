@@ -1,7 +1,7 @@
 // The page: folders, the list of conversations, the reader, menus, keys and touch. Writing is in compose.js,
 // the server and this browser's storage in net.js, and everything that only computes in lib.js.
 import { backFromGoogle, finishGoogle, listAccounts, showAccounts, typingAccount } from "./accounts.js";
-import { calendarKey, deleteEvent, editEvent, editOpen, forgetCalendar, loadCalendar, showCalendar, typing } from "./calendar.js";
+import { calendarChanged, calendarKey, deleteEvent, editEvent, editOpen, forgetCalendar, loadCalendar, showCalendar, typing } from "./calendar.js";
 import { closeCompose, editDraft, form, format, offerBackups, signature, write } from "./compose.js";
 import {
   $, $$, answer, attRefs, css, cycle, darkBg, day, dayKey, esc, eventSpan, fileName, full, fuzzy, linkify, localInput, lum, morning, others, over, q$, quickTimes, readableOn, rgba, say, sinks, size, splitQuote, stamp, when, who,
@@ -1607,6 +1607,7 @@ function live() {
     if (m.type == "accounts") return loadAccounts(); // one was added or removed
     if (m.type != "changed") return;
     if (m.kind == "notes") return void (m.a == acct && m.by != PAGE && spot == "notes" && loadNotes({ quiet: true }));
+    if (m.kind == "calendar") return void (m.a == acct && calendarChanged());
     if (m.a == acct) poll();
     if (accounts.length > 1) loadAccounts();
   };

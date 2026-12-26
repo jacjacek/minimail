@@ -27,6 +27,8 @@ export function showCalendar(k = today()) {
 }
 // Another account, or something changed: what was read before is no good now.
 export function forgetCalendar() { months.clear(); data = null; }
+// The server moved an alert (src/leave.ts).
+export function calendarChanged() { months.clear(); if (spot == "calendar") loadCalendar({ quiet: true }); }
 function pick(k) {
   const was = month(); day = k; closeMenus();
   if (month() != was) { data = months.get(month()) || data; loadCalendar({ quiet: months.has(month()) }); }
@@ -193,14 +195,14 @@ const ALERTS = [0, -5, -10, -15, -30, -60, -120, -1440, -2880, -10080], DAY_ALER
 const LEAVING = ["go0", "go-5", "go-10", "go-15", "go-30", "go-60"]; // counted from when you have to leave, when there's a way to go
 let editing = null, was = {}, long = 0, from0 = ""; // long, from0: how long it is and the day it starts, as last seen
 let rule = null, alerts = [], files = []; // rule: a custom one's parts; files: those it has (with a key), and new ones
-let spots = {}, going = null, counted = false; // location and from as { text, at }, once they're on the map; going: the way being worked out; counted: it was, not chosen
+let spots = {}, going = null, counted = false; // location and from as { text, at }, once they're on the map; going: the way being worked out; counted: it was, not chosen, so the server may do it again on the day
 const allDay = () => el.start.type == "date", length = () => el.end.valueAsNumber - el.start.valueAsNumber;
 const status = (t, err) => { const s = dlg.querySelector("[role=status]"); s.textContent = t; s.className = "grow" + (err ? " err" : ""); };
 const typedRule = () => ({ ...rule, every: Number(el.every.value) || 1, freq: el.freq.value, nth: el.nth.value, on: el.on.value });
 const repeat = () => (el.repeat.value == "custom" ? repeatRule(typedRule()) : el.repeat.value);
 const way = () => (allDay() ? 0 : Number(el.travel.value) || 0);
 const values = () => ({ ...Object.fromEntries([...TEXT, "start", "end", "zone", "until"].map(f => [f, el[f].value])), days: allDay(), repeat: repeat(), alerts: way() ? alerts : alerts.map(minutesOf),
-  place: spots.location?.at || "", from: mapped() ? { ...spots.from, by: el.by.value } : null, travel: way(), free: !!el.free.value, files: files.map(f => f.key || "") });
+  place: spots.location?.at || "", from: counted && mapped() ? { ...spots.from, by: el.by.value } : null, travel: way(), free: !!el.free.value, files: files.map(f => f.key || "") });
 const touched = () => { const now = values(); return Object.keys(now).filter(k => JSON.stringify(now[k]) != JSON.stringify(was[k])); };
 export const typing = () => !dlg.hidden && touched().length > 0; // app.js: a click beside the form doesn't lose it
 // A list to choose from, with what's chosen in it even when it isn't one of the usual ones.
@@ -289,8 +291,8 @@ async function findWay() {
   const { location, from } = spots, by = el.by.value, at = el.start.value, same = () => spots.location == location && spots.from == from && el.by.value == by && el.start.value == at;
   store.set("from", { ...from, by }); status("Working out the way…");
   try {
-    const { minutes, traffic, lanes } = await api(`/api/calendar/way?${q$({ from: from.at, to: location.at, by, at, zone: el.zone.value })}`); if (!same()) return;
-    drawTravel(Math.max(5, Math.ceil(minutes / 5) * 5)); counted = true;
+    const { minutes, traffic, lanes, travel } = await api(`/api/calendar/way?${q$({ from: from.at, to: location.at, by, at, zone: el.zone.value })}`); if (!same()) return;
+    drawTravel(travel); counted = true;
     status(`${minutes} min${/car|ev/.test(by) ? ` with${traffic ? "" : "out"} traffic` : ""}${lanes ? `, bus lanes save ${lanes}` : ""}`);
   } catch (err) { if (same()) { drawTravel(0); status(`${err.message}. Choose how long it takes.`, true); } }
 }

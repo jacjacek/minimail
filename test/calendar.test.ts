@@ -302,6 +302,18 @@ describe("invitations answered in the mail", () => {
     expect(await open().answered(invite("11"), true)).toBe(true); expect(files.get(id)).toBe(before);
   });
 
+  test("with a key for the traffic, the server looks at the way again by itself, and tells the page", async () => {
+    const mb = { me: "sam@icloud.com", name: "Sam", email: "sam@icloud.com", identities: [], limit: 1, folders: async () => [], unread: async () => ({ count: 0, fresh: 0, top: 0, latest: [] }), watch: () => () => {} } as unknown as Mailbox;
+    const caldav = globalThis.fetch, store = memoryStore(), wakes: number[] = [], said: string[] = [], soon = Math.ceil(Date.now() / 6e4) * 6e4 + 100 * 6e4;
+    globalThis.fetch = (async (u: string, init: any) => (u.startsWith("https://router.hereapi.com/") ? Response.json({ routes: [{ sections: [{ summary: { duration: 2900 } }] }] }) : caldav(u, init))) as any;
+    const app = createApp({ ...CFG, HERE_KEY: "KEY" }, { store, wakeAt: async t => { wakes.push(t); } }, { trustLoopback: true, mailboxes: [mb] }); app.live(m => said.push(m));
+    const e = { summary: "Dentist", location: "Quay Dental", place: "52.3,21.1", from: { text: "Home", at: "52.2,21", by: "ev" }, travel: 30, alerts: ["go0"], start: { at: new Date(soon).toISOString() }, end: { at: new Date(soon + 36e5).toISOString() } };
+    expect((await app.fetch(new Request("http://localhost/api/calendar/save", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(e) }), { ip: "127.0.0.1" })).status).toBe(200);
+    expect(Math.abs(wakes.at(-1)! - Date.now() - 60_000)).toBeLessThan(2000); await store.put("way:next", 0); await app.wake();
+    const file = [...files.values()][0].replace(/\r\n /g, ""); expect(file).toContain("X-APPLE-TRAVEL-DURATION;VALUE=DURATION:PT50M"); expect(file).toContain("TRIGGER;X-APPLE-RELATED-TRAVEL=PT0S:-PT50M");
+    expect(said.map(x => JSON.parse(x)).filter(m => m.type == "changed")).toEqual([{ type: "changed", a: 0, kind: "calendar" }]); const left = (wakes.at(-1)! - Date.now()) / 6e4; expect(left > 20 && left < 27).toBe(true);
+  });
+
   test("the answer goes out whatever happens to the calendar, and the page hears about both", async () => {
     const mb = { me: "sam@icloud.com", name: "Sam", email: "sam@icloud.com", identities: [{ name: "Sam", address: "sam@icloud.com" }], limit: 1, folders: async () => [], unread: async () => ({ count: 0, fresh: 0, top: 0, latest: [] }), watch: () => () => {}, rsvp: async () => ({ ok: true, ics: invite("09") }) } as unknown as Mailbox;
     const app = (more = {}) => createApp({ ...CFG, ...more }, { store: memoryStore(), wakeAt: async () => {} }, { trustLoopback: true, mailboxes: [mb] });

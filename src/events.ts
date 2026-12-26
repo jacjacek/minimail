@@ -133,8 +133,9 @@ function guestsIn(s: string) {
   return out;
 }
 /** What you typed, on an event new or old. Times that stayed the same stay as they were written, zone and all.
- *  days: how many later it goes than typed (series, below). */
-export function write(vcal: ICAL.Component, ev: ICAL.Event, e: Edit, me: Me, days = 0) {
+ *  days: how many later it goes than typed (series, below). today: the way there changed on the day, at this moment
+ *  (leave.ts), so an alert that rang already doesn't again, and one that should have by now does in two minutes. */
+export function write(vcal: ICAL.Component, ev: ICAL.Event, e: Edit, me: Me, days = 0, today = 0) {
   const c = ev.component, fresh = !c.hasProperty("dtstart"), now = ICAL.Time.fromJSDate(new Date(), true);
   const add = (name: string, value: any, params: Record<string, string> = {}, type = "", to = c) => {
     const p = new ICAL.Property(name); if (type) p.resetType(type);
@@ -195,10 +196,10 @@ export function write(vcal: ICAL.Component, ev: ICAL.Event, e: Edit, me: Me, day
   }
   const way = travelOf(c), rings = (a: ICAL.Component, at: number | string) => {
     const lead = Number(String(at).replace("go", "")); if (!Number.isFinite(lead)) throw fail(400, "Pick another alert");
-    const go = typeof at == "string" && way > 0;
-    a.removeAllProperties("trigger"); add("trigger", ICAL.Duration.fromSeconds((go ? lead - way : lead) * 60), go ? { [RELATED]: String(ICAL.Duration.fromSeconds(lead * 60)) } : {}, "", a);
+    const go = typeof at == "string" && way > 0, soonest = today ? Math.ceil((today - ms(ev.startDate)) / 6e4) + 2 : -Infinity;
+    a.removeAllProperties("trigger"); add("trigger", ICAL.Duration.fromSeconds(Math.max(go ? lead - way : lead, soonest) * 60), go ? { [RELATED]: String(ICAL.Duration.fromSeconds(lead * 60)) } : {}, "", a);
   };
-  for (const x of had) if (e.alerts && !e.alerts.includes(x.at)) c.removeSubcomponent(x.a); else if (e.travel !== undefined && typeof x.at == "string") rings(x.a, x.at);
+  for (const x of had) if (e.alerts && !e.alerts.includes(x.at)) c.removeSubcomponent(x.a); else if (e.travel !== undefined && typeof x.at == "string" && ms(ev.startDate) + x.total * 6e4 > today) rings(x.a, x.at);
   for (const at of new Set(e.alerts)) if (!had.some(x => x.at == at)) {
     const a = new ICAL.Component("valarm"); c.addSubcomponent(a);
     a.addPropertyWithValue("uid", crypto.randomUUID().toUpperCase()); a.addPropertyWithValue("action", "DISPLAY"); a.addPropertyWithValue("description", "Reminder"); rings(a, at);

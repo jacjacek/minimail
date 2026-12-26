@@ -11,7 +11,7 @@ const mode = (url: URL) => url.searchParams.get("transportMode");
 
 test("without a key, and on a bike or on foot, there's no traffic in it", async () => {
   answer = () => osrm(1261.4);
-  expect(await findWay({ ...WAY, by: "bike" }, "KEY")).toEqual({ minutes: 22, traffic: false, lanes: 0 }); expect(await findWay({ ...WAY, by: "ev", at: "2099-01-05T08:00", zone: "Europe/Warsaw" })).toEqual({ minutes: 22, traffic: false, lanes: 0 });
+  expect(await findWay({ ...WAY, by: "bike" }, "KEY")).toMatchObject({ minutes: 22, traffic: false, lanes: 0 }); expect(await findWay({ ...WAY, by: "ev", at: "2099-01-05T08:00", zone: "Europe/Warsaw" })).toMatchObject({ minutes: 22, traffic: false, lanes: 0 });
   expect(asked.map(String)).toEqual(["bike", "car"].map(by => `https://routing.openstreetmap.de/routed-${by}/route/v1/driving/21.0025,52.2309;20.9671,52.1657?overview=false`));
   for (const x of [{ to: "../x" }, { by: "rocket" }, { by: "constructor" }, { from: "" }]) expect(await why(findWay({ ...WAY, by: "car", ...x }, "KEY"))).toBe("400 Pick both places");
   expect(asked.length).toBe(2);
@@ -19,20 +19,20 @@ test("without a key, and on a bike or on foot, there's no traffic in it", async 
 
 test("with one, a car's has the traffic of the hour you have to be there", async () => {
   answer = () => here(1200, 301);
-  expect(await findWay({ ...WAY, by: "car", at: "2099-01-05T08:00", zone: "Europe/Warsaw" }, "KEY")).toEqual({ minutes: 26, traffic: true, lanes: 0 });
+  expect(await findWay({ ...WAY, by: "car", at: "2099-01-05T08:00", zone: "Europe/Warsaw" }, "KEY")).toMatchObject({ minutes: 26, traffic: true, lanes: 0 });
   expect(asked[0].origin + asked[0].pathname).toBe("https://router.hereapi.com/v8/routes"); expect(Object.fromEntries(asked[0].searchParams)).toEqual({ transportMode: "car", origin: WAY.from, destination: WAY.to, return: "summary", arrivalTime: "2099-01-05T07:00:00Z", apiKey: "KEY" });
   await findWay({ ...WAY, by: "car", at: "2020-01-05T08:00", zone: "Europe/Warsaw" }, "KEY"); expect(asked[1].searchParams.has("arrivalTime")).toBe(false); // that's gone: as it is now
 });
 
 test("an electric one takes the bus lanes, as a taxi does, when that's quicker", async () => {
-  answer = url => here(mode(url) == "taxi" ? 1260 : 1980); expect(await findWay({ ...WAY, by: "ev" }, "KEY")).toEqual({ minutes: 21, traffic: true, lanes: 12 }); expect(asked.map(mode)).toEqual(["car", "taxi"]);
-  answer = url => here(mode(url) == "taxi" ? 2000 : 1980); expect(await findWay({ ...WAY, by: "ev" }, "KEY")).toEqual({ minutes: 33, traffic: true, lanes: 0 });
-  answer = url => (mode(url) == "taxi" ? Response.json({ title: "Malformed request" }, { status: 400 }) : here(1980)); expect(await findWay({ ...WAY, by: "ev" }, "KEY")).toEqual({ minutes: 33, traffic: true, lanes: 0 });
+  answer = url => here(mode(url) == "taxi" ? 1260 : 1980); expect(await findWay({ ...WAY, by: "ev" }, "KEY")).toEqual({ minutes: 21, traffic: true, lanes: 12, travel: 25 }); expect(asked.map(mode)).toEqual(["car", "taxi"]);
+  answer = url => here(mode(url) == "taxi" ? 2000 : 1980); expect(await findWay({ ...WAY, by: "ev" }, "KEY")).toMatchObject({ minutes: 33, traffic: true, lanes: 0 });
+  answer = url => (mode(url) == "taxi" ? Response.json({ title: "Malformed request" }, { status: 400 }) : here(1980)); expect(await findWay({ ...WAY, by: "ev" }, "KEY")).toMatchObject({ minutes: 33, traffic: true, lanes: 0 });
 });
 
 test("a key that's refused leaves the way without traffic", async () => {
   answer = url => (url.host == "router.hereapi.com" ? Response.json({ error: "Unauthorized", error_description: "apiKey invalid" }, { status: 401 }) : osrm(600));
-  expect(await findWay({ ...WAY, by: "ev" }, "BAD")).toEqual({ minutes: 10, traffic: false, lanes: 0 }); expect(JSON.stringify((console.error as any).mock.calls)).not.toContain("BAD");
+  expect(await findWay({ ...WAY, by: "ev" }, "BAD")).toMatchObject({ minutes: 10, traffic: false, lanes: 0 }); expect(JSON.stringify((console.error as any).mock.calls)).not.toContain("BAD");
 });
 
 test("no way there, or no answer: said so", async () => {

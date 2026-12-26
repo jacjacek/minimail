@@ -301,7 +301,7 @@ function calendarRoute(path, p, b) {
     const [[a, x], [c, y]] = ["from", "to"].map(k => p.get(k).split(",").map(Number)), km = 1.3 * Math.hypot((a - c) * 111, (x - y) * 70);
     const by = p.get("by"), took = speed => Math.ceil(km / speed * 60), rush = [7, 8, 15, 16, 17].includes(Number(p.get("at").slice(11, 13)));
     const car = took(rush ? 12 : 30), minutes = by == "ev" ? Math.min(car, took(25)) : by == "car" ? car : took(by == "bike" ? 15 : 5);
-    return { minutes, traffic: true, lanes: by == "ev" ? car - minutes : 0 };
+    return { minutes, traffic: true, lanes: by == "ev" ? car - minutes : 0, travel: Math.max(5, Math.ceil(minutes / 5) * 5) };
   }
   if (path == "/attach") { events.find(e => e.id == p.get("id")).files.push({ key: newMid(), name: b.get("file").name, link: URL.createObjectURL(b.get("file")) }); return { ok: true }; }
   const was = JSON.stringify(events), old = events.find(e => e.id == b.id);

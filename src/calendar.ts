@@ -157,12 +157,12 @@ export function createCalendar(cfg: Config, mine: (address: string) => boolean) 
   const same = (etag: string): Record<string, string> => (etag ? { "If-Match": etag } : {});
 
   // Each change answers with the event's file and what was in it before ("" for a new one), so it can be undone.
-  async function save(e: Edit) {
+  async function save(e: Edit, now = 0) {
     const { cals, me } = await calendars();
     if (e.id) {
       const url = await fileAt(e.id), { was, vcal, etag } = await there(url);
       const ev = e.rid ? !e.all && single(vcal, e.rid) : eventsIn(vcal).find(x => !isOne(x));
-      if (ev) write(vcal, ev, e, me); else if (e.all) series(vcal, e, me); else throw fail(404, "That event is gone");
+      if (ev) write(vcal, ev, e, me, 0, now); else if (e.all) series(vcal, e, me); else throw fail(404, "That event is gone");
       await put(url, vcal.toString(), same(etag));
       return { id: e.id, was };
     }

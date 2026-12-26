@@ -7,6 +7,7 @@ import { calendarRoute, createCalendar, type Calendar } from "./calendar";
 import { createMailbox, messageCache, SNOOZED, type Config, type Item, type Mailbox, type Moved, type PreviewStore, type Rescue } from "./core";
 import { createGoogle } from "./google";
 import { fail, json, jsonBody, within } from "./http";
+import { lookAgain } from "./leave";
 import { notesRoute } from "./notes";
 import { picture } from "./picture";
 import { createPush } from "./push";
@@ -113,6 +114,7 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
   async function plan() {
     const times = (await jobs()).map(j => j.at);
     if (await looking()) times.push((await store.get<number>("check:next")) || Date.now());
+    if (leaving()) times.push((await store.get<number>("way:next")) || Date.now());
     if (times.length) await host.wakeAt(Math.max(Date.now() + 1000, Math.min(...times)));
   }
   async function run(j: Job) {
@@ -162,6 +164,16 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
     }
     if (fresh && devices) await push.notify((await store.get<string>("site:origin")) || "mailto:minimail@localhost");
   }
+  // Events you drive to, as the traffic changes (leave.ts). way:next is when to look at them again.
+  const leaving = () => !!env.HERE_KEY && [...calendars.values()].some(Boolean);
+  async function leave() {
+    const held = Date.now() + 36e5; let at = Infinity; await store.put("way:next", held);
+    for (const [a, cal] of [...calendars]) if (cal) try {
+      const next = await lookAgain(cal, env.HERE_KEY!); at = Math.min(at, next.at);
+      if (next.moved) tell({ type: "changed", a, kind: "calendar" });
+    } catch (e: any) { console.error("leave:", e.message); at = Math.min(at, Date.now() + 15 * 60_000); }
+    if (await store.get("way:next") == held) await store.put("way:next", at); // unless an event was saved meanwhile
+  }
   let waking: Promise<void> | undefined;
   function wake() {
     return (waking ??= (async () => {
@@ -172,6 +184,7 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
           await store.put("check:next", Date.now() + CHECK_EVERY);
           await check();
         }
+        if (leaving() && ((await store.get<number>("way:next")) || 0) <= Date.now()) await leave();
         await plan();
       } finally { waking = undefined; }
     })());
@@ -276,7 +289,11 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
         }
         return json({ ok: true });
       }
-      if (path.startsWith("/api/calendar")) return await calendarRoute(req, calendars.get(a), env.HERE_KEY);
+      if (path.startsWith("/api/calendar")) {
+        const res = await calendarRoute(req, calendars.get(a), env.HERE_KEY);
+        if (leaving() && (post || !(await store.get("way:next")))) { await store.put("way:next", Date.now() + 60_000); await plan(); }
+        return res;
+      }
       if (path.startsWith("/api/notes")) { // by: the page that asks, which knows what it changed; the others look again
         const res = await notesRoute(req, mb.notes);
         if (post && res.ok) tell({ type: "changed", a, kind: "notes", by: url.searchParams.get("by") });
