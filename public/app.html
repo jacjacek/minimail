@@ -717,6 +717,7 @@ body:not(.cal) .iacts [data-day] { display: none; }
   <label><span>Where</span><input name="location" autocomplete="off"></label>
   <label id="evfrom"><span>From</span><input name="from" placeholder="Where you set out" autocomplete="off"><select name="by" aria-label="How you go"><option value="car">Car</option><option value="ev">Electric</option><option value="bike">Bike</option><option value="foot">On foot</option></select></label>
   <label id="evtravel"><span>Travel</span><select name="travel"></select></label>
+  <label id="evkey" hidden><span>Traffic</span><input name="here" class="secret" placeholder="Key from platform.here.com" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
   <label id="evguests"><span>Invite</span><input name="guests" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
   <div id="evalerts"></div>
   <label id="evcal" hidden><span>Calendar</span><select name="cal"></select></label>

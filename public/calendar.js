@@ -230,7 +230,7 @@ export async function editEvent(e = {}, at) {
   choose(el.zone, Intl.supportedValuesOf("timeZone"), z => z.replace(/_/g, " "), zone);
   const from = e.from || store.get("from") || data?.list.find(x => x.from)?.from; // as the last time
   spots = { location: e.place && { text: e.location, at: e.place }, from }; el.location.value = flat(e.location); el.from.value = flat(from?.text); el.by.value = from?.by || "car"; counted = !!e.from;
-  drawTravel(e.travel || 0);
+  el.here.value = ""; drawTravel(e.travel || 0);
   const now = repeatPlain(e.repeat || "", from0);
   choose(el.repeat, [...PRESETS, now, "custom"], r => (r == "custom" ? "Custom…" : r ? repeatText(r) : "Never"), now);
   drawRepeat(); drawFiles(); was = values();
@@ -282,8 +282,8 @@ $("#evpicks").onclick = e => {
 // alert can say when to leave. What isn't on the map stays as you typed it.
 const flat = (text = "") => text.replace(/\n/g, ", "); // name and address, on one line
 const mapped = () => spots.location && spots.from && !allDay();
-function drawTravel(m) {
-  $("#evfrom").hidden = !spots.location || allDay(); $("#evtravel").classList.toggle("rare", !spots.location);
+function drawTravel(m, nokey) {
+  $("#evfrom").hidden = !spots.location || allDay(); $("#evkey").hidden = !nokey; $("#evtravel").classList.toggle("rare", !spots.location);
   choose(el.travel, [0, ...(mapped() ? ["map"] : []), ...[...new Set([5, 15, 30, 60, 90, 120, m || 5])].sort((a, b) => a - b)], x => (x == "map" ? "By the map" : x ? amount(x) : "None"), m);
   drawAlerts();
 }
@@ -291,12 +291,20 @@ async function findWay() {
   const { location, from } = spots, by = el.by.value, at = el.start.value, same = () => spots.location == location && spots.from == from && el.by.value == by && el.start.value == at;
   store.set("from", { ...from, by }); status("Working out the way…");
   try {
-    const { minutes, traffic, lanes, travel } = await api(`/api/calendar/way?${q$({ from: from.at, to: location.at, by, at, zone: el.zone.value })}`); if (!same()) return;
-    drawTravel(travel); counted = true;
+    const { minutes, traffic, lanes, travel, nokey } = await api(`/api/calendar/way?${q$({ from: from.at, to: location.at, by, at, zone: el.zone.value })}`); if (!same()) return;
+    drawTravel(travel, nokey); counted = true;
     status(`${minutes} min${/car|ev/.test(by) ? ` with${traffic ? "" : "out"} traffic` : ""}${lanes ? `, bus lanes save ${lanes}` : ""}`);
   } catch (err) { if (same()) { drawTravel(0); status(`${err.message}. Choose how long it takes.`, true); } }
 }
 const go = () => { counted = false; going = mapped() ? findWay() : status(""); };
+// The traffic takes a key from HERE. Without one that works there's a place to paste it: the server tries it and keeps it.
+async function addKey() {
+  status("Trying the key…");
+  try { await api("/api/calendar/key", { key: el.here.value }); } catch (err) { return status(err.message, true); }
+  el.here.value = ""; go(); await going;
+}
+el.here.onpaste = () => setTimeout(() => el.travel.focus()); // and so it's changed
+el.here.onchange = () => { if (el.here.value.trim()) going = addKey(); };
 for (const [f, other] of [["location", "from"], ["from", "location"]]) {
   const put = spot => { spots[f] = spot; drawTravel(0); go(); };
   suggestIn(el[f], {
