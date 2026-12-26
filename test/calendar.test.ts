@@ -314,6 +314,16 @@ describe("invitations answered in the mail", () => {
     expect(said.map(x => JSON.parse(x)).filter(m => m.type == "changed")).toEqual([{ type: "changed", a: 0, kind: "calendar" }]); const left = (wakes.at(-1)! - Date.now()) / 6e4; expect(left > 20 && left < 27).toBe(true);
   });
 
+  test("a key pasted in the app is kept once HERE took it, and goes before the one that's set", async () => {
+    const mb = { me: "sam@icloud.com", name: "Sam", email: "sam@icloud.com", identities: [], limit: 1, folders: async () => [], unread: async () => ({ count: 0, fresh: 0, top: 0, latest: [] }), watch: () => () => {} } as unknown as Mailbox;
+    const store = memoryStore(), GOOD = "k".repeat(43); globalThis.fetch = (async (u: string) => { const x = new URL(u); return x.host != "router.hereapi.com" ? Response.json({ code: "Ok", routes: [{ duration: 600 }] }) : x.searchParams.get("apiKey") == GOOD ? Response.json({ routes: [{ sections: [{ summary: { duration: 1500 } }] }] }) : Response.json({ error: "Unauthorized" }, { status: 401 }); }) as any;
+    const app = createApp({ ...CFG, HERE_KEY: "OLD" }, { store, wakeAt: async () => {} }, { trustLoopback: true, mailboxes: [mb] });
+    const ask = async (path: string, body?: unknown) => { const r = await app.fetch(new Request(`http://localhost/api/calendar${path}`, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}), { ip: "127.0.0.1" }); return [r.status, await r.json()]; };
+    const WAY = "/way?from=52.2,21&to=52.3,21.1&by=car"; expect((await ask(WAY))[1]).toMatchObject({ minutes: 10, traffic: false, nokey: true });
+    expect(await ask("/key", { key: "x".repeat(43) })).toEqual([400, { error: "HERE doesn't accept this key" }]); expect(await store.get("here:key")).toBeUndefined();
+    expect(await ask("/key", { key: GOOD })).toEqual([200, { ok: true }]); expect((await ask(WAY))[1]).toMatchObject({ minutes: 25, traffic: true, nokey: false });
+  });
+
   test("the answer goes out whatever happens to the calendar, and the page hears about both", async () => {
     const mb = { me: "sam@icloud.com", name: "Sam", email: "sam@icloud.com", identities: [{ name: "Sam", address: "sam@icloud.com" }], limit: 1, folders: async () => [], unread: async () => ({ count: 0, fresh: 0, top: 0, latest: [] }), watch: () => () => {}, rsvp: async () => ({ ok: true, ics: invite("09") }) } as unknown as Mailbox;
     const app = (more = {}) => createApp({ ...CFG, ...more }, { store: memoryStore(), wakeAt: async () => {} }, { trustLoopback: true, mailboxes: [mb] });

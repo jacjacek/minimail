@@ -42,7 +42,7 @@ For iCloud, open **Sign-In and Security → App-Specific Passwords** in your [Ap
 | `SMTP_HOST`, `SMTP_PORT` | Default to `smtp.mail.me.com` (`smtp.gmail.com` for a Gmail address) and `587` (STARTTLS). Port `465` uses TLS. |
 | `CALDAV_URL` | Where your calendars are (CalDAV). Defaults to iCloud's when your mail is there; mail anywhere else, Gmail included, has no calendar until you set one. Set another provider's address, or `off` for no calendar. |
 | `CALDAV_USER`, `CALDAV_PASSWORD` | Login for the calendar, if it differs from `EMAIL` and `PASSWORD` |
-| `HERE_KEY` | An API key from [HERE](https://platform.here.com), for the time it takes to drive to an event with the traffic of that hour. Without it, the time is for empty roads. |
+| `HERE_KEY` | An API key from [HERE](https://platform.here.com), for the time it takes to drive to an event with the traffic of that hour. Without it, the time is for empty roads. You can also paste the key in the app: the form of an event you drive to asks for it under **Travel**. |
 | `NAME` | Account name in the sidebar. Defaults to `EMAIL`. |
 | `HOST`, `PORT` | Local listening address and port. Default to `127.0.0.1` and `8025`. |
 | `APP_PASSWORD` | Password for signing in to minimail. Required on Cloudflare and when listening beyond loopback. |
@@ -173,7 +173,7 @@ Run `bun run check` for TypeScript checks, tests and a dry-run Worker build.
 <details>
 <summary><a name="security-notes"></a>Security and privacy</summary>
 
-- Mailbox passwords stay on the server and are never sent back to the page. Those you set are in `.env` or Cloudflare secrets; both `.env` and `.dev.vars` are git-ignored. Those of accounts added in the app are kept with minimail's other data: in the Durable Object's storage on Cloudflare, or in `.minimail/data.json`, which only your user can read. Removing the account deletes its password. For an account opened with Google, a token is kept instead of a password, next to your OAuth client's secret, and removing the account also ends minimail's access at Google.
+- Mailbox passwords stay on the server and are never sent back to the page. Those you set are in `.env` or Cloudflare secrets; both `.env` and `.dev.vars` are git-ignored. Those of accounts added in the app are kept with minimail's other data: in the Durable Object's storage on Cloudflare, or in `.minimail/data.json`, which only your user can read. Removing the account deletes its password. For an account opened with Google, a token is kept instead of a password, next to your OAuth client's secret, and removing the account also ends minimail's access at Google. A HERE key pasted in the app is kept there too.
 - Sign in with a password or register a passkey. Sessions last a year and can be revoked individually in **Settings**. For sign-in, the server stores only token hashes, and it limits repeated password attempts. HTTPS session cookies use `HttpOnly`, `Secure` and `SameSite=Strict`.
 - Besides your settings, the server stores the senders, subjects and previews of your Inbox list, so it can show the list at once. The messages themselves stay in your mailbox.
 - HTML mail renders in a sandbox. Scripts and forms are blocked. Remote images load as they would in most mail apps.

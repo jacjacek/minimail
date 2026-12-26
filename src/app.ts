@@ -13,6 +13,7 @@ import { picture } from "./picture";
 import { createPush } from "./push";
 import { createRules, queue } from "./rules";
 import type { Host } from "./store";
+import { tryKey } from "./way";
 
 /** The Inbox as it was last read (see lastInbox below); `at`: when. */
 type Last = { at: number; list: { msgs: Item[] }[]; more: boolean };
@@ -114,7 +115,7 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
   async function plan() {
     const times = (await jobs()).map(j => j.at);
     if (await looking()) times.push((await store.get<number>("check:next")) || Date.now());
-    if (leaving()) times.push((await store.get<number>("way:next")) || Date.now());
+    if (await leaving()) times.push((await store.get<number>("way:next")) || Date.now());
     if (times.length) await host.wakeAt(Math.max(Date.now() + 1000, Math.min(...times)));
   }
   async function run(j: Job) {
@@ -165,11 +166,13 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
     if (fresh && devices) await push.notify((await store.get<string>("site:origin")) || "mailto:minimail@localhost");
   }
   // Events you drive to, as the traffic changes (leave.ts). way:next is when to look at them again.
-  const leaving = () => !!env.HERE_KEY && [...calendars.values()].some(Boolean);
+  const hereKey = async () => (await store.get<string>("here:key")) || env.HERE_KEY || ""; // the one you pasted in the app first
+  const leaving = async () => [...calendars.values()].some(Boolean) && !!(await hereKey());
   async function leave() {
     const held = Date.now() + 36e5; let at = Infinity; await store.put("way:next", held);
+    const key = await hereKey();
     for (const [a, cal] of [...calendars]) if (cal) try {
-      const next = await lookAgain(cal, env.HERE_KEY!); at = Math.min(at, next.at);
+      const next = await lookAgain(cal, key); at = Math.min(at, next.at);
       if (next.moved) tell({ type: "changed", a, kind: "calendar" });
     } catch (e: any) { console.error("leave:", e.message); at = Math.min(at, Date.now() + 15 * 60_000); }
     if (await store.get("way:next") == held) await store.put("way:next", at); // unless an event was saved meanwhile
@@ -184,7 +187,7 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
           await store.put("check:next", Date.now() + CHECK_EVERY);
           await check();
         }
-        if (leaving() && ((await store.get<number>("way:next")) || 0) <= Date.now()) await leave();
+        if ((await leaving()) && ((await store.get<number>("way:next")) || 0) <= Date.now()) await leave();
         await plan();
       } finally { waking = undefined; }
     })());
@@ -290,8 +293,9 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
         return json({ ok: true });
       }
       if (path.startsWith("/api/calendar")) {
-        const res = await calendarRoute(req, calendars.get(a), env.HERE_KEY);
-        if (leaving() && (post || !(await store.get("way:next")))) { await store.put("way:next", Date.now() + 60_000); await plan(); }
+        const key = post && path == "/api/calendar/key" && await tryKey((await jsonBody(req)).key); if (key) await store.put("here:key", key);
+        const res = key ? json({ ok: true }) : await calendarRoute(req, calendars.get(a), await hereKey());
+        if ((await leaving()) && (post || !(await store.get("way:next")))) { await store.put("way:next", Date.now() + 60_000); await plan(); }
         return res;
       }
       if (path.startsWith("/api/notes")) { // by: the page that asks, which knows what it changed; the others look again

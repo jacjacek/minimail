@@ -1,6 +1,6 @@
 // The way to an event (src/way.ts), against answers as HERE and OSRM give them.
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { findWay } from "../src/way";
+import { findWay, tryKey } from "../src/way";
 
 const real = globalThis.fetch; let asked: URL[] = [], answer: (url: URL) => Response;
 beforeEach(() => { asked = []; globalThis.fetch = (async (u: string) => { const url = new URL(u); asked.push(url); return answer(url); }) as any; spyOn(console, "error").mockImplementation(() => {}); });
@@ -25,7 +25,7 @@ test("with one, a car's has the traffic of the hour you have to be there", async
 });
 
 test("an electric one takes the bus lanes, as a taxi does, when that's quicker", async () => {
-  answer = url => here(mode(url) == "taxi" ? 1260 : 1980); expect(await findWay({ ...WAY, by: "ev" }, "KEY")).toEqual({ minutes: 21, traffic: true, lanes: 12, travel: 25 }); expect(asked.map(mode)).toEqual(["car", "taxi"]);
+  answer = url => here(mode(url) == "taxi" ? 1260 : 1980); expect(await findWay({ ...WAY, by: "ev" }, "KEY")).toEqual({ minutes: 21, traffic: true, lanes: 12, travel: 25, nokey: false }); expect(asked.map(mode)).toEqual(["car", "taxi"]);
   answer = url => here(mode(url) == "taxi" ? 2000 : 1980); expect(await findWay({ ...WAY, by: "ev" }, "KEY")).toMatchObject({ minutes: 33, traffic: true, lanes: 0 });
   answer = url => (mode(url) == "taxi" ? Response.json({ title: "Malformed request" }, { status: 400 }) : here(1980)); expect(await findWay({ ...WAY, by: "ev" }, "KEY")).toMatchObject({ minutes: 33, traffic: true, lanes: 0 });
 });
@@ -33,6 +33,15 @@ test("an electric one takes the bus lanes, as a taxi does, when that's quicker",
 test("a key that's refused leaves the way without traffic", async () => {
   answer = url => (url.host == "router.hereapi.com" ? Response.json({ error: "Unauthorized", error_description: "apiKey invalid" }, { status: 401 }) : osrm(600));
   expect(await findWay({ ...WAY, by: "ev" }, "BAD")).toMatchObject({ minutes: 10, traffic: false, lanes: 0 }); expect(JSON.stringify((console.error as any).mock.calls)).not.toContain("BAD");
+});
+
+test("says when a key would bring the traffic, and tries the one you paste", async () => {
+  const nokey = (by: string, key = "") => findWay({ ...WAY, by }, key).then(x => x.nokey), GOOD = "a_-9".repeat(11);
+  answer = url => (url.host != "router.hereapi.com" ? osrm(600) : url.searchParams.get("apiKey") == GOOD ? here(600) : url.searchParams.get("apiKey") == "BUSY" ? Response.json({ error: "Too Many Requests" }, { status: 429 }) : Response.json({ error: "Unauthorized" }, { status: 401 }));
+  expect([await nokey("car"), await nokey("ev"), await nokey("bike"), await nokey("car", "OLD"), await nokey("car", GOOD), await nokey("car", "BUSY")]).toEqual([true, true, false, true, false, false]);
+  expect(await tryKey(` ${GOOD}\n`)).toBe(GOOD); expect(await why(tryKey("b".repeat(43)))).toBe("400 HERE doesn't accept this key");
+  asked = []; for (const x of ["", undefined, "two words of a sentence here", "short", { a: 1 }]) expect(await why(tryKey(x))).toBe("400 That isn't a key from HERE"); expect(asked).toEqual([]);
+  answer = () => new Response("<html>", { status: 503 }); expect(await why(tryKey(GOOD))).toBe("502 Can't reach HERE"); expect(JSON.stringify((console.error as any).mock.calls)).not.toContain(GOOD);
 });
 
 test("no way there, or no answer: said so", async () => {
