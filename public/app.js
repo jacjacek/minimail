@@ -1,6 +1,6 @@
 // The page: folders, the list of conversations, the reader, menus, keys and touch. Writing is in compose.js,
 // the server and this browser's storage in net.js, and everything that only computes in lib.js.
-import { backFromGoogle, finishGoogle, listAccounts, showAccounts, typingAccount } from "./accounts.js";
+import { accountsAt, accountsBack, accountsFit, accountsOpen, backFromGoogle, finishGoogle, leaveAccounts, listAccounts, showAccounts } from "./accounts.js";
 import { calendarChanged, calendarKey, deleteEvent, editEvent, editOpen, forgetCalendar, loadCalendar, showCalendar, typing } from "./calendar.js";
 import { closeCompose, editDraft, form, format, offerBackups, signature, write } from "./compose.js";
 import {
@@ -81,8 +81,8 @@ function undo() { const fn = lastUndo; lastUndo = null; fadeOut($("#toast")); fn
 let lastClick = null;
 addEventListener("pointerdown", e => {
   const b = e.pointerType == "mouse" && !isPhone() && e.target.closest?.("button, .btn");
-  const zone = b && b.closest(".bar, #selbar, #compose, .item, .listpane, .dialog, #ruleform footer");
-  lastClick = zone ? { r: b.getBoundingClientRect(), z: zone.getBoundingClientRect(), kind: zone.matches(".bar, #selbar, #ruleform footer") ? "bar" : zone.id == "compose" ? "compose" : zone.matches(".item") ? "row" : "list", at: Date.now() } : null;
+  const zone = b && b.closest(".bar, #selbar, #compose, .item, .listpane, .dialog, :is(#ruleform, #accform) footer");
+  lastClick = zone ? { r: b.getBoundingClientRect(), z: zone.getBoundingClientRect(), kind: zone.matches(".bar, #selbar, :is(#ruleform, #accform) footer") ? "bar" : zone.id == "compose" ? "compose" : zone.matches(".item") ? "row" : "list", at: Date.now() } : null;
 }, true);
 addEventListener("keydown", () => (lastClick = null), true);
 function placeToast(el) {
@@ -118,9 +118,9 @@ export function reveal(el, box, top = 0) {
   if (y < box.scrollTop) box.scrollTop = y; else if (y + h > box.scrollTop + box.clientHeight) box.scrollTop = y + h - box.clientHeight;
 }
 
-// ---- views: on a phone the list, a conversation, a note or the form of a rule, each step a page in the browser history (and so is the folders' drawer) ----
+// ---- views: on a phone the list, a conversation, a note, the form of a rule or Accounts, each step a page in the browser history (and so is the folders' drawer) ----
 let view = "list";
-const DEPTH = { list: 1, thread: 2, note: 2, rule: 3 };
+const DEPTH = { list: 1, thread: 2, note: 2, rule: 3, accounts: 4, google: 5 };
 // still: the browser has already animated this step (Safari's swipe back), so the view doesn't slide in again.
 function setView(v, still = false) {
   if (v != view) document.body.dataset.dir = still ? "" : DEPTH[v] > DEPTH[view] ? "fwd" : "back"; // which side the view comes in from
@@ -128,12 +128,15 @@ function setView(v, still = false) {
   view = v; document.body.dataset.view = v; if (v != "thread") curKey = null;
   if (was == "rule" && v != "rule") leaveRule();
   if (was == "note" && v == "list") leaveNote();
+  if (DEPTH[was] > 3 && DEPTH[v] < 4) leaveAccounts();
 }
 export function go(v, extra = {}) {
-  if (isPhone()) (history.state?.v == v ? history.replaceState : history.pushState).call(history, { v, ...extra }, "");
-  setView(v);
+  const over = drawn(); // from the folders' drawer: it takes the drawer's step, and comes in with the page
+  if (isPhone()) (history.state?.v == v || over ? history.replaceState : history.pushState).call(history, { v, ...extra }, "");
+  if (over) { document.body.classList.remove("drawer"); fadeOut($("#scrim")); }
+  setView(v, over);
 }
-export function back() { if (["thread", "note", "rule"].includes(history.state?.v)) history.back(); else setView("list"); }
+export function back() { if (["thread", "note", "rule", "accounts", "google"].includes(history.state?.v)) history.back(); else setView("list"); }
 // The folders, on a narrow screen: a drawer. Closed at once, not when the browser has gone back a step, so a drawer let
 // go by the finger goes on from where it was.
 const drawn = () => document.body.classList.contains("drawer");
@@ -143,7 +146,7 @@ function openDrawer() {
   const el = document.activeElement; // on a phone the page goes aside, and the keyboard of a field on it with it
   if (isPhone() && el != document.body && $(".main").contains(el)) el.blur();
 }
-function closeDrawer() {
+export function closeDrawer() {
   document.body.classList.remove("drawer"); fadeOut($("#scrim"));
   if (history.state?.v == "drawer") history.back();
 }
@@ -209,9 +212,10 @@ addEventListener("popstate", e => {
   if (s.v == "list") setView("list", still);
   if (s.v == "rule") setView(ruleOpen() ? "rule" : "list", still);
   if (s.v == "note") setView(noteOpen() ? "note" : "list", still);
+  if (s.v == "accounts" || s.v == "google") { setView(accountsOpen() ? s.v : "list", still); accountsAt(s.v); }
   if (s.v == "thread") { if (s.id && !spot && byId(s.id)) { if (s.id != sel) open(s.id, { push: false }); setView("thread", still); } else setView("list", still); }
 });
-phoneMQ.addEventListener("change", () => { ruleFits(); noteFits(); if (isPhone() && !{ list: true, thread: sel, note: noteOpen(), rule: ruleOpen() }[view]) setView("list"); });
+phoneMQ.addEventListener("change", () => { ruleFits(); noteFits(); accountsFit(); if (isPhone() && !{ list: true, thread: sel, note: noteOpen(), rule: ruleOpen(), accounts: accountsOpen(), google: accountsOpen() }[view]) setView("list"); });
 
 // ---- folders ----
 const PLACES = { calendar: "Calendar", notes: "Notes", rules: "Rules" }; // below the folders
@@ -509,7 +513,7 @@ const opensWith = t => t.msgs.filter((m, i) => !m.seen || i == t.msgs.length - 1
 const warmList = () => { if (!q) warm(threads.slice(0, AHEAD).flatMap(opensWith)); };
 function open(id, { push = true } = {}) {
   const t = byId(id); if (!t) return;
-  leaveRule(); sel = id; anchor = id; render();
+  leaveRule(); leaveAccounts(); sel = id; anchor = id; render();
   if (inDrafts()) return editDraft(t.msgs.at(-1), t.scheduled);
   for (const m of t.msgs) if (!m.seen) unfolded.add(key(m));
   unfolded.add(key(t.msgs.at(-1)));
@@ -751,7 +755,7 @@ function renderBody(el, b, inThread) {
   if (hideQuotes) el.insertAdjacentHTML("beforeend", '<button class="dots" data-q aria-label="Show quoted text" title="Show quoted text">···</button>');
 }
 function clear() {
-  leaveRule(); leaveNote(); sel = null; curKey = null; showThread.id = null;
+  leaveRule(); leaveNote(); leaveAccounts(); sel = null; curKey = null; showThread.id = null;
   $("#reader").innerHTML = '<p class="quiet">Quiet.</p>';
   render();
   if (isPhone() && view != "list") back();
@@ -1055,9 +1059,8 @@ export function closeMenus() {
   if (was && menu.back?.isConnected) menu.back.focus({ preventScroll: true });
   return was;
 }
-const begun = () => typing() || typingAccount(); // an event or an account you're typing: a click beside it leaves it there, and the caret in it
-$("#catch").onclick = () => begun() || closeMenus();
-$("#catch").onmousedown = e => { if (begun()) e.preventDefault(); };
+$("#catch").onclick = () => typing() || closeMenus(); // an event you're typing: a click beside it leaves it there, and the caret in it
+$("#catch").onmousedown = e => { if (typing()) e.preventDefault(); };
 $("#scrim").onclick = closeDrawer;
 // ---- what you can do with conversations: one list for the menus, the command palette and the keys ----
 // run(ids, at, say): the conversations to act on, where a menu or the time picker opens (none: the palette), and
@@ -1390,6 +1393,7 @@ $("#list").addEventListener("pointerover", e => {
   warm.t = setTimeout(() => { const t = byId(row.dataset.id); if (t && warm.row == row) warm(t.msgs, { soon: true }); }, 60);
 });
 $("#list").onclick = e => {
+  if (spot && e.target != e.currentTarget) leaveAccounts(); // what you picked may be there already, under it
   if (spot) return spot == "notes" ? noteClick(e) : spot == "rules" && ruleClick(e);
   if (swallowClick) { swallowClick = false; return; }
   const it = e.target.closest(".item"), a = e.target.closest("[data-act]"); if (!it) return;
@@ -1461,6 +1465,7 @@ document.onkeydown = e => {
   }
   if ($(".dialog:not([hidden])")) { if (e.key == "Escape") closeMenus(); return; }
   if (cmdK) { e.preventDefault(); return palette(); }
+  if (e.key == "Escape" && accountsOpen()) return accountsBack();
   if (e.key == "Escape" && ruleOpen()) return ruleEsc() || pickFolder(f);
   if (e.key == "Escape" && noteEsc()) return;
   if (e.target.matches("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -1472,9 +1477,9 @@ document.onkeydown = e => {
     if (use && path(use)) { e.preventDefault(); pickFolder(path(use)); }
     return;
   }
-  if (spot == "calendar" && calendarKey(e.key)) return e.preventDefault();
-  if (spot == "notes" && !ruleOpen() && notesKey(e.key)) return e.preventDefault();
-  if ((spot || ruleOpen()) && !["c", "z", "/", "?", "g", "Escape"].includes(e.key)) return; // a conversation under the form isn't what the keys are about
+  if (spot == "calendar" && !accountsOpen() && calendarKey(e.key)) return e.preventDefault();
+  if (spot == "notes" && !ruleOpen() && !accountsOpen() && notesKey(e.key)) return e.preventDefault();
+  if ((spot || ruleOpen() || accountsOpen()) && !["c", "z", "/", "?", "g", "Escape"].includes(e.key)) return; // a conversation under a form isn't what the keys are about
   if (e.key == "Enter" && e.target.closest?.(".item")) { e.preventDefault(); return open(e.target.closest(".item").dataset.id); }
   const i = threads.findIndex(t => t.id == sel), move = d => { const t = threads[i < 0 ? 0 : Math.max(0, Math.min(threads.length - 1, i + d))]; if (t) open(t.id); };
   const ids = targets(), on = name => () => ids.length && ACTIONS[name].run(ids);
