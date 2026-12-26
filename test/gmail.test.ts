@@ -222,6 +222,17 @@ test("All Mail is the archive, not a label called Archive, and views don't count
   expect(list.find(f => f.path == "Archive")!.use).toBeNull();
 });
 
+test("a note is a message under a label of its own: changed, the old one is gone for good; deleted, it can be undone", async () => {
+  const a = await mb.notes.save({ title: "Plan", text: "one" }), b = await mb.notes.save({ id: a.id, uid: a.uid, title: "Plan", text: "two" });
+  expect(msgs.map(m => [...m.labels])).toEqual([["Notes in minimail"]]);
+  expect(await mb.notes.list()).toMatchObject([{ id: a.id, uid: b.uid, title: "Plan", text: "two" }]);
+  const { back } = await mb.notes.remove(b);
+  expect(msgs.map(m => [...m.labels])).toEqual([[TRASH]]);
+  await mb.notes.restore(back!);
+  expect((await mb.notes.list()).map(n => n.text)).toEqual(["two"]);
+  expect((await mb.folders()).some(f => f.name == "Notes in minimail")).toBe(false);
+});
+
 test("archiving takes the Inbox label off, and undo puts it back", async () => {
   add(1, "Hello", ["INBOX", "Work"]);
   const [{ msgs: [m] }] = (await mb.threads("INBOX")).list;

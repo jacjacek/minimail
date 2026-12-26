@@ -2,7 +2,7 @@
 // too), and shows notifications. A push carries nothing about your mail (see src/push.ts), so the worker asks minimail
 // what's new and shows that. The answer brings the Inbox along, which is kept before the notification shows: whenever
 // you open minimail after it, the new mail is there.
-const PAGE = "minimail-page", MAIL = "minimail-mail", HOME = "/home-screen", FILES = ["/app", "/accounts.js", "/app.js", "/calendar.js", "/compose.js", "/lib.js", "/net.js", "/rules.js"];
+const PAGE = "minimail-page", MAIL = "minimail-mail", HOME = "/home-screen", FILES = ["/app", "/accounts.js", "/app.js", "/calendar.js", "/compose.js", "/lib.js", "/net.js", "/notes.js", "/rules.js"];
 self.addEventListener("install", e => e.waitUntil(renew().then(() => self.skipWaiting())));
 self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
 

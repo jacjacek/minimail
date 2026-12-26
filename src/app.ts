@@ -7,6 +7,7 @@ import { calendarRoute, createCalendar, type Calendar } from "./calendar";
 import { createMailbox, messageCache, SNOOZED, type Config, type Item, type Mailbox, type Moved, type PreviewStore, type Rescue } from "./core";
 import { createGoogle } from "./google";
 import { fail, json, jsonBody, within } from "./http";
+import { notesRoute } from "./notes";
 import { picture } from "./picture";
 import { createPush } from "./push";
 import { createRules, queue } from "./rules";
@@ -276,6 +277,11 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
         return json({ ok: true });
       }
       if (path.startsWith("/api/calendar")) return await calendarRoute(req, calendars.get(a), env.HERE_KEY);
+      if (path.startsWith("/api/notes")) { // by: the page that asks, which knows what it changed; the others look again
+        const res = await notesRoute(req, mb.notes);
+        if (post && res.ok) tell({ type: "changed", a, kind: "notes", by: url.searchParams.get("by") });
+        return res;
+      }
       if (path == "/api/rules") {
         if (!post) return json({ list: await rules.list(a) });
         const b = await jsonBody(req), saved = await rules.save(a, b.rule, typeof b.at == "number" ? b.at : undefined);

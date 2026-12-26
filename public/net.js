@@ -13,11 +13,11 @@ export const hooks = { offline(on) {}, signIn() {} };
 
 // ---- storage in this browser: the last list (shown at once next time), settings, unsaved drafts ----
 export const store = {
-  // The cached list and folders are per account; settings and backups are for the whole browser.
-  key: k => "mm:" + (acct && /^(folders|threads:|calendar$)/.test(k) ? `a${acct}:` : "") + k,
-  get(k) { try { return JSON.parse(localStorage.getItem(store.key(k))); } catch { return null; } },
-  set(k, v) { try { localStorage.setItem(store.key(k), JSON.stringify(v)); } catch {} },
-  del(k) { localStorage.removeItem(store.key(k)); },
+  // The cached list, folders and notes are per account (a); settings and backups are for the whole browser.
+  key: (k, a = acct) => "mm:" + (a && /^(folders|threads:|calendar$|notes)/.test(k) ? `a${a}:` : "") + k,
+  get(k, a) { try { return JSON.parse(localStorage.getItem(store.key(k, a))); } catch { return null; } },
+  set(k, v, a) { try { localStorage.setItem(store.key(k, a), JSON.stringify(v)); } catch {} },
+  del(k, a) { localStorage.removeItem(store.key(k, a)); },
   /** Forgets what's kept of accounts other than these: they were removed. */
   keepOnly(list) {
     const gone = Object.keys(localStorage).filter(k => { const a = k.match(/^mm:a(\d+):/)?.[1]; return a && !list.includes(Number(a)); });

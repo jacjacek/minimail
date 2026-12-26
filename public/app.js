@@ -7,6 +7,7 @@ import {
   $, $$, answer, attRefs, css, cycle, darkBg, day, dayKey, esc, eventSpan, fileName, full, fuzzy, linkify, localInput, lum, morning, others, over, q$, quickTimes, readableOn, rgba, say, sinks, size, splitQuote, stamp, when, who,
 } from "./lib.js";
 import { acct, addPasskey, api, hooks, kept, lastRead, passkeyLogin, pushable, pushed, pushOff, pushOn, setAcct, store } from "./net.js";
+import { deleteNote, draw as drawNotes, findNote, leaveNote, loadNotes, newNote, noteClick, noteEsc, noteFits, noteOpen, notesKey, PAGE, saveAll, showNotes, startNotes } from "./notes.js";
 import { forgetRules, leaveRule, newRule, ruleClick, ruleEsc, ruleFits, ruleOpen, showRules } from "./rules.js";
 
 const svg = (d, w) => `<svg viewBox="0 0 20 20"${w ? ` style="stroke-width:${w}"` : ""}><path d="${d}"/></svg>`;
@@ -22,11 +23,12 @@ export const I = {
   sun: svg("M10 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM10 2.5v1.5M10 16v1.5M2.5 10H4M16 10h1.5M4.7 4.7l1.1 1.1M14.2 14.2l1.1 1.1M4.7 15.3l1.1-1.1M14.2 5.8l1.1-1.1"),
   moon: svg("M16 12.2A6.5 6.5 0 0 1 7.8 4 6.5 6.5 0 1 0 16 12.2z"),
   link: svg("M8.5 11.5a3 3 0 0 0 4.2 0l2.8-2.8a3 3 0 0 0-4.2-4.2l-1 1M11.5 8.5a3 3 0 0 0-4.2 0l-2.8 2.8a3 3 0 0 0 4.2 4.2l1-1"),
-  // the sidebar: a folder for each kind of folder, the calendar, the rules, the accounts, and the settings below them
+  // the sidebar: a folder for each kind of folder, the calendar, the notes, the rules, the accounts, and the settings below them
   inbox: svg("M3 11h4l1 2h4l1-2h4M5 4.5h10L17 11v4.5H3V11z"), clock: svg("M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM10 6v4l2.5 1.5"),
   draft: svg("M15.5 9.5V17h-11V3H10M13.5 2.5l2.5 2.5-5 5H8.5V7.5z"), sent: svg("M17 3 3 8.5l5.5 2.5L11 16.5zM17 3l-8.5 8"),
   spam: svg("M7.1 3h5.8L17 7.1v5.8L12.9 17H7.1L3 12.9V7.1zM10 6.5V11M10 13.5h.01"), folder: svg("M3 5.5A1.5 1.5 0 0 1 4.5 4H8l2 2h5.5A1.5 1.5 0 0 1 17 7.5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5z"),
   calendar: svg("M3.5 5h13v11.5h-13zM3.5 8.5h13M7 3v3.5M13 3v3.5"), rules: svg("M3 4h14l-5.5 6.5V16l-3-1.5v-4z"), at: svg("M13 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM13 10v1.2a2.3 2.3 0 0 0 4.5 0V10a7.5 7.5 0 1 0-3 6"),
+  notes: svg("M4.5 3h11v9l-5 5h-6zM15.5 12h-5v5M7.5 6.5h5M7.5 9.5h3"),
   signature: svg("M3 14.5c2-4 4-8 5.5-8s-1 7.5 1 7.5 2.5-3.5 4-3.5-.5 3.5 1 3.5 1.5-1 2.5-1.5M3 17.5h14"),
   bell: svg("M5 13.5V9a5 5 0 0 1 10 0v4.5l1.5 2h-13zM8.5 17.5h3"), devices: svg("M3 12V5h11v2.5M1.5 15h10M14 9h4.5v8H14zM16.25 14.75h.01"),
   out: svg("M8 3.5H4.5v13H8M12.5 6.5 16 10l-3.5 3.5M16 10H8"),
@@ -57,7 +59,7 @@ let lastUndo = null, anchor = null;
 export let accounts = []; // every account (net.js says which one is open)
 export let googleReady = false; // Google knows minimail, so signing in with it goes straight to its page
 let keepOutOfSpam = false;
-export let spot = ""; // what's where the list is instead of a folder's mail: "rules" (rules.js) or "calendar" (calendar.js)
+export let spot = ""; // what's where the list is instead of a folder's mail: "calendar" (calendar.js), "notes" (notes.js) or "rules" (rules.js)
 let hasCalendar = false; // the mailbox has one beside it
 
 hooks.offline = on => { $("#offline").hidden = !on; };
@@ -116,21 +118,22 @@ export function reveal(el, box, top = 0) {
   if (y < box.scrollTop) box.scrollTop = y; else if (y + h > box.scrollTop + box.clientHeight) box.scrollTop = y + h - box.clientHeight;
 }
 
-// ---- views: on a phone the list, a conversation or the form of a rule, each step a page in the browser history (and so is the folders' drawer) ----
+// ---- views: on a phone the list, a conversation, a note or the form of a rule, each step a page in the browser history (and so is the folders' drawer) ----
 let view = "list";
-const DEPTH = { list: 1, thread: 2, rule: 3 };
+const DEPTH = { list: 1, thread: 2, note: 2, rule: 3 };
 // still: the browser has already animated this step (Safari's swipe back), so the view doesn't slide in again.
 function setView(v, still = false) {
   if (v != view) document.body.dataset.dir = still ? "" : DEPTH[v] > DEPTH[view] ? "fwd" : "back"; // which side the view comes in from
   const was = view;
   view = v; document.body.dataset.view = v; if (v != "thread") curKey = null;
   if (was == "rule" && v != "rule") leaveRule();
+  if (was == "note" && v == "list") leaveNote();
 }
 export function go(v, extra = {}) {
   if (isPhone()) (history.state?.v == v ? history.replaceState : history.pushState).call(history, { v, ...extra }, "");
   setView(v);
 }
-export function back() { if (["thread", "rule"].includes(history.state?.v)) history.back(); else setView("list"); }
+export function back() { if (["thread", "note", "rule"].includes(history.state?.v)) history.back(); else setView("list"); }
 // The folders, on a narrow screen: a drawer. Closed at once, not when the browser has gone back a step, so a drawer let
 // go by the finger goes on from where it was.
 const drawn = () => document.body.classList.contains("drawer");
@@ -205,16 +208,17 @@ addEventListener("popstate", e => {
   document.body.classList.toggle("drawer", s.v == "drawer"); s.v == "drawer" ? show($("#scrim")) : fadeOut($("#scrim"));
   if (s.v == "list") setView("list", still);
   if (s.v == "rule") setView(ruleOpen() ? "rule" : "list", still);
+  if (s.v == "note") setView(noteOpen() ? "note" : "list", still);
   if (s.v == "thread") { if (s.id && !spot && byId(s.id)) { if (s.id != sel) open(s.id, { push: false }); setView("thread", still); } else setView("list", still); }
 });
-phoneMQ.addEventListener("change", () => { ruleFits(); if (isPhone() && (view == "thread" ? !sel : view == "rule" && !ruleOpen())) setView("list"); });
+phoneMQ.addEventListener("change", () => { ruleFits(); noteFits(); if (isPhone() && !{ list: true, thread: sel, note: noteOpen(), rule: ruleOpen() }[view]) setView("list"); });
 
 // ---- folders ----
-const PLACES = { calendar: "Calendar", rules: "Rules" }; // below the folders
+const PLACES = { calendar: "Calendar", notes: "Notes", rules: "Rules" }; // below the folders
 // Shows one of them where the list is, or a folder's mail again ("").
 export function goTo(p) {
   spot = p; q = $("#q").value = ""; want = 100; checked.clear();
-  $(".listpane").className = `listpane ${p}`; // no search, nothing selected
+  $(".listpane").className = `listpane ${p}`; $("#q").placeholder = p == "notes" ? "Search notes" : "Search"; // no search, nothing selected
   clear(); renderFolders(); $("#list").scrollTop = 0; // on a phone, from a conversation: back to the list
   if (drawn()) closeDrawer();
 }
@@ -232,7 +236,7 @@ function renderFolders() {
     .map(([p, name]) => `<button class="folder${p == spot ? " on" : ""}" data-cmd="${p}"${p == spot ? ' aria-current="true"' : ""}>${I[p]}<span>${name}</span></button>`).join("");
   const here = folders.find(x => x.path == f);
   $(".fname .nm").textContent = PLACES[spot] || fname(f);
-  $("#fab").innerHTML = I.pen + ({ calendar: "New event", rules: "New rule" }[spot] || "New message");
+  $("#fab").innerHTML = I.pen + ({ calendar: "New event", notes: "New note", rules: "New rule" }[spot] || "New message");
   $("#fcount").textContent = here?.unseen && !spot && !["\\Sent", "\\Drafts", "\\Trash"].includes(here.use) ? here.unseen : "";
   const n = folders.find(x => x.path == "INBOX")?.unseen || 0;
   document.title = n ? `(${n}) minimail` : "minimail";
@@ -416,7 +420,7 @@ function replay() {
 export const ghosts = '<div class="ghosts" aria-hidden="true">' + [62, 48, 70, 55, 66, 44, 58].map(w => `<div class="ghost"><i></i><i style="width:${w}%"></i><i style="width:${w + 20}%"></i></div>`).join("") + "</div>";
 function showMore() { want += 100; $("[data-cmd=more]") && ($("[data-cmd=more]").textContent = "Loading…"); load(); }
 // The list first, then the counts: a server can take a round trip for each folder's, and the list would wait for them.
-function refresh() { const list = load(); list.then(loadFolders).catch(() => {}); return spot == "calendar" ? loadCalendar() : list; }
+function refresh() { const list = load(); list.then(loadFolders).catch(() => {}); return spot == "calendar" ? loadCalendar() : spot == "notes" ? loadNotes() : list; }
 
 // ---- selecting several conversations (x, shift-click, ⌘-click; on touch: hold one, then tap more) ----
 function renderSel() {
@@ -745,7 +749,7 @@ function renderBody(el, b, inThread) {
   if (hideQuotes) el.insertAdjacentHTML("beforeend", '<button class="dots" data-q aria-label="Show quoted text" title="Show quoted text">···</button>');
 }
 function clear() {
-  leaveRule(); sel = null; curKey = null; showThread.id = null;
+  leaveRule(); leaveNote(); sel = null; curKey = null; showThread.id = null;
   $("#reader").innerHTML = '<p class="quiet">Quiet.</p>';
   render();
   if (isPhone() && view != "list") back();
@@ -1123,7 +1127,7 @@ function selMenu(at) {
 const KEYS = [["j / k", "Next / previous conversation"], ["n / p", "Next / previous message in the conversation"], ["o", "Open or fold the message"],
   ["e", "Archive"], ["# or ⌫", "Delete"], ["!", "Spam"], ["v", "Move to…"], ["s", "Star"], ["b", "Snooze"], ["u", "Read / unread"], ["x", "Select (shift-click selects a range)"],
   ["z", "Undo"], ["r / a / f", "Reply / reply all / forward"], ["c", "New message"], ["/", "Search"],
-  ["g then i / s / d / a", "Go to Inbox / Sent / Drafts / Archive"], ["g then c", "Calendar: 1 / 3 / 7 days at a time, ← / → the ones before / after, n / p month, t today, j / k events, c new, e edit"], ["⌘K", "Commands"], ["⌘↵", "Send"], ["⌘B / ⌘K", "Bold / link, while writing"], ["Esc", "Close"], ["?", "This list"]];
+  ["g then i / s / d / a", "Go to Inbox / Sent / Drafts / Archive"], ["g then n", "Notes: j / k one by one, ↵ write in it, c new, # delete, / search"], ["g then c", "Calendar: 1 / 3 / 7 days at a time, ← / → the ones before / after, n / p month, t today, j / k events, c new, e edit"], ["⌘K", "Commands"], ["⌘↵", "Send"], ["⌘B / ⌘K", "Bold / link, while writing"], ["Esc", "Close"], ["?", "This list"]];
 function showHelp() {
   closeMenus();
   $("#help").innerHTML = "<h2>Keyboard shortcuts</h2>" + KEYS.filter(([k]) => (k != "s" || starsOn()) && (k != "g then c" || hasCalendar)).map(([k, d]) => `<div><kbd>${esc(k)}</kbd><span>${esc(d)}</span></div>`).join("");
@@ -1141,6 +1145,8 @@ function commands() {
     t && entry("snooze", [t.id]),
     ...folders.map(x => ({ label: `Go to ${fname(x.path)}`, k: go(x.use), run: () => pickFolder(x.path) })),
     hasCalendar && { label: "Go to Calendar", k: "g c", run: () => showCalendar() },
+    { label: "Go to Notes", k: "g n", run: showNotes },
+    { label: "New note", k: spot == "notes" && "c", run: newNote },
     { label: "New rule", k: spot == "rules" && "c", run: () => newRule() },
     hasCalendar && { label: "New event", k: spot == "calendar" && "c", run: () => editEvent() },
     { label: "Search", k: "/", run: openSearch },
@@ -1174,15 +1180,17 @@ function palette(items = commands(), placeholder = "Type a command") {
 }
 
 // ---- search: always there on a wide screen; on narrower ones behind the magnifier, with Cancel ----
-function openSearch() { if (spot) pickFolder(f); $(".listpane").classList.add("searching"); $("#q").focus(); $("#q").select(); }
+function openSearch() { if (spot && spot != "notes") pickFolder(f); $(".listpane").classList.add("searching"); $("#q").focus(); $("#q").select(); }
 function runSearch() { q = $("#q").value.trim(); want = 100; checked.clear(); $("#q").blur(); clear(); threads = []; ready = false; render(); load(); }
 function cancelSearch() {
   $(".listpane").classList.remove("searching");
   const had = q; $("#q").value = ""; q = ""; $("#q").blur();
+  if (spot == "notes") return drawNotes();
   if (had) { clear(); const c = store.get("threads:" + f); threads = c?.list || []; ready = !!c; render(); load(); }
 }
+$("#q").oninput = () => { if (spot == "notes") drawNotes(); }; // notes are all here: found as you type
 $("#q").onkeydown = e => {
-  if (e.key == "Enter") runSearch();
+  if (e.key == "Enter") spot == "notes" ? findNote() : runSearch();
   if (e.key == "Escape") { e.stopPropagation(); cancelSearch(); }
 };
 
@@ -1237,6 +1245,7 @@ async function seenNotices() {
 }
 async function logout() {
   try {
+    await saveAll();
     const r = await api("/api/logout", {});
     if (r.local) return toast("This server runs on your computer and needs no password");
     store.clear(); await kept.clear(); location.reload();
@@ -1362,9 +1371,9 @@ let swallowClick = false;
 
 // ---- clicks ----
 const CMD = {
-  new: () => (spot == "calendar" ? editEvent() : spot == "rules" ? newRule() : write()), calendar: () => showCalendar(), eventedit: editOpen, eventdelete: deleteEvent, folders: openDrawer, search: openSearch, cancelsearch: cancelSearch,
+  new: () => (spot == "calendar" ? editEvent() : spot == "notes" ? newNote() : spot == "rules" ? newRule() : write()), calendar: () => showCalendar(), eventedit: editOpen, eventdelete: deleteEvent, folders: openDrawer, search: openSearch, cancelsearch: cancelSearch,
   listmenu: el => listMenu(el), threadmenu: el => threadMenu(el), selmenu: el => selMenu(el), more: showMore, back: () => (isPhone() ? back() : clear()),
-  selclear: () => { checked.clear(); render(); }, signature: editSignature, accounts: showAccounts, rules: showRules, notify: toggleNotify, logout,
+  selclear: () => { checked.clear(); render(); }, signature: editSignature, accounts: showAccounts, notes: showNotes, notedelete: deleteNote, rules: showRules, notify: toggleNotify, logout,
   sigcancel: closeMenus, sigsave: () => { store.set("signature", $("#sigdlg textarea").value.replace(/\s+$/, "")); closeMenus(); toast("Signature saved"); },
   viewclose: closeViewer, devices: openDevices,
   searchall: () => { q = $("#q").value = `${q} in:all`.trim(); $(".listpane").classList.add("searching"); load(); },
@@ -1379,7 +1388,7 @@ $("#list").addEventListener("pointerover", e => {
   warm.t = setTimeout(() => { const t = byId(row.dataset.id); if (t && warm.row == row) warm(t.msgs, { soon: true }); }, 60);
 });
 $("#list").onclick = e => {
-  if (spot) return spot == "rules" && ruleClick(e);
+  if (spot) return spot == "notes" ? noteClick(e) : spot == "rules" && ruleClick(e);
   if (swallowClick) { swallowClick = false; return; }
   const it = e.target.closest(".item"), a = e.target.closest("[data-act]"); if (!it) return;
   const id = it.dataset.id;
@@ -1451,15 +1460,18 @@ document.onkeydown = e => {
   if ($(".dialog:not([hidden])")) { if (e.key == "Escape") closeMenus(); return; }
   if (cmdK) { e.preventDefault(); return palette(); }
   if (e.key == "Escape" && ruleOpen()) return ruleEsc() || pickFolder(f);
+  if (e.key == "Escape" && noteEsc()) return;
   if (e.target.matches("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return;
   if (gWait) {
     gWait = false;
     if (e.key == "c" && hasCalendar) { e.preventDefault(); return showCalendar(); }
+    if (e.key == "n") { e.preventDefault(); return showNotes(); }
     const use = GO[e.key];
     if (use && path(use)) { e.preventDefault(); pickFolder(path(use)); }
     return;
   }
   if (spot == "calendar" && calendarKey(e.key)) return e.preventDefault();
+  if (spot == "notes" && !ruleOpen() && notesKey(e.key)) return e.preventDefault();
   if ((spot || ruleOpen()) && !["c", "z", "/", "?", "g", "Escape"].includes(e.key)) return; // a conversation under the form isn't what the keys are about
   if (e.key == "Enter" && e.target.closest?.(".item")) { e.preventDefault(); return open(e.target.closest(".item").dataset.id); }
   const i = threads.findIndex(t => t.id == sel), move = d => { const t = threads[i < 0 ? 0 : Math.max(0, Math.min(threads.length - 1, i + d))]; if (t) open(t.id); };
@@ -1541,7 +1553,7 @@ $("#accounts").onclick = e => {
   switchAcct(Number(b.dataset.acct));
 };
 export function switchAcct(a) {
-  setAcct(a); forgetRules(); forgetCalendar();
+  setAcct(a); forgetRules(); forgetCalendar(); startNotes();
   for (const k in bodies) delete bodies[k];
   for (const k in got) delete got[k];
   unfolded.clear(); shifts.clear(); keptFolders();
@@ -1594,6 +1606,7 @@ function live() {
     let m; try { m = JSON.parse(e.data); } catch { return; }
     if (m.type == "accounts") return loadAccounts(); // one was added or removed
     if (m.type != "changed") return;
+    if (m.kind == "notes") return void (m.a == acct && m.by != PAGE && spot == "notes" && loadNotes({ quiet: true }));
     if (m.a == acct) poll();
     if (accounts.length > 1) loadAccounts();
   };
@@ -1654,7 +1667,7 @@ $("#pk").onclick = async () => {
 // auth: what /api/auth said, if it was just asked.
 function showLogin(auth) {
   closeMenus();
-  store.clear("threads:"); store.del("folders"); store.del("calendar"); store.del("from"); kept.clear(); $("#app").hidden = true; form.hidden = true; $("#settings").hidden = true; $("#login").hidden = false; $("#pw").focus();
+  store.clear("threads:"); store.del("folders"); store.del("calendar"); store.del("notes"); store.del("from"); kept.clear(); $("#app").hidden = true; form.hidden = true; $("#settings").hidden = true; $("#login").hidden = false; $("#pw").focus();
   sock?.close();
   (auth ? Promise.resolve(auth) : signedIn()).then(a => { $("#pk").hidden = !(a.passkeys && window.PublicKeyCredential); }).catch(() => {});
 }
@@ -1693,7 +1706,7 @@ early(pushed());
 (cachedF ? Promise.resolve({}) : signedIn().catch(() => ({}))).then(auth => {
   if (auth.signedIn === false) return showLogin(auth);
   started = true;
-  loadAccounts(); finishGoogle();
+  loadAccounts(); startNotes(); finishGoogle();
   seenNotices();
   early(lastRead());
   load().then(sent => { if (sent) { notice = null; live(); } return loadFolders(); }).then(() => { live(); offerBackups(); renewPush(); }).catch(e => {
@@ -1716,6 +1729,8 @@ async function poll() {
   if (!started || (document.hidden && !pageNotify()) || q || !$("#login").hidden) return;
   const before = folders.find(x => x.path == "INBOX")?.unseen ?? 0;
   if (spot == "calendar") loadCalendar({ quiet: true });
+  if (spot == "notes") loadNotes({ quiet: true });
+  saveAll();
   await load({ quiet: true });
   try { await loadFolders(); } catch (e) { if (e.offline) lookAgain(); return; }
   again = 0; clearTimeout(againT); live(); // connected again: live updates too, if they aren't on (a start that found no connection)

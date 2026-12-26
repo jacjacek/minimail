@@ -85,7 +85,7 @@ svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width:
 #offline { padding: 0 9px 8px; color: var(--dim); font-size: 13px; }
 #ptr { height: 0; overflow: hidden; flex-shrink: 0; display: grid; place-items: center; color: var(--dim); font-size: 13px; }
 #ptr.back { transition: height 220ms; }
-#list, #reader, #ruleform, #folders { overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; position: relative; }
+#list, #reader, #ruleform, #note, #folders { overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; position: relative; }
 #list { flex: 1; padding-bottom: calc(80px + var(--sab)); }
 /* new message: floats at the foot of the list, in the colors of the page */
 .listpane { position: relative; }
@@ -133,6 +133,7 @@ svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width:
 .item.armed .swipe { background: var(--surface2); color: var(--text); }
 .more { display: block; margin: 10px auto; padding: 0 14px; min-height: var(--tap); }
 .quiet { margin-top: 20vh; text-align: center; color: var(--dim); }
+.listpane.notes :is(.search .icon, .lhead [data-cmd=listmenu]) { display: none; }
 /* rules, where the list is: each with an icon of where the mail goes, the mail it's for, and what happens to it */
 .listpane:is(.rules, .calendar) :is(.search, .lhead .icon) { display: none !important; }
 .rule { display: flex; gap: 12px; width: 100%; padding: 8px 9px; border-radius: var(--r); color: var(--muted); text-align: left; }
@@ -186,6 +187,9 @@ svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width:
 .none { margin: 0 9px; padding: 3px 0; color: var(--dim); }
 .ev { display: block; width: 100%; padding: 7px 9px; border-radius: var(--r); color: var(--text); text-align: left; }
 .ev .subj { display: block; }
+.nt .drm { margin: 0 8px 0 0; }
+@media (hover: hover) { .nt:hover { background: var(--surface); } }
+@media (min-width: 701px) { .nt.on { background: var(--surface); } } /* on a phone it covers the list */
 /* while a folder's first list loads: quiet placeholder rows, shown only if it takes a moment */
 .ghost { padding: 10px 9px 13px; opacity: 0; animation: ghost-in .3s .4s forwards, ghost 1.6s .7s ease-in-out infinite alternate; }
 .ghost i { display: block; height: 10px; margin: 5px 0; border-radius: 5px; background: var(--surface); }
@@ -414,8 +418,8 @@ body:not(.cal) .iacts [data-day] { display: none; }
 #ahint a { color: var(--text); text-decoration: underline; }
 .secret:not(:placeholder-shown) { -webkit-text-security: disc; }
 /* a rule's, in the reader's place: what was open there waits under it. The mail it finds comes last, so nothing moves as you type */
-#reader, #ruleform { grid-area: 1 / -2 / 2 / -1; min-width: 0; }
-#reader:has(~ #ruleform:not([hidden])) { visibility: hidden; }
+#reader, #ruleform, #note { grid-area: 1 / -2 / 2 / -1; min-width: 0; }
+#reader:has(~ :is(#ruleform, #note):not([hidden])) { visibility: hidden; }
 #ruleform .conv { display: flex; flex-direction: column; }
 #ruleform h1 { margin: 12px 0 14px; }
 #ruleform label { padding-left: 0; }
@@ -438,6 +442,17 @@ body:not(.cal) .iacts [data-day] { display: none; }
 #rsome :is(i, p) { margin: 0; color: var(--dim); font-size: 13px; font-style: normal; font-variant-numeric: tabular-nums; }
 #rsome i { text-align: right; }
 #rsome p { grid-column: 1 / -1; }
+/* a note, in the reader's place: its text fills what's left and scrolls by itself, with the links in it below */
+#note .conv { height: 100%; display: flex; flex-direction: column; padding-bottom: 0; }
+#note .bar { flex-shrink: 0; }
+#note .bar [data-icon] { display: flex; }
+@media (min-width: 701px) { #note .bar .back { display: none; } } /* the list is beside it */
+#nstatus { overflow: hidden; text-overflow: ellipsis; }
+#ntitle { flex-shrink: 0; margin: 18px 0 12px; font: 400 26px/1.25 var(--serif) !important; letter-spacing: -.2px; }
+#ntext { flex: 1; min-height: 0; padding: 0 0 24px; resize: none; scrollbar-width: none; font-size: 16px; line-height: 1.6; }
+#nlinks { flex-shrink: 0; display: flex; gap: 18px; overflow-x: auto; scrollbar-width: none; padding: 8px 0 calc(14px + var(--sab)); font-size: 13px; white-space: nowrap; }
+#nlinks:empty { display: none; }
+#nlinks a { max-width: 260px; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; min-height: var(--tap); line-height: var(--tap); color: var(--muted); text-underline-offset: 3px; }
 #viewer { position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column; background: var(--bg); padding: var(--sat) var(--sar) var(--sab) var(--sal); }
 #viewer .vbar { height: var(--bar); display: flex; align-items: center; justify-content: flex-end; gap: 18px; padding: 0 14px; }
 #viewer .vimg { flex: 1; min-height: 0; display: grid; place-items: center; padding: 0 8px 8px; }
@@ -501,9 +516,9 @@ body:not(.cal) .iacts [data-day] { display: none; }
   body.drawer-drag .main { transform: translateX(calc(var(--drawer) * var(--p))); box-shadow: 0 0 32px rgb(0 0 0 / calc(.27 * var(--p))); }
   body.drawer-drag .main::after { opacity: var(--p); }
   #scrim { display: none !important; } /* the blurred page is the scrim */
-  .listpane, #reader, #ruleform { position: absolute; top: var(--sat); bottom: 0; left: var(--sal); right: var(--sar); }
-  body[data-view=list] .listpane, body[data-view=thread] #reader, body[data-view=rule] #ruleform { visibility: visible; }
-  body:not([data-view=list]) .listpane, body:not([data-view=thread]) #reader, body:not([data-view=rule]) #ruleform { visibility: hidden; }
+  .listpane, #reader, #ruleform, #note { position: absolute; top: var(--sat); bottom: 0; left: var(--sal); right: var(--sar); }
+  body[data-view=list] .listpane, body[data-view=thread] #reader, body[data-view=rule] #ruleform, body[data-view=note] #note { visibility: visible; }
+  body:not([data-view=list]) .listpane, body:not([data-view=thread]) #reader, body:not([data-view=rule]) #ruleform, body:not([data-view=note]) #note { visibility: hidden; }
   .conv { padding: 0 16px calc(80px + var(--bar) + var(--sab)); }
   h1 { font-size: 22px; margin: 10px 0 18px; }
   .bar > :not(.back) { display: none !important; }
@@ -514,8 +529,12 @@ body:not(.cal) .iacts [data-day] { display: none; }
   .tbar { display: flex; position: fixed; z-index: 3; left: 0; right: 0; bottom: 0; padding: 0 var(--sar) var(--sab) var(--sal); background: var(--bg); }
   .tbar button { flex: 1; height: var(--bar); display: flex; align-items: center; justify-content: center; gap: 6px; }
   .tbar svg { width: 16px; height: 16px; }
-  /* the form of a rule ends where the keyboard begins, with its buttons right above it */
-  #ruleform { top: calc(var(--vvt, 0px) + var(--sat)); bottom: auto; height: calc(var(--vvh, 100dvh) - var(--sat)); }
+  #note .bar > * { display: flex !important; }
+  #note .bar .grow { justify-content: flex-end; }
+  #note [data-cmd=notedelete] { order: 1; }
+  #ntitle { margin: 4px 0 10px; font-size: 22px !important; }
+  /* a note and the form of a rule end where the keyboard begins, the form with its buttons right above it */
+  :is(#ruleform, #note) { top: calc(var(--vvt, 0px) + var(--sat)); bottom: auto; height: calc(var(--vvh, 100dvh) - var(--sat)); }
   #ruleform .conv { min-height: 100%; padding-bottom: 0; }
   #ruleform footer { order: 1; position: sticky; bottom: 0; z-index: 2; flex-wrap: wrap; gap: 0 18px; margin: auto -16px 0; padding: 8px 16px calc(8px + var(--sab)); background: var(--bg); }
   #ruleform footer [role=status] { order: -1; flex: 0 0 100%; }
@@ -527,6 +546,7 @@ body:not(.cal) .iacts [data-day] { display: none; }
   #rsome div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 14px; align-items: baseline; }
   #rsome span { grid-row: 2; font-size: 13px; }
   body[data-view=thread] #toast { bottom: calc(var(--bar) + 12px + var(--sab)); }
+  body[data-view=note] #toast { bottom: calc(22px + var(--sab)); }
   body[data-view=rule] #toast { bottom: calc(96px + var(--sab)); }
   body[data-view=list] #toast { bottom: calc(84px + var(--sab)); }
   #fab { height: 54px; padding: 0 24px 0 20px; font-size: 16px; right: 16px; bottom: calc(20px + var(--sab)); }
@@ -575,7 +595,7 @@ body:not(.cal) .iacts [data-day] { display: none; }
 }
 /* phone: the next view comes in from the right, going back from the left */
 @media (prefers-reduced-motion: no-preference) and (max-width: 700px) {
-  body[data-dir=fwd][data-view=list] .listpane, body[data-dir=fwd][data-view=thread] #reader, body[data-dir=fwd][data-view=rule] #ruleform { animation: from-r 220ms var(--ease); }
+  body[data-dir=fwd][data-view=list] .listpane, body[data-dir=fwd][data-view=thread] #reader, body[data-dir=fwd][data-view=rule] #ruleform, body[data-dir=fwd][data-view=note] #note { animation: from-r 220ms var(--ease); }
   body[data-dir=back][data-view=list] .listpane, body[data-dir=back][data-view=thread] #reader { animation: from-l 220ms var(--ease); }
 }
 @media (prefers-reduced-motion: reduce) and (max-width: 1100px) { .side, .side > *, .main, .main::after { transition: none !important; } }
@@ -632,6 +652,12 @@ body:not(.cal) .iacts [data-day] { display: none; }
     <button id="fab" data-cmd="new"><span data-icon="pen"></span>New message</button>
   </section>
   <main id="reader"></main>
+  <section id="note" aria-label="Note" hidden><div class="conv">
+    <div class="bar"><button class="back" data-cmd="back"><span data-icon="back"></span>Notes</button><button data-cmd="notedelete"><span data-icon="trash"></span><span>Delete</span></button><span class="grow"><span id="nstatus" class="date" role="status"></span></span></div>
+    <input id="ntitle" placeholder="Title" aria-label="Title" autocomplete="off" enterkeyhint="next">
+    <textarea id="ntext" placeholder="Write something" aria-label="Note"></textarea>
+    <div id="nlinks" aria-label="Links in the note"></div>
+  </div></section>
   <form id="ruleform" aria-labelledby="rtitle" hidden><div class="conv fields">
     <div class="bar"><button type="button" class="back" data-cmd="back"><span data-icon="back"></span><span id="rback"></span></button></div>
     <h1 id="rtitle">New rule</h1>

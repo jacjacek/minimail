@@ -526,6 +526,32 @@ function sortMail(list, only) {
 }
 const arrived = m => { sortMail(rules, [m]); changed(); };
 
+// Notes: Sam's, each with the message it would be in (src/notes.ts).
+let noteUid = 40;
+const jot = (ago, title, text) => ({ id: `sample-note-${++noteUid}`, uid: noteUid, rev: "", title, text, date: at(ago) });
+const binned = [];
+let jotted = [
+  jot(2 * HOUR, "Harvest Table, for the printer", "Ben needs by Thursday:\n- cover at 300 dpi, with 3 mm bleed\n- the spine at 14 mm, not 12\n- a final yes on the uncoated paper\n\nAsk about a second proof if the green still looks grey."),
+  jot(1 * DAY + 3 * HOUR, "Things to say to Elena", "The new weights are lovely. The ampersand most of all.\nCould the italic lean a touch less in small sizes?\n\nhttps://rossi-type.example/specimen"),
+  jot(3 * DAY, "", "Milk, lemons, the good bread\nStamps\nSomething for Theo's birthday"),
+  jot(6 * DAY, "Books people keep mentioning", "The Shape of Content\nIn Praise of Shadows\nThinking with Type, again"),
+  jot(16 * DAY, "Studio", "Wifi: ask Priya\nRecycling goes out on Tuesday\nThe left window sticks, lift it first"),
+];
+function notesRoute(path, b) {
+  if (!path) return { list: jotted };
+  const i = jotted.findIndex(n => n.uid == b.uid && n.id == b.id);
+  if (path == "save") {
+    const n = { id: b.id, uid: ++noteUid, rev: b.rev, title: b.title, text: b.text, date: new Date().toISOString() };
+    if (i >= 0) jotted.splice(i, 1);
+    jotted = [n, ...jotted];
+    return { ...n, copy: false };
+  }
+  if (path == "remove") { const [n] = i >= 0 ? jotted.splice(i, 1) : []; if (n) binned.push(n); return { ok: true, back: n && { uid: n.uid, mid: n.id } }; }
+  const n = binned.find(n => n.uid == b.uid); if (!n) throw fail(404, "It isn't in Trash any more");
+  binned.splice(binned.indexOf(n), 1); jotted = [n, ...jotted];
+  return { ok: true, uid: n.uid };
+}
+
 async function route(url, init) {
   const p = url.searchParams, path = url.pathname, post = (init.method || "GET").toUpperCase() == "POST";
   const body = !post ? {} : init.body instanceof FormData ? init.body : JSON.parse(init.body || "{}");
@@ -572,6 +598,7 @@ async function route(url, init) {
     return { list: rules, rule, at };
   }
   if (path.startsWith("/api/calendar")) return calendarRoute(path.slice(13), p, body);
+  if (path.startsWith("/api/notes")) return notesRoute(path.slice(11), body);
   if (path == "/api/rsvp") return rsvp(body);
   if (path == "/api/unsubscribe") return { ok: true };
   if (path == "/api/logout") return { ok: true, local: true };

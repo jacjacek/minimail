@@ -14,6 +14,7 @@ import type SMTPTransport from "nodemailer/lib/smtp-transport";
 import { isFormatted, toHtml, toPlain } from "./format";
 import { fail, within } from "./http";
 import { readInvite, replyIcs } from "./ics";
+import { createNotes, NOTES } from "./notes";
 import { parseQuery, type Query } from "./search";
 import { about } from "./sender";
 
@@ -334,7 +335,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cache = messa
   async function folders(counts = true): Promise<Folder[]> {
     const list = await withClient(c => c.list(counts ? { statusQuery: { unseen: true } } : {}));
     return (folderCache = list
-      .filter(f => !f.flags.has("\\Noselect") && f.path != "Notes") // Notes = iCloud notes, not mail
+      .filter(f => !f.flags.has("\\Noselect") && f.path != "Notes" && f.name != NOTES) // Apple's notes, and minimail's: not mail
       .map(f => ({
         path: f.path, name: f.name, use: f.path == "INBOX" ? "\\Inbox" : f.specialUse || null, unseen: f.status?.unseen || 0,
         ...(gmail && ofGmail(f, list)),
@@ -893,6 +894,14 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cache = messa
     });
   }
 
+  // ---- notes (src/notes.ts), in a folder of their own ----
+  const notes = createNotes({
+    from: { name: identities[0].name, address: identities[0].address }, box, erase,
+    append: async (f, raw) => { const res = await withClient(c => c.append(f, raw, ["\\Seen"])); return (res && res.uid) || 0; },
+    create: createFolder, move: async (f, uid, to) => (await move(f, [uid], to, { mids: true }))[0],
+    uidOf: async (f, mid) => (await box(f, c => uidsOf(c, mid), { latest: true })).at(-1), trash: () => special("\\Trash"),
+  });
+
   // ---- new mail: for the rules, a summary for notifications, and a second connection that waits in IMAP IDLE ----
   // What came into the Inbox after `since`: UID, Message-ID and arrival time of each, and the mark to look from next.
   // Without `since` (or in a new UIDVALIDITY) nothing came yet: the mark is where the Inbox ends now.
@@ -1009,7 +1018,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cache = messa
   return {
     identities, limit, name: cfg.NAME || cfg.EMAIL, email: cfg.EMAIL,
     folders: () => folders(), unseen, threads, message, messages, attachment, raw, act, readAll, unsubscribe, contacts, person, saveDraft, discard, send, rsvp,
-    draftByMid, snooze, unsnooze, arrivals, find, peek, unread, rescue, watch, check,
+    draftByMid, snooze, unsnooze, arrivals, find, peek, unread, rescue, watch, check, notes,
   };
 }
 export type Mailbox = ReturnType<typeof createMailbox>;
