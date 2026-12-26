@@ -222,12 +222,14 @@ export function goTo(p) {
   clear(); renderFolders(); $("#list").scrollTop = 0; // on a phone, from a conversation: back to the list
   if (drawn()) closeDrawer();
 }
+// Snoozed, Drafts and Spam show only with something in them, or while you're in one. (total is missing when it isn't known.)
+const idle = x => ["\\Snoozed", "\\Drafts", "\\Junk"].includes(x.use) && x.total === 0 && (x.path != f || !!spot);
 function renderFolders() {
   document.body.classList.toggle("cal", hasCalendar); // an invitation may be open already: its "See the day"
   const rank = x => (ORDER.indexOf(x.use) + 1 || 99);
   folders.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
   let last;
-  $("#folders").innerHTML = folders.map(x => {
+  $("#folders").innerHTML = folders.filter(x => !idle(x)).map(x => {
     const gap = last && rank(last) < 99 && rank(x) == 99 ? '<div class="gap"></div>' : ""; last = x;
     const loud = x.unseen && !["\\Sent", "\\Drafts", "\\Trash", "\\Junk", "\\Snoozed"].includes(x.use);
     const on = x.path == f && !spot;

@@ -79,11 +79,15 @@ export function closeCompose(stay) { // the draft is kept
   const d = D, snap = fields(); hideCompose(stay);
   if (isEmpty(snap, d)) return dropDraft(d);
   if (d.dirty || !d.uid) save(d, [], snap).then(() => !d.dirty && toast("Draft saved"));
-  d.chain.then(() => d.uid && !inDrafts() && load()); // the conversation it answers shows it (in Drafts, save() does)
+  d.chain.then(() => {
+    if (!d.uid) return;
+    if (!inDrafts()) load(); // the conversation it answers shows it (in Drafts, save() does)
+    loadFolders().catch(() => {}); // Drafts shows, if this is the first one
+  });
 }
 function dropDraft(d, say) {
   clearTimeout(d.timer); forgetBackup(d);
-  d.chain.then(() => d.uid && api("/api/discard", { uid: d.uid }, { acct: d.acct })).then(() => { if (say) toast("Discarded"); if (d.uid) load(); }).catch(e => toast(e.message, { err: true }));
+  d.chain.then(() => d.uid && api("/api/discard", { uid: d.uid }, { acct: d.acct })).then(() => { if (say) toast("Discarded"); if (d.uid) { load(); loadFolders().catch(() => {}); } }).catch(e => toast(e.message, { err: true }));
 }
 form.addEventListener("input", e => {
   if (!D || e.target.type == "file") return;

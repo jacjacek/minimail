@@ -73,7 +73,7 @@ function imap(s: Socket) {
         for (const [f, use] of Object.entries(folders)) {
           if (rest.includes("INBOX") && f != "INBOX") continue;
           say(`* ${cmd.toUpperCase()} (\\HasNoChildren${use && " " + use}) "/" "${f}"`);
-          if (/STATUS/.test(rest)) say(`* STATUS "${f}" (UNSEEN ${inFolder(f).filter(m => !m.flags.has("\\Seen")).length})`);
+          if (/STATUS/.test(rest)) say(`* STATUS "${f}" (MESSAGES ${inFolder(f).length} UNSEEN ${inFolder(f).filter(m => !m.flags.has("\\Seen")).length})`);
         }
         return ok();
       }
@@ -84,7 +84,7 @@ function imap(s: Socket) {
         say("* OK [UIDVALIDITY 1]"); say(`* ${inFolder(open).length} EXISTS`); say("* 0 RECENT"); say(`* OK [UIDNEXT ${next}]`);
         return ok("[READ-WRITE] selected");
       }
-      case "STATUS": { const f = bare(rest.split(" (")[0]); say(`* STATUS "${f}" (UNSEEN ${inFolder(f).filter(m => !m.flags.has("\\Seen")).length})`); return ok(); }
+      case "STATUS": { const f = bare(rest.split(" (")[0]); say(`* STATUS "${f}" (MESSAGES ${inFolder(f).length} UNSEEN ${inFolder(f).filter(m => !m.flags.has("\\Seen")).length})`); return ok(); }
       case "CREATE": folders[bare(rest)] = ""; return ok();
       case "SEARCH": {
         let list = inFolder(open);
@@ -215,7 +215,7 @@ test("an address at Gmail is enough: its servers, and an app password pasted wit
 test("All Mail is the archive, not a label called Archive, and views don't count unread mail again", async () => {
   add(1, "Hello", ["INBOX", "[Gmail]/Wa&AXw-ne"]);
   const list = await mb.folders(), by = (use: string) => list.filter(f => f.use == use);
-  expect(by("\\Archive")).toEqual([{ path: "[Gmail]/Wszystkie", name: "Wszystkie", use: "\\Archive", unseen: 0, view: true }]);
+  expect(by("\\Archive")).toEqual([{ path: "[Gmail]/Wszystkie", name: "Wszystkie", use: "\\Archive", unseen: 0, view: true, total: 1 }]);
   expect(by("\\Important")[0]).toMatchObject({ unseen: 0, view: true });
   expect(by("\\Flagged")[0].view).toBe(true);
   expect(by("\\Inbox")[0].unseen).toBe(1);
@@ -256,8 +256,11 @@ test("in:all finds a message once, leaves drafts out, and archives, moves or sno
   const { folder, moved } = await mb.snooze(c);
   expect(labels(3)).toEqual(["Snoozed in minimail"]);
   expect((await mb.folders()).find(f => f.path == folder)!.use).toBe("\\Snoozed");
+  const waiting = async () => (await mb.folders()).find(f => f.path == folder)!.total; // the page hides the folder when it's empty
+  expect(await waiting()).toBe(1);
   await mb.unsnooze(folder, moved);
   expect(labels(3)).toEqual(["INBOX"]);
+  expect(await waiting()).toBe(0);
 });
 
 test("a draft saved again replaces the one before it for good, and one that goes out later is still found", async () => {

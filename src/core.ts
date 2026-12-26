@@ -34,8 +34,9 @@ export type Draft = {
 export type Addr = { name?: string; address?: string };
 export type Moved = { uid: number; mid: string }; // where a moved message went: its new UID (0 if unknown), and its Message-ID
 type Identity = { name: string; address: string };
-// view: Gmail's All Mail, Starred and Important, which show mail that is in other folders too.
-type Folder = { path: string; name: string; use: string | null; unseen: number; view?: boolean };
+// total: how many messages are in it, if the server said. view: Gmail's All Mail, Starred and Important, which show mail
+// that is in other folders too.
+type Folder = { path: string; name: string; use: string | null; unseen: number; total?: number; view?: boolean };
 type TextPart = { part: string; type: string; enc: string; charset: string };
 export type Summary = Item & {
   mid: string; irt: string; refs: string[]; from?: Addr; to: Addr[]; cc: Addr[]; tp?: TextPart;
@@ -333,11 +334,11 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cache = messa
   let folderCache: Folder[] = [], finding: Promise<Folder[]> | undefined;
   // With unread counts. A server without LIST-STATUS is asked for them folder by folder, a round trip each.
   async function folders(counts = true): Promise<Folder[]> {
-    const list = await withClient(c => c.list(counts ? { statusQuery: { unseen: true } } : {}));
+    const list = await withClient(c => c.list(counts ? { statusQuery: { unseen: true, messages: true } } : {}));
     return (folderCache = list
       .filter(f => !f.flags.has("\\Noselect") && f.path != "Notes" && f.name != NOTES) // Apple's notes, and minimail's: not mail
       .map(f => ({
-        path: f.path, name: f.name, use: f.path == "INBOX" ? "\\Inbox" : f.specialUse || null, unseen: f.status?.unseen || 0,
+        path: f.path, name: f.name, use: f.path == "INBOX" ? "\\Inbox" : f.specialUse || null, unseen: f.status?.unseen || 0, total: f.status?.messages,
         ...(gmail && ofGmail(f, list)),
       })));
   }
