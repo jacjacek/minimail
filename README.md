@@ -174,7 +174,7 @@ Run `bun run check` for TypeScript checks, tests and a dry-run Worker build.
 <summary><a name="security-notes"></a>Security and privacy</summary>
 
 - Mailbox passwords stay on the server and are never sent back to the page. Those you set are in `.env` or Cloudflare secrets; both `.env` and `.dev.vars` are git-ignored. Those of accounts added in the app are kept with minimail's other data: in the Durable Object's storage on Cloudflare, or in `.minimail/data.json`, which only your user can read. Removing the account deletes its password. For an account opened with Google, a token is kept instead of a password, next to your OAuth client's secret, and removing the account also ends minimail's access at Google. A HERE key pasted in the app is kept there too.
-- Sign in with a password or register a passkey. Sessions last a year and can be revoked individually in **Settings**. For sign-in, the server stores only token hashes, and it limits repeated password attempts. HTTPS session cookies use `HttpOnly`, `Secure` and `SameSite=Strict`.
+- Sign in with a password or register a passkey. Sessions last a year and can be revoked individually in **Devices**. For sign-in, the server stores only token hashes, and it limits repeated password attempts. HTTPS session cookies use `HttpOnly`, `Secure` and `SameSite=Strict`.
 - Besides your settings, the server stores the senders, subjects and previews of your Inbox list, so it can show the list at once. The messages themselves stay in your mailbox.
 - HTML mail renders in a sandbox. Scripts and forms are blocked. Remote images load as they would in most mail apps.
 - Each sender's picture comes from Gravatar, which is asked by a hash of their address. Without one, their initials show.

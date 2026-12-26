@@ -1,13 +1,14 @@
 // The page: folders, the list of conversations, the reader, menus, keys and touch. Writing is in compose.js,
 // the server and this browser's storage in net.js, and everything that only computes in lib.js.
-import { accountsAt, accountsBack, accountsFit, accountsOpen, backFromGoogle, finishGoogle, leaveAccounts, listAccounts, showAccounts } from "./accounts.js";
+import { backFromGoogle, finishGoogle, listAccounts, showAccounts } from "./accounts.js";
 import { calendarChanged, calendarKey, deleteEvent, editEvent, editOpen, forgetCalendar, loadCalendar, showCalendar, typing } from "./calendar.js";
-import { closeCompose, editDraft, form, format, offerBackups, signature, write } from "./compose.js";
+import { closeCompose, editDraft, form, format, offerBackups, write } from "./compose.js";
 import {
   $, $$, answer, attRefs, css, cycle, darkBg, day, dayKey, esc, eventSpan, fileName, full, fuzzy, linkify, localInput, lum, morning, others, over, q$, quickTimes, readableOn, rgba, say, sinks, size, splitQuote, stamp, when, who,
 } from "./lib.js";
-import { acct, addPasskey, api, hooks, kept, lastRead, passkeyLogin, pushable, pushed, pushOff, pushOn, setAcct, store } from "./net.js";
+import { acct, api, hooks, kept, lastRead, passkeyLogin, pushable, pushed, pushOff, pushOn, setAcct, store } from "./net.js";
 import { deleteNote, draw as drawNotes, findNote, leaveNote, loadNotes, newNote, noteClick, noteEsc, noteFits, noteOpen, notesKey, PAGE, saveAll, showNotes, startNotes } from "./notes.js";
+import { editSignature, leavePane, openDevices, paneBack, paneFits, paneOpen, stepTo } from "./panes.js";
 import { forgetRules, leaveRule, newRule, ruleClick, ruleEsc, ruleFits, ruleOpen, showRules } from "./rules.js";
 
 const svg = (d, w) => `<svg viewBox="0 0 20 20"${w ? ` style="stroke-width:${w}"` : ""}><path d="${d}"/></svg>`;
@@ -52,7 +53,7 @@ export const lb = (icon, label) => `${I[icon]}<span>${esc(label)}</span>`;
 export const ib = (icon, label, attrs = "", k = "", cls = "") => `<button class="icon${cls}" ${attrs} aria-label="${esc(label)}" title="${esc(tip(label, k))}">${I[icon]}</button>`;
 export let identities = [], limit = 20 * 1048576; // the addresses you send from, and the attachment limit
 export let folders = [];
-let local = false;
+export let local = false;
 let f = "INBOX", threads = [], more = false, want = 100, ready = false, sel = null, q = "", curKey = null;
 const checked = new Set(), bodies = {}, got = {}, unfolded = new Set(), quotes = new Set(), details = new Set(); // details: messages showing who they're from and to
 let lastUndo = null, anchor = null;
@@ -81,8 +82,8 @@ function undo() { const fn = lastUndo; lastUndo = null; fadeOut($("#toast")); fn
 let lastClick = null;
 addEventListener("pointerdown", e => {
   const b = e.pointerType == "mouse" && !isPhone() && e.target.closest?.("button, .btn");
-  const zone = b && b.closest(".bar, #selbar, #compose, .item, .listpane, .dialog, :is(#ruleform, #accform) footer");
-  lastClick = zone ? { r: b.getBoundingClientRect(), z: zone.getBoundingClientRect(), kind: zone.matches(".bar, #selbar, :is(#ruleform, #accform) footer") ? "bar" : zone.id == "compose" ? "compose" : zone.matches(".item") ? "row" : "list", at: Date.now() } : null;
+  const zone = b && b.closest(".bar, #selbar, #compose, .item, .listpane, .dialog, :is(#ruleform, .pane) footer");
+  lastClick = zone ? { r: b.getBoundingClientRect(), z: zone.getBoundingClientRect(), kind: zone.matches(".bar, #selbar, :is(#ruleform, .pane) footer") ? "bar" : zone.id == "compose" ? "compose" : zone.matches(".item") ? "row" : "list", at: Date.now() } : null;
 }, true);
 addEventListener("keydown", () => (lastClick = null), true);
 function placeToast(el) {
@@ -118,9 +119,9 @@ export function reveal(el, box, top = 0) {
   if (y < box.scrollTop) box.scrollTop = y; else if (y + h > box.scrollTop + box.clientHeight) box.scrollTop = y + h - box.clientHeight;
 }
 
-// ---- views: on a phone the list, a conversation, a note, the form of a rule or Accounts, each step a page in the browser history (and so is the folders' drawer) ----
+// ---- views: on a phone the list, a conversation, a note, the form of a rule or a pane (panes.js), each step a page in the browser history (and so is the folders' drawer) ----
 let view = "list";
-const DEPTH = { list: 1, thread: 2, note: 2, rule: 3, accounts: 4, google: 5 };
+const DEPTH = { list: 1, thread: 2, note: 2, rule: 3, pane: 4, step: 5 };
 // still: the browser has already animated this step (Safari's swipe back), so the view doesn't slide in again.
 function setView(v, still = false) {
   if (v != view) document.body.dataset.dir = still ? "" : DEPTH[v] > DEPTH[view] ? "fwd" : "back"; // which side the view comes in from
@@ -128,7 +129,7 @@ function setView(v, still = false) {
   view = v; document.body.dataset.view = v; if (v != "thread") curKey = null;
   if (was == "rule" && v != "rule") leaveRule();
   if (was == "note" && v == "list") leaveNote();
-  if (DEPTH[was] > 3 && DEPTH[v] < 4) leaveAccounts();
+  if (DEPTH[was] > 3 && DEPTH[v] < 4) leavePane();
 }
 export function go(v, extra = {}) {
   const over = drawn(); // from the folders' drawer: it takes the drawer's step, and comes in with the page
@@ -136,7 +137,7 @@ export function go(v, extra = {}) {
   if (over) { document.body.classList.remove("drawer"); fadeOut($("#scrim")); }
   setView(v, over);
 }
-export function back() { if (["thread", "note", "rule", "accounts", "google"].includes(history.state?.v)) history.back(); else setView("list"); }
+export function back() { if (["thread", "note", "rule", "pane", "step"].includes(history.state?.v)) history.back(); else setView("list"); }
 // The folders, on a narrow screen: a drawer. Closed at once, not when the browser has gone back a step, so a drawer let
 // go by the finger goes on from where it was.
 const drawn = () => document.body.classList.contains("drawer");
@@ -212,10 +213,10 @@ addEventListener("popstate", e => {
   if (s.v == "list") setView("list", still);
   if (s.v == "rule") setView(ruleOpen() ? "rule" : "list", still);
   if (s.v == "note") setView(noteOpen() ? "note" : "list", still);
-  if (s.v == "accounts" || s.v == "google") { setView(accountsOpen() ? s.v : "list", still); accountsAt(s.v); }
+  if (s.v == "pane" || s.v == "step") { setView(paneOpen() ? s.v : "list", still); stepTo(s.v == "step"); }
   if (s.v == "thread") { if (s.id && !spot && byId(s.id)) { if (s.id != sel) open(s.id, { push: false }); setView("thread", still); } else setView("list", still); }
 });
-phoneMQ.addEventListener("change", () => { ruleFits(); noteFits(); accountsFit(); if (isPhone() && !{ list: true, thread: sel, note: noteOpen(), rule: ruleOpen(), accounts: accountsOpen(), google: accountsOpen() }[view]) setView("list"); });
+phoneMQ.addEventListener("change", () => { ruleFits(); noteFits(); paneFits(); if (isPhone() && !{ list: true, thread: sel, note: noteOpen(), rule: ruleOpen(), pane: paneOpen(), step: paneOpen() }[view]) setView("list"); });
 
 // ---- folders ----
 const PLACES = { calendar: "Calendar", notes: "Notes", rules: "Rules" }; // below the folders
@@ -513,7 +514,7 @@ const opensWith = t => t.msgs.filter((m, i) => !m.seen || i == t.msgs.length - 1
 const warmList = () => { if (!q) warm(threads.slice(0, AHEAD).flatMap(opensWith)); };
 function open(id, { push = true } = {}) {
   const t = byId(id); if (!t) return;
-  leaveRule(); leaveAccounts(); sel = id; anchor = id; render();
+  leaveRule(); leavePane(); sel = id; anchor = id; render();
   if (inDrafts()) return editDraft(t.msgs.at(-1), t.scheduled);
   for (const m of t.msgs) if (!m.seen) unfolded.add(key(m));
   unfolded.add(key(t.msgs.at(-1)));
@@ -755,7 +756,7 @@ function renderBody(el, b, inThread) {
   if (hideQuotes) el.insertAdjacentHTML("beforeend", '<button class="dots" data-q aria-label="Show quoted text" title="Show quoted text">···</button>');
 }
 function clear() {
-  leaveRule(); leaveNote(); leaveAccounts(); sel = null; curKey = null; showThread.id = null;
+  leaveRule(); leaveNote(); leavePane(); sel = null; curKey = null; showThread.id = null;
   $("#reader").innerHTML = '<p class="quiet">Quiet.</p>';
   render();
   if (isPhone() && view != "list") back();
@@ -1109,8 +1110,8 @@ const general = at => [
   q && searchRule() && { label: "Rule for this search…", run: () => newRule(searchRule()) },
   { label: "Mark all as read", run: readAll },
   { label: "Refresh", run: refresh },
-  { label: "Accounts…", run: showAccounts },
-  { label: "Signature…", run: editSignature },
+  { label: "Accounts", run: showAccounts },
+  { label: "Signature", run: () => editSignature() },
   { label: "Rules", run: showRules },
   { label: notifyOn() ? "Turn off notifications" : "Turn on notifications", run: toggleNotify },
   { label: starsOn() ? "Turn off stars" : "Turn on stars", run: toggleStars },
@@ -1199,12 +1200,7 @@ $("#q").onkeydown = e => {
   if (e.key == "Escape") { e.stopPropagation(); cancelSearch(); }
 };
 
-// ---- signature, notifications, signing out ----
-function editSignature() {
-  closeMenus();
-  const dlg = $("#sigdlg"), ta = dlg.querySelector("textarea");
-  ta.value = signature(); dlg.hidden = false; cover(true); ta.focus();
-}
+// ---- stars, spam, notifications, signing out ----
 // Stars are off unless you turn them on: no star buttons, menu entries, key or marks in the list.
 export const starsOn = () => !!store.get("stars");
 function toggleStars() {
@@ -1378,8 +1374,8 @@ let swallowClick = false;
 const CMD = {
   new: () => (spot == "calendar" ? editEvent() : spot == "notes" ? newNote() : spot == "rules" ? newRule() : write()), calendar: () => showCalendar(), eventedit: editOpen, eventdelete: deleteEvent, folders: openDrawer, search: openSearch, cancelsearch: cancelSearch,
   listmenu: el => listMenu(el), threadmenu: el => threadMenu(el), selmenu: el => selMenu(el), more: showMore, back: () => (isPhone() ? back() : clear()),
-  selclear: () => { checked.clear(); render(); }, signature: editSignature, accounts: showAccounts, notes: showNotes, notedelete: deleteNote, rules: showRules, notify: toggleNotify, logout,
-  sigcancel: closeMenus, sigsave: () => { store.set("signature", $("#sigdlg textarea").value.replace(/\s+$/, "")); closeMenus(); toast("Signature saved"); },
+  selclear: () => { checked.clear(); render(); }, signature: () => editSignature(), accounts: showAccounts, notes: showNotes, notedelete: deleteNote, rules: showRules, notify: toggleNotify, logout,
+  cancel: closeMenus, paneback: paneBack,
   viewclose: closeViewer, devices: openDevices,
   searchall: () => { q = $("#q").value = `${q} in:all`.trim(); $(".listpane").classList.add("searching"); load(); },
 };
@@ -1393,7 +1389,7 @@ $("#list").addEventListener("pointerover", e => {
   warm.t = setTimeout(() => { const t = byId(row.dataset.id); if (t && warm.row == row) warm(t.msgs, { soon: true }); }, 60);
 });
 $("#list").onclick = e => {
-  if (spot && e.target != e.currentTarget) leaveAccounts(); // what you picked may be there already, under it
+  if (spot && e.target != e.currentTarget) leavePane(); // what you picked may be there already, under it
   if (spot) return spot == "notes" ? noteClick(e) : spot == "rules" && ruleClick(e);
   if (swallowClick) { swallowClick = false; return; }
   const it = e.target.closest(".item"), a = e.target.closest("[data-act]"); if (!it) return;
@@ -1455,7 +1451,6 @@ document.onkeydown = e => {
     return;
   }
   if (!$("#viewer").hidden && e.key == "Escape") return closeViewer();
-  if (!$("#settings").hidden && e.key == "Escape") return ($("#settings").hidden = true);
   if (!$("#card").hidden && e.key == "Escape") return closeMenus();
   if (!$("#menu").hidden) {
     const items = $$("#menu button"), i = items.indexOf(document.activeElement);
@@ -1465,7 +1460,7 @@ document.onkeydown = e => {
   }
   if ($(".dialog:not([hidden])")) { if (e.key == "Escape") closeMenus(); return; }
   if (cmdK) { e.preventDefault(); return palette(); }
-  if (e.key == "Escape" && accountsOpen()) return accountsBack();
+  if (e.key == "Escape" && paneOpen()) return drawn() ? closeDrawer() : paneBack();
   if (e.key == "Escape" && ruleOpen()) return ruleEsc() || pickFolder(f);
   if (e.key == "Escape" && noteEsc()) return;
   if (e.target.matches("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -1477,9 +1472,9 @@ document.onkeydown = e => {
     if (use && path(use)) { e.preventDefault(); pickFolder(path(use)); }
     return;
   }
-  if (spot == "calendar" && !accountsOpen() && calendarKey(e.key)) return e.preventDefault();
-  if (spot == "notes" && !ruleOpen() && !accountsOpen() && notesKey(e.key)) return e.preventDefault();
-  if ((spot || ruleOpen() || accountsOpen()) && !["c", "z", "/", "?", "g", "Escape"].includes(e.key)) return; // a conversation under a form isn't what the keys are about
+  if (spot == "calendar" && !paneOpen() && calendarKey(e.key)) return e.preventDefault();
+  if (spot == "notes" && !ruleOpen() && !paneOpen() && notesKey(e.key)) return e.preventDefault();
+  if ((spot || ruleOpen() || paneOpen()) && !["c", "z", "/", "?", "g", "Escape"].includes(e.key)) return; // a conversation under a form isn't what the keys are about
   if (e.key == "Enter" && e.target.closest?.(".item")) { e.preventDefault(); return open(e.target.closest(".item").dataset.id); }
   const i = threads.findIndex(t => t.id == sel), move = d => { const t = threads[i < 0 ? 0 : Math.max(0, Math.min(threads.length - 1, i + d))]; if (t) open(t.id); };
   const ids = targets(), on = name => () => ids.length && ACTIONS[name].run(ids);
@@ -1632,40 +1627,6 @@ document.addEventListener("visibilitychange", () => {
 });
 addEventListener("focus", () => seenNotices());
 
-// ---- devices and passkeys ----
-function openDevices() {
-  closeMenus();
-  const el = $("#settings");
-  if (!el.hidden) return (el.hidden = true);
-  el.hidden = false;
-  el.innerHTML = `<header>Devices and passkeys${ib("x", "Close", 'data-sclose type="button"')}</header><p class="note">Loading…</p>`;
-  renderDevices().catch(e => toast(e.message, { err: true }));
-}
-async function renderDevices() {
-  const [keys, devs] = await Promise.all([api("/api/passkeys").catch(() => null), api("/api/sessions").catch(() => null)]);
-  const row = (name, date, btn = "") => `<div class="row"><span>${name}</span><span class="date">${date}</span>${btn}</div>`;
-  let h = `<header>Devices and passkeys${ib("x", "Close", 'data-sclose type="button"')}</header>`;
-  if (local) h += `<p class="note">This server only listens on this computer, so it needs no password.</p>`;
-  else {
-    h += `<h2>Passkeys</h2>` + (keys?.list.length ? keys.list.map(k => row(esc(k.name), `added ${day(k.created)}`, `<button type="button" data-pk-rm="${esc(k.id)}">Remove</button>`)).join("")
-      : `<p class="note">Sign in with Face ID, Touch ID or your phone instead of the password.</p>`);
-    if (window.PublicKeyCredential) h += `<div class="acts2"><button type="button" data-pk="add">Add a passkey</button></div>`;
-    h += `<h2>Signed in</h2>` + (devs?.list || []).map(s => row(esc(s.agent) + (s.current ? " · this device" : ""), day(s.seen),
-      s.current ? "" : `<button type="button" data-end="${esc(s.id)}">Sign out</button>`)).join("");
-    if ((devs?.list.length || 0) > 1) h += `<div class="acts2"><button type="button" data-end="others">Sign out other devices</button></div>`;
-  }
-  $("#settings").innerHTML = h;
-}
-$("#settings").onclick = async e => {
-  const b = e.target.closest("button"); if (!b) return;
-  if (b.matches("[data-sclose]")) return ($("#settings").hidden = true);
-  try {
-    if (b.dataset.pk == "add") { await addPasskey(); toast("Passkey added"); }
-    if (b.dataset.pkRm) await api("/api/passkey/remove", { id: b.dataset.pkRm });
-    if (b.dataset.end) await api("/api/sessions/end", b.dataset.end == "others" ? { others: true } : { id: b.dataset.end });
-    await renderDevices();
-  } catch (err) { if (err.name != "NotAllowedError" && err.name != "AbortError") toast(err.message, { err: true }); }
-};
 $("#pk").onclick = async () => {
   try { await passkeyLogin(); location.reload(); }
   catch (err) { if (err.name != "NotAllowedError" && err.name != "AbortError") $("#lerr").textContent = err.message; }
@@ -1675,7 +1636,7 @@ $("#pk").onclick = async () => {
 // auth: what /api/auth said, if it was just asked.
 function showLogin(auth) {
   closeMenus();
-  store.clear("threads:"); store.del("folders"); store.del("calendar"); store.del("notes"); store.del("from"); kept.clear(); $("#app").hidden = true; form.hidden = true; $("#settings").hidden = true; $("#login").hidden = false; $("#pw").focus();
+  store.clear("threads:"); store.del("folders"); store.del("calendar"); store.del("notes"); store.del("from"); kept.clear(); $("#app").hidden = true; form.hidden = true; $("#login").hidden = false; $("#pw").focus();
   sock?.close();
   (auth ? Promise.resolve(auth) : signedIn()).then(a => { $("#pk").hidden = !(a.passkeys && window.PublicKeyCredential); }).catch(() => {});
 }

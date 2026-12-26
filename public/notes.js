@@ -3,9 +3,9 @@
 // your mailbox (the server keeps them there: src/notes.ts), so they're wherever your mail is. Words that aren't saved
 // yet, for want of a connection say, are kept in this browser until they are.
 import { back, ghosts, go, goTo, isPhone, offerUndo, reveal, spot, toast } from "./app.js";
-import { leaveAccounts } from "./accounts.js";
 import { $, $$, day, esc, stamp } from "./lib.js";
 import { acct, api, store } from "./net.js";
+import { leavePane } from "./panes.js";
 
 const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, "0")).join("");
 export const PAGE = newId(); // this page, to the server and to other pages in this browser
@@ -102,9 +102,9 @@ function openNote(id) {
   draw(); reveal($("#list .nt.on"), $("#list"));
 }
 export async function newNote() {
-  leaveAccounts();
+  leavePane();
   if (spot != "notes") {
-    const going = isPhone() && ["thread", "rule", "accounts", "google", "drawer"].includes(history.state?.v); // on its way back to the list first
+    const going = isPhone() && ["thread", "rule", "pane", "step", "drawer"].includes(history.state?.v); // on its way back to the list first
     showNotes(); if (going) await new Promise(r => addEventListener("popstate", r, { once: true }));
   }
   const b = book(), e = open && b.typed.get(open);

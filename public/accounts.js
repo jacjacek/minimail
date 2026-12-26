@@ -1,11 +1,12 @@
 // Accounts: the mailboxes minimail opens, listed where conversations open (on a phone: over the list), and a form to add
 // another, with its address and an app password or by signing in with Google. The server signs in to the mailbox first,
 // and keeps it only if that works (src/app.ts: admit), so nothing has to be set on the server and nothing restarts. The
-// accounts that are set there are listed too, but only changed there. Setting up Google is a step further, with the way
-// back to Accounts on top.
-import { accounts, back, closeDrawer, closeMenus, go, googleReady, identities, isPhone, loadAccounts, switchAcct, toast } from "./app.js";
+// accounts that are set there are listed too, but only changed there. Setting up Google is a step further in it
+// (panes.js).
+import { accounts, closeMenus, googleReady, identities, isPhone, loadAccounts, switchAcct, toast } from "./app.js";
 import { $, esc } from "./lib.js";
 import { acct, api } from "./net.js";
+import { openPane, paneBack, stepIn } from "./panes.js";
 
 const box = $("#accform"), el = box.elements, FIELDS = ["email", "password", "name", "imap", "smtp", "gid", "gsecret"];
 const GMAIL = /@(gmail|googlemail)\.com$/i, ICLOUD = /@(icloud|me|mac)\.com$/i, WHOLE = /@[^\s@]+\.[a-z]{2,}$/i;
@@ -14,54 +15,31 @@ const status = (t, err) => { const s = box.querySelector("footer [role=status]")
 const typed = () => el.email.value.trim();
 const added = () => accounts.find(x => x.added && x.email.toLowerCase() == typed().toLowerCase()); // there already: it gets a new password
 let asking = null; // the account you're being asked about removing
-let from = null; // where the keyboard was
 
-export const accountsOpen = () => !box.hidden;
 const setting = () => !$("#gsetup").hidden; // at the step that sets up Google
 const begun = () => !el.save.disabled && !!(el.password.value || el.gid.value || el.gsecret.value || (typed() && !added()));
 const fill = (x = {}) => { for (const k of FIELDS) el[k].value = x[k] ?? ""; };
 
+const PANE = {
+  box, deep: setting,
+  step(on) { status(""); setup(on); (on ? $("#atitle") : googleReady ? $("#gchange") : $("#gsign")).focus({ preventScroll: true }); },
+  left() { // what you'd typed can be gone on with, and isn't kept in the page
+    const google = setting(), x = begun() && Object.fromEntries(FIELDS.map(k => [k, el[k].value]));
+    const not = google ? "Google setup not saved" : added() ? "Password not saved" : "Account not added";
+    fill();
+    if (x) toast(not, { action: { label: "Keep editing", run: () => box.hidden && show(x, google) } });
+  },
+};
 export function showAccounts() {
-  if (accountsOpen()) { closeMenus(); return setting() ? accountsBack() : el.email.focus(); }
+  if (!box.hidden) { closeMenus(); return setting() ? paneBack() : el.email.focus(); }
   show({ name: identities[0]?.name });
   loadAccounts();
 }
 function show(x, google = false) {
-  closeMenus();
-  if (!isPhone()) closeDrawer();
-  from = document.activeElement;
   fill(x); asking = null; status(""); busy(false); setup(false); listAccounts();
-  box.hidden = false; box.scrollTop = 0;
-  if (isPhone()) go("accounts"); else el.email.focus({ preventScroll: true });
-  if (google) toSetup();
-}
-// One step back: from setting up Google to Accounts, from Accounts to what it was opened over.
-export function accountsBack() {
-  if (isPhone()) return back();
-  if (setting()) return accountsAt("accounts");
-  leaveAccounts();
-  if (from?.isConnected) from.focus({ preventScroll: true });
-}
-$("#aback").onclick = accountsBack;
-// The step to show: on a phone, the one its history has come to.
-export function accountsAt(v) {
-  if (box.hidden || setting() == (v == "google")) return;
-  status(""); setup(v == "google"); box.scrollTop = 0;
-  (setting() ? $("#atitle") : googleReady ? $("#gchange") : $("#gsign")).focus({ preventScroll: true });
-}
-const toSetup = () => { accountsAt("google"); if (isPhone()) go("google"); };
-// The window became as narrow as a phone's: it goes on where it's shown there.
-export function accountsFit() {
-  if (!isPhone() || box.hidden) return;
-  go("accounts"); if (setting()) go("google");
-}
-// app.js: something else is shown in its place. What you'd typed can be gone on with, and isn't kept in the page.
-export function leaveAccounts() {
-  if (box.hidden) return;
-  const google = setting(), x = begun() && Object.fromEntries(FIELDS.map(k => [k, el[k].value]));
-  const not = google ? "Google setup not saved" : added() ? "Password not saved" : "Account not added";
-  box.hidden = true; fill();
-  if (x) toast(not, { action: { label: "Keep editing", run: () => box.hidden && show(x, google) } });
+  openPane(PANE);
+  if (!isPhone()) el.email.focus({ preventScroll: true });
+  if (google) stepIn();
 }
 export function listAccounts() { // again whenever they change, here or on another device
   $("#alist").innerHTML = accounts.map(x => x.a == asking
@@ -95,13 +73,13 @@ function setup(on) {
   if (on) el.save.textContent = "Save and sign in"; else fit(true);
 }
 async function toGoogle(email = "") {
-  if (!googleReady) return toSetup();
+  if (!googleReady) return stepIn();
   busy(true); status("Opening Google…");
-  try { const { url } = await api("/api/google/start", { email }); if (accountsOpen()) location.href = url; }
+  try { const { url } = await api("/api/google/start", { email }); if (!box.hidden) location.href = url; }
   catch (e) { busy(false); status(e.message, true); }
 }
 $("#gsign").onclick = () => toGoogle();
-$("#gchange").onclick = toSetup;
+$("#gchange").onclick = stepIn;
 $("#gcopy").onclick = () => navigator.clipboard.writeText($("#gback").textContent).then(() => status("Copied"), () => status("Select the address to copy it", true));
 addEventListener("pageshow", e => { if (e.persisted && !box.hidden) { busy(false); status(""); } }); // Back, from Google's page
 
@@ -129,7 +107,7 @@ function opened(d) {
   if (here) fill();
   toast(d.again ? `${d.email} is signed in again` : `${d.email} is added`);
   if (here && (d.a != acct || d.again)) return void switchAcct(d.a);
-  if (here) accountsBack();
+  if (here) paneBack();
   loadAccounts();
 }
 
@@ -141,7 +119,7 @@ box.onsubmit = async ev => {
     try {
       await api("/api/google/setup", { id: el.gid.value, secret: el.gsecret.value });
       const { url } = await api("/api/google/start", {});
-      if (!accountsOpen() || !setting()) return busy(false), void loadAccounts(); // you went back meanwhile: it's saved
+      if (box.hidden || !setting()) return busy(false), void loadAccounts(); // you went back meanwhile: it's saved
       status("Opening Google…"); location.href = url;
     }
     catch (e) { busy(false); status(e.message, true); }

@@ -5,9 +5,9 @@
 // Nothing happens until you save it, and it can be undone. To the server a rule is a search; the form shows it as
 // fields (lib.js: ruleFields).
 import { back, closeMenus, fname, folders, ghosts, go, goTo, I, isPhone, offerUndo, putBack, sorted, spot, starsOn, toast } from "./app.js";
-import { leaveAccounts } from "./accounts.js";
 import { $, day, esc, q$, ruleFields, ruleName, ruleQuery, who } from "./lib.js";
 import { acct, api } from "./net.js";
+import { leavePane } from "./panes.js";
 
 let rules = null, failed = ""; // the open account's, once asked for; why they couldn't be read
 const TO = { archive: "Archive", spam: "Spam", trash: "Trash" }; // where a rule can put mail, besides your own folders
@@ -59,7 +59,7 @@ const begun = () => !!editing && !el.save.disabled && state() != editing.was;
 const empty = () => !editing?.rule && !editing?.q && !begun(); // a new one, not begun: what Rules shows beside the list
 
 export async function newRule(q = "") {
-  leaveAccounts();
+  leavePane();
   if (!q && spot != "rules" && !isPhone()) goTo("rules");
   if (!q && ruleOpen() && editing && !editing.rule && !editing.q) return el.from.focus(); // it's there already
   leaveRule();
@@ -107,7 +107,7 @@ export function leaveRule() {
   const e = editing, a = acct, left = begun();
   if (left) { const [, act, to] = picked(); e.now = { q: asked(), act, to, read: el.read.checked, star: el.star.checked, existing: el.existing.checked }; }
   box.hidden = true; editing = null;
-  if (left) toast(e.rule ? "Rule not saved" : "Rule not added", { action: { label: "Keep editing", run: () => { if (a == acct) { leaveAccounts(); edit(e); } } } });
+  if (left) toast(e.rule ? "Rule not saved" : "Rule not added", { action: { label: "Keep editing", run: () => { if (a == acct) { leavePane(); edit(e); } } } });
 }
 // Esc: puts it away, or answers that there's nothing to put away.
 export function ruleEsc() {
