@@ -1,7 +1,8 @@
-// Accounts: the mailboxes minimail opens, listed in a dialog where you add another with its address and an app password.
-// The server signs in with them first, and keeps them only if that works (src/app.ts: add), so nothing has to be set on
-// the server and nothing restarts. The accounts that are set there are listed too, but only changed there.
-import { accounts, closeMenus, cover, identities, loadAccounts, menu, switchAcct, toast } from "./app.js";
+// Accounts: the mailboxes minimail opens, listed in a dialog where you add another, with its address and an app password
+// or by signing in with Google. The server signs in to the mailbox first, and keeps it only if that works (src/app.ts:
+// admit), so nothing has to be set on the server and nothing restarts. The accounts that are set there are listed too,
+// but only changed there.
+import { accounts, closeMenus, cover, googleReady, identities, loadAccounts, menu, switchAcct, toast } from "./app.js";
 import { $, esc } from "./lib.js";
 import { acct, api } from "./net.js";
 
@@ -12,23 +13,24 @@ const status = (t, err) => { const s = dlg.querySelector("footer [role=status]")
 const typed = () => el.email.value.trim();
 const added = () => accounts.find(x => x.added && x.email.toLowerCase() == typed().toLowerCase()); // there already: it gets a new password
 let asking = null; // the account you're being asked about removing
-export const typingAccount = () => !dlg.hidden && !!(typed() || el.password.value); // app.js: a click beside the form doesn't lose it
+export const typingAccount = () => !dlg.hidden && !!(typed() || el.password.value || el.gid.value || el.gsecret.value); // app.js: a click beside the form doesn't lose it
 
 export function showAccounts() {
   closeMenus();
-  for (const k of ["email", "password", "imap", "smtp"]) el[k].value = "";
+  for (const k of ["email", "password", "imap", "smtp", "gid", "gsecret"]) el[k].value = "";
   el.name.value = identities[0]?.name || "";
-  asking = null; status(""); busy(false); listAccounts(); fit(true);
+  asking = null; status(""); busy(false); setup(false); listAccounts();
   dlg.hidden = false; dlg.scrollTop = 0; cover(true); menu.back = document.activeElement;
   el.email.focus();
   loadAccounts();
 }
 export function listAccounts() { // again whenever they change, here or on another device
   $("#alist").innerHTML = accounts.map(x => x.a == asking
-    ? `<div class="ask"><p>Remove ${esc(x.email)}? minimail forgets its password and its rules. The mail itself stays where it is: what you snoozed goes back to the Inbox, and a draft that was to go out later stays a draft.</p><button type="button" data-do="keep">Keep</button><button type="button" data-do="remove">Remove</button></div>`
-    : `<div><span>${esc(x.email)}</span>${x.added ? `<button type="button" data-do="renew" data-a="${x.a}">New password</button><button type="button" data-do="ask" data-a="${x.a}">Remove</button>` : "<i>set on the server</i>"}</div>`).join("");
+    ? `<div class="ask"><p>Remove ${esc(x.email)}? minimail forgets its ${x.google ? "sign-in" : "password"} and its rules. The mail itself stays where it is: what you snoozed goes back to the Inbox, and a draft that was to go out later stays a draft.</p><button type="button" data-do="keep">Keep</button><button type="button" data-do="remove">Remove</button></div>`
+    : `<div><span>${esc(x.email)}</span>${x.added ? `<button type="button" data-do="${x.google ? "google" : "renew"}" data-a="${x.a}">${x.google ? "Sign in again" : "New password"}</button><button type="button" data-do="ask" data-a="${x.a}">Remove</button>` : "<i>set on the server</i>"}</div>`).join("");
+  $("#gchange").hidden = !googleReady;
 }
-const busy = on => { el.save.disabled = on; for (const b of $("#alist").querySelectorAll("button")) b.disabled = on; };
+const busy = on => { el.save.disabled = $("#gsign").disabled = on; for (const b of $("#alist").querySelectorAll("button")) b.disabled = on; };
 
 // What the address asks for: Gmail and iCloud only an app password; another provider its servers too, once you've left
 // the field (whole: until then it may still become one of those).
@@ -45,26 +47,74 @@ el.email.oninput = () => { status(""); fit(); };
 el.email.onchange = () => fit(true);
 el.password.oninput = () => status("");
 
+// ---- signing in with Google: its page, and back ----
+// The first time, the form asks for the client Google wants minimail to have (setup). It's changed in the same place.
+function setup(on) {
+  $("#gsetup").hidden = !on; $("#amail").hidden = on; $("#anew").textContent = on ? "Sign in with Google" : "Add an account";
+  $("#gback").textContent = `${location.origin}/app`;
+  if (on) el.save.textContent = "Save and sign in"; else fit(true);
+}
+async function toGoogle(email = "") {
+  if (!googleReady) return setup(true);
+  busy(true); status("Opening Google…");
+  try { location.href = (await api("/api/google/start", { email })).url; }
+  catch (e) { busy(false); status(e.message, true); }
+}
+$("#gsign").onclick = () => toGoogle();
+$("#gchange").onclick = () => { status(""); setup(true); };
+$("#gcopy").onclick = () => navigator.clipboard.writeText($("#gback").textContent).then(() => status("Copied"), () => status("Select the address to copy it", true));
+addEventListener("pageshow", e => { if (e.persisted && !dlg.hidden) { busy(false); status(""); } }); // Back, from Google's page
+
+// Google sends you back to /app with a code in the address, or with why not. It's kept for this tab until it's used:
+// if minimail wants you to sign in first, that loads the page again.
+const BACK = "mm:google";
+export function backFromGoogle(q) {
+  if (!q.has("state") || !(q.has("code") || q.has("error"))) return;
+  sessionStorage.setItem(BACK, JSON.stringify({ state: q.get("state"), code: q.get("code"), error: q.get("error") }));
+  history.replaceState(null, "", location.pathname);
+}
+export async function finishGoogle() {
+  const d = JSON.parse(sessionStorage.getItem(BACK) || "null"); if (!d) return;
+  const done = () => sessionStorage.removeItem(BACK);
+  showAccounts();
+  if (d.error) return done(), status(d.error == "access_denied" ? "You didn't let minimail in on Google's page, so nothing was added." : `Google says: ${d.error}`, true);
+  busy(true); status("Opening your mailbox…");
+  try { const r = await api("/api/google/finish", { state: d.state, code: d.code }); done(); opened(r); }
+  catch (e) { if (e.message != "Sign in") { done(); status(e.message, true); } }
+  finally { busy(false); }
+}
+// The server let the account in: go there, unless you closed the dialog meanwhile.
+function opened(d) {
+  const here = !dlg.hidden;
+  if (here) closeMenus();
+  toast(d.again ? `${d.email} is signed in again` : `${d.email} is added`);
+  if (here && (d.a != acct || d.again)) switchAcct(d.a); else loadAccounts();
+}
+
 dlg.onsubmit = async ev => {
   ev.preventDefault();
   if (el.save.disabled) return;
+  if (!$("#gsetup").hidden) {
+    busy(true); status("Saving…");
+    try { await api("/api/google/setup", { id: el.gid.value, secret: el.gsecret.value }); location.href = (await api("/api/google/start", {})).url; status("Opening Google…"); }
+    catch (e) { busy(false); status(e.message, true); }
+    return;
+  }
   const email = typed(), servers = !$("#aservers").hidden, named = !$("#aname").hidden;
   if (!email) return el.email.focus(), status("Type the address", true);
   if (!el.password.value.trim()) return el.password.focus(), status("Type the password", true);
   busy(true); status(`Signing in to ${GMAIL.test(email) ? "Google" : ICLOUD.test(email) ? "Apple" : "the mail server"}…`);
   try {
     const d = await api("/api/accounts/add", { email, password: el.password.value, ...(named && { name: el.name.value }), ...(servers && { imap: el.imap.value, smtp: el.smtp.value }) });
-    const here = !dlg.hidden; // closed meanwhile, it leaves you where you are
     el.password.value = "";
-    if (here) closeMenus();
-    toast(d.again ? `${d.email} has its new password` : `${d.email} is added`);
-    if (here && (d.a != acct || d.again)) switchAcct(d.a); else loadAccounts();
+    opened(d);
   } catch (e) { dlg.hidden ? toast(e.message, { err: true }) : status(e.message, true); }
   finally { busy(false); }
 };
 $("#alist").onclick = async e => {
   const b = e.target.closest("button"), a = Number(b?.dataset.a); if (!b) return;
-  if (b.dataset.do == "renew") { el.email.value = accounts.find(x => x.a == a).email; el.password.value = ""; status(""); fit(true); return el.password.focus(); }
+  if (b.dataset.do == "google") return toGoogle(accounts.find(x => x.a == a).email);
+  if (b.dataset.do == "renew") { setup(false); el.email.value = accounts.find(x => x.a == a).email; el.password.value = ""; status(""); fit(true); return el.password.focus(); }
   if (b.dataset.do != "remove") { asking = b.dataset.do == "ask" ? a : null; return listAccounts(); }
   const gone = accounts.find(x => x.a == asking);
   busy(true); status("Removing…");

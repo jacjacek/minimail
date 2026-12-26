@@ -530,8 +530,8 @@ async function route(url, init) {
   const p = url.searchParams, path = url.pathname, post = (init.method || "GET").toUpperCase() == "POST";
   const body = !post ? {} : init.body instanceof FormData ? init.body : JSON.parse(init.body || "{}");
   if (path == "/api/auth") return { signedIn: true, passkeys: false };
-  if (path == "/api/accounts") return { list: [{ a: 0, name: ME.name, email: ME.address, unseen: unseen(IN) }], keepOutOfSpam };
-  if (path == "/api/accounts/add") throw fail(400, "This is a sample mailbox. In your own minimail, the account opens right away.");
+  if (path == "/api/accounts") return { list: [{ a: 0, name: ME.name, email: ME.address, unseen: unseen(IN) }], google: true, keepOutOfSpam };
+  if (path == "/api/accounts/add" || path == "/api/google/start") throw fail(400, "This is a sample mailbox. In your own minimail, the account opens right away.");
   if (path == "/api/spam") return { ok: true, keep: (keepOutOfSpam = !!body.keep) };
   if (path == "/api/folders") return { identities: IDS, limit: 20 * 1048576, local: true, calendar: true, list: folders.map(x => ({ ...x, unseen: unseen(x.path) })) };
   if (path == "/api/threads") return threads(p.get("f") || IN, p.get("q") || "", Number(p.get("n")) || 100);

@@ -1,10 +1,11 @@
 // Everything behind /api, shared by the Bun server and the Durable Object: accounts, sign-in, scheduled jobs
 // (send later, snooze), rules, live updates and push. The host gives it a Store and a way to be woken up later.
-import { ADDED, accountsFrom, accountTyped, type Env } from "./accounts";
+import { ADDED, accountGoogle, accountsFrom, accountTyped, type Env } from "./accounts";
 import { route } from "./api";
 import { createAuth, type Who } from "./auth";
 import { calendarRoute, createCalendar, type Calendar } from "./calendar";
 import { createMailbox, messageCache, SNOOZED, type Config, type Item, type Mailbox, type Moved, type PreviewStore, type Rescue } from "./core";
+import { createGoogle } from "./google";
 import { fail, json, jsonBody, within } from "./http";
 import { picture } from "./picture";
 import { createPush } from "./push";
@@ -45,8 +46,10 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
   // One preview store for every account: a Message-ID is the same message whichever mailbox it reached.
   const keep = opts.keepPreviews ? keepIn("pv:") : undefined;
   const cache = messageCache(opts.cacheBytes);
+  const google = createGoogle(store);
   const mailbox = (a: number, cfg: Config) => createMailbox(cfg, {
     idleMs: opts.idleMs, cache, keep, backToInbox: mids => rules.keep(a, mids), toSpam: keys => ours(a, keys),
+    token: cfg.GOOGLE ? fresh => google.token(cfg.GOOGLE!, cfg.EMAIL, fresh) : undefined,
   });
   // By number: those in the settings are 0, 1, … in their order; one added in the app gets the next number from ADDED up,
   // and none is used twice. So what's kept by number (jobs, a page's own copies) never passes to another account.
@@ -221,10 +224,14 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
         // The counts tell several accounts apart; with one, the page has it from its folders.
         const list = await Promise.all([...accounts].map(async ([i, m]) => (
           { a: i, name: m.name, email: m.email, added: i >= ADDED, unseen: accounts.size > 1 ? await within(10_000, m.unseen()).catch(() => 0) : 0 })));
-        return json({ list, keepOutOfSpam: await rescuing() });
+        const byGoogle = new Set([...await store.list<Config>("account:")].filter(([, cfg]) => cfg.GOOGLE).map(([k]) => Number(k.slice(8))));
+        return json({ list: list.map(x => ({ ...x, google: byGoogle.has(x.a) })), google: await google.ready(), keepOutOfSpam: await rescuing() });
       }
       if (post && path == "/api/accounts/add") { const b = await jsonBody(req); return json(await changing(0, () => add(b))); }
       if (post && path == "/api/accounts/remove") { const b = await jsonBody(req); return json(await changing(0, () => remove(Number(b.a)))); }
+      if (post && path == "/api/google/setup") { await google.setUp(await jsonBody(req)); return json({ ok: true }); }
+      if (post && path == "/api/google/start") return json({ url: await google.start(`${url.origin}/app`, String((await jsonBody(req)).email || "")) });
+      if (post && path == "/api/google/finish") { const b = await jsonBody(req); return json(await changing(0, () => addGoogle(b))); }
       // Removed on another device, say. Never another account in its place: what's asked is about this one's mail.
       if (!mb && !/^\/api\/(spam|push|notify)\b/.test(path)) throw fail(404, "This account isn't in minimail any more");
       if (path == "/api/inbox") return json((await lastInbox(a)) || {}); // as last read, at once
@@ -340,7 +347,7 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
     sort(a).then(n => n && say("sorted"));
   }
 
-  // ---- accounts added in the app, kept under account:<number> with their password, which only goes to the mail server ----
+  // ---- accounts added in the app, kept under account:<number> with their password (or Google's token), which only goes to the mail server ----
   let reading: Promise<void> | undefined;
   /** The accounts added in the app are open too. Everything that comes from outside waits for this. */
   const ready = () => (reading ??= (async () => {
@@ -350,16 +357,25 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
   const changing = queue(); // one change to the accounts at a time: tapped twice, the second finds what the first did
   const sameAddress = (email: string) => [...accounts].filter(([, m]) => m.email.toLowerCase() == email.toLowerCase()).map(([a]) => a);
 
-  // Adds an account, once the mail server has let it in. An address added before gets the new password.
-  async function add(b: any) {
-    const [was] = sameAddress(String(b?.email || "").trim());
+  // Adds an account, once the mail server has let it in. An address added before gets the new password, or Google's token.
+  const add = (b: any) => admit(String(b?.email || "").trim(), had => accountTyped(b, had));
+  async function addGoogle(b: any) {
+    const x = await google.finish(b), had = await store.get<Config>(`account:${sameAddress(x.email)[0]}`);
+    return admit(x.email, had => accountGoogle(x, had)).catch(async e => {
+      if (!had?.GOOGLE) await google.revoke(x.refresh); // it won't be used, so it doesn't stay open either
+      throw e;
+    });
+  }
+  async function admit(email: string, settings: (had?: Config) => Config) {
+    const [was] = sameAddress(email);
     if (was < ADDED) throw fail(400, "This account is in minimail already, set on the server");
-    const cfg = accountTyped(b, was && await store.get<Config>(`account:${was}`) || undefined);
+    const had = was ? await store.get<Config>(`account:${was}`) : undefined, cfg = settings(had);
     const a = was || Math.max(ADDED, (await store.get<number>("account-next")) || 0), mb = mailbox(a, cfg);
     await mb.check();
     if (!was) await store.put("account-next", a + 1);
     await store.put(`account:${a}`, cfg);
     open(a, mb, cfg);
+    if (had?.GOOGLE && !cfg.GOOGLE) await google.revoke(had.GOOGLE);
     await soon(); // from now on: new mail is what comes after this look
     tell({ type: "accounts" });
     return { ok: true, a, email: mb.email, again: !!was };
@@ -376,6 +392,8 @@ export function createApp(env: Env, host: Host, opts: Options = {}) {
       if (j.kind == "unsnooze" && (left || !(await within(20_000, mb.unsnooze(j.folder, j.moved)).then(() => true, e => (console.error("unsnooze:", e.message), false))))) left += j.moved.length;
       await dropJob(j);
     }
+    const cfg = await store.get<Config>(`account:${a}`);
+    if (cfg?.GOOGLE) await google.revoke(cfg.GOOGLE);
     await touched(a);
     if (sameAddress(mb.email).length == 1) await rules.forget(a); // kept by address: the settings may have it too
     for (const k of [`rescue:${a}`, `rescue:${a}:ours`, `check:top:${a}`, `account:${a}`]) await store.delete(k);

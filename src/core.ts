@@ -18,7 +18,8 @@ import { parseQuery, type Query } from "./search";
 import { about } from "./sender";
 
 export type Config = {
-  EMAIL: string; PASSWORD: string; FROM?: string; ALIASES?: string; NAME?: string; MAX_ATTACHMENTS_MB?: string;
+  EMAIL: string; PASSWORD?: string; GOOGLE?: string; // GOOGLE: a refresh token in place of the password (google.ts)
+  FROM?: string; ALIASES?: string; NAME?: string; MAX_ATTACHMENTS_MB?: string;
   IMAP_HOST?: string; IMAP_PORT?: string; SMTP_HOST?: string; SMTP_PORT?: string; SMTP_DEBUG?: string;
   CALDAV_URL?: string; CALDAV_USER?: string; CALDAV_PASSWORD?: string;
 };
@@ -195,6 +196,7 @@ export type Mark = { validity: string; uid: number; at: number };
 type MailboxOptions = {
   idleMs?: number; cache?: MessageCache; keep?: PreviewStore;
   backToInbox?: (mids: string[]) => Promise<unknown>; toSpam?: (keys: string[]) => Promise<unknown>;
+  token?: (fresh?: boolean) => Promise<string>; // signs in with this instead of the password. fresh: the last one was refused.
 };
 
 // The last few opened messages, attachments included, for every account together. Bounded by size, not count: a Durable
@@ -221,8 +223,8 @@ export function messageCache(max = 64 * 2 ** 20) {
 }
 type MessageCache = ReturnType<typeof messageCache>;
 
-export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cache = messageCache(), keep, backToInbox, toSpam }: MailboxOptions = {}) {
-  if (!cfg.EMAIL || !cfg.PASSWORD) throw fail(500, "EMAIL and PASSWORD must be set");
+export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cache = messageCache(), keep, backToInbox, toSpam, token }: MailboxOptions = {}) {
+  if (!cfg.EMAIL || !(cfg.PASSWORD || token)) throw fail(500, "EMAIL and PASSWORD must be set");
   // Gmail: a folder is a label, and a message is kept once, whatever labels it has. So archiving is a move to All Mail,
   // which holds everything but Spam and Trash (folders); a message in another folder may be in the Inbox too (fromInbox);
   // deleting is done in Trash (erase); one Message-ID is one message, so a draft saved again or sent takes a new one
@@ -230,7 +232,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cache = messa
   const gmail = isGmail(cfg);
   const snoozeFolder = gmail ? "Snoozed in minimail" : SNOOZED; // Gmail has a Snoozed of its own, which IMAP doesn't show
   // Google shows an app password in groups of four, with spaces that aren't part of it.
-  const auth = { user: cfg.EMAIL, pass: gmail ? cfg.PASSWORD.replace(/\s+/g, "") : cfg.PASSWORD };
+  const auth = { user: cfg.EMAIL, pass: (gmail ? cfg.PASSWORD?.replace(/\s+/g, "") : cfg.PASSWORD) || "" };
   const imapPort = Number(cfg.IMAP_PORT || 993), smtpPort = Number(cfg.SMTP_PORT || 587);
   const limit = Number(cfg.MAX_ATTACHMENTS_MB || 20) * 1048576;
   // The addresses you send from: FROM first, then ALIASES (which take FROM's name unless they bring their own).
@@ -247,7 +249,9 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cache = messa
   const domainOf = (address: string) => (address.match(/@([^>\s]+)/)?.[1] || "minimail.local").toLowerCase();
   const smtpHost = cfg.SMTP_HOST || (gmail ? "smtp.gmail.com" : "smtp.mail.me.com");
   const smtp = nodemailer.createTransport({
-    host: smtpHost, port: smtpPort, secure: smtpPort == 465, auth,
+    host: smtpHost, port: smtpPort, secure: smtpPort == 465,
+    // The 1: a token is asked for each time, as the one from before may have run out (google.ts keeps those that haven't).
+    auth: token ? { type: "OAuth2", user: cfg.EMAIL, provisionCallback: (_, fresh, done) => void token(fresh).then(t => done(null, t, 1), done) } : auth,
     name: domainOf(identities[0].address), // the EHLO greeting; a real domain looks better to spam filters than a bare word
     logger: cfg.SMTP_DEBUG ? smtpLog : false,
     // Open the connection by hostname ourselves. Left alone, nodemailer resolves the host and connects to the IP,
@@ -261,8 +265,8 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cache = messa
   } satisfies SMTPTransport.Options);
 
   // One IMAP connection, reused across requests and closed after a quiet period.
-  const imap = (more: Partial<ImapFlowOptions> = {}) => new ImapFlow({
-    host: imapHost(cfg), port: imapPort, secure: imapPort == 993, auth, logger: false, disableCompression: true, ...more,
+  const imap = (accessToken?: string, more: Partial<ImapFlowOptions> = {}) => new ImapFlow({
+    host: imapHost(cfg), port: imapPort, secure: imapPort == 993, auth: accessToken ? { user: cfg.EMAIL, accessToken } : auth, logger: false, disableCompression: true, ...more,
   });
   let conn: Promise<ImapFlow> | undefined, idle: ReturnType<typeof setTimeout> | undefined;
   function client() {
@@ -270,12 +274,17 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cache = messa
     idle = setTimeout(() => { const p = conn; conn = undefined; p?.then(c => c.logout()).catch(() => {}); }, idleMs);
     if (conn) return conn;
     const p: Promise<ImapFlow> = (async () => {
-      const c = imap();
-      c.on("error", (e: Error) => console.error("imap:", e.message));
-      c.on("mailboxOpen", () => openedAt.set(c, Date.now()));
-      c.on("close", () => { if (conn === p) conn = undefined; });
-      await c.connect();
-      return c;
+      for (let fresh = false; ; fresh = true) {
+        const c = imap(await token?.(fresh));
+        c.on("error", (e: Error) => console.error("imap:", e.message));
+        c.on("mailboxOpen", () => openedAt.set(c, Date.now()));
+        try { await c.connect(); } catch (e: any) {
+          if (token && !fresh && e.authenticationFailed) continue; // a token can end before its time: once more, with a new one
+          throw e;
+        }
+        c.on("close", () => { if (conn === p) conn = undefined; });
+        return c;
+      }
     })();
     p.catch(() => { if (conn === p) conn = undefined; });
     return (conn = p);
@@ -297,7 +306,8 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cache = messa
     const sure = (what: Promise<unknown>, host: string) => within(20_000, what).catch(e => {
       const said = String(e.responseText || e.response || ""), refused = e.authenticationFailed || e.code == "EAUTH";
       throw fail(400, !refused ? `Can't connect to ${host}: ${said || e.message}`
-        : (gmail ? "Google didn't accept this. It takes an app password, not your Google password."
+        : (token ? "Google let you in, but not to this mailbox. Is there Gmail in this account?"
+        : gmail ? "Google didn't accept this. It takes an app password, not your Google password."
         : apple ? "Apple didn't accept this. It takes an app-specific password, not your Apple Account password."
         : `${host} didn't accept this address and password. Some providers want an app password here.`)
           + (said && !/credential|password|auth|login/i.test(said) ? ` It says: ${said}` : "")); // another reason, such as IMAP being off
@@ -955,18 +965,25 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cache = messa
   }
 
   const listeners = new Set<(kind: string) => void>();
-  let watcher: ImapFlow | undefined, retry = 0;
+  let watcher: ImapFlow | undefined, starting = false, retry = 0;
   let retryTimer: ReturnType<typeof setTimeout> | undefined, pending: ReturnType<typeof setTimeout> | undefined;
   const changed = (kind: string) => { clearTimeout(pending); pending = setTimeout(() => listeners.forEach(l => l(kind)), 300); };
   async function startWatcher() {
-    if (watcher || !listeners.size) return;
-    const c = (watcher = imap({ maxIdleTime: 5 * 60_000 }));
+    if (watcher || starting || !listeners.size) return;
+    const later = () => { if (listeners.size) retryTimer = setTimeout(startWatcher, Math.min(60_000, 2000 * 2 ** retry++)); };
+    let accessToken: string | undefined;
+    starting = true;
+    try { accessToken = await token?.(); }
+    catch (e: any) { console.error("imap watch:", e.message); return later(); }
+    finally { starting = false; }
+    if (!listeners.size) return; // no one's left to tell
+    const c = (watcher = imap(accessToken, { maxIdleTime: 5 * 60_000 }));
     c.on("error", (e: Error) => console.error("imap watch:", e.message));
     for (const kind of ["exists", "expunge", "flags"] as const) c.on(kind, () => changed(kind));
     c.on("close", () => {
       if (watcher !== c) return;
       watcher = undefined;
-      if (listeners.size) retryTimer = setTimeout(startWatcher, Math.min(60_000, 2000 * 2 ** retry++));
+      later();
     });
     try {
       await c.connect();
@@ -974,6 +991,7 @@ export function createMailbox(cfg: Config, { idleMs = 10 * 60_000, cache = messa
       retry = 0;
     } catch (e: any) {
       console.error("imap watch:", e.message);
+      if (e.authenticationFailed) token?.(true).catch(() => {}); // for the next try
       c.close();
     }
   }

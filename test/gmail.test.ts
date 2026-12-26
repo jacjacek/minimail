@@ -3,6 +3,7 @@
 // Message-ID is taken for the first one, and what goes out over SMTP is put in Sent.
 import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
 import net, { type AddressInfo, type Socket } from "node:net";
+import tls from "node:tls";
 import { accountsFrom, accountTyped } from "../src/accounts";
 import { createApp } from "../src/app";
 import { createMailbox, type Config, type Mailbox } from "../src/core";
@@ -16,6 +17,7 @@ const START: Record<string, string> = { // as LIST names them, on an account in 
 };
 const PASSWORD = "abcdefghijklmnop";
 let folders: Record<string, string>, msgs: Msg[], next: number, smtpAuth: string[];
+const good = new Set<string>(), bearers: string[] = []; // Google's access tokens: those that work, and those tried
 const inbox = new Set<Socket>(); // connections with the Inbox open, which hear of new mail
 
 const inside = (m: Msg, f: string) => (f == ALL ? !m.labels.has(TRASH) && !m.labels.has(SPAM) : m.labels.has(f));
@@ -45,7 +47,7 @@ function address(s: string) {
   return user ? `((${name ? `"${name}"` : "NIL"} NIL "${user}" "${host}"))` : "NIL";
 }
 function imap(s: Socket) {
-  let open = "", buf = Buffer.alloc(0), idle = "";
+  let open = "", buf = Buffer.alloc(0), idle = "", refused = "";
   const say = (l: string) => s.write(Buffer.from(l + "\r\n", "utf8"));
   const pick = (set: string) => {
     const list = inFolder(open), top = list.at(-1)?.uid[open] || 0;
@@ -56,8 +58,14 @@ function imap(s: Socket) {
   function run(line: string, literal?: Buffer) {
     const [, tag, uid, cmd, rest = ""] = line.match(/^(\S+) (UID )?(\S+) ?(.*)$/s)!, ok = (t = "Success") => say(`${tag} OK ${t}`);
     switch (cmd.toUpperCase()) {
-      case "CAPABILITY": say("* CAPABILITY IMAP4rev1 UIDPLUS MOVE IDLE NAMESPACE SPECIAL-USE LIST-STATUS LIST-EXTENDED X-GM-EXT-1"); return ok();
+      case "CAPABILITY": say("* CAPABILITY IMAP4rev1 UIDPLUS MOVE IDLE NAMESPACE SPECIAL-USE LIST-STATUS LIST-EXTENDED X-GM-EXT-1 AUTH=OAUTHBEARER AUTH=XOAUTH2 SASL-IR"); return ok();
       case "LOGIN": return bare(rest.split(" ")[1]) == PASSWORD ? ok() : say(`${tag} NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)`);
+      case "AUTHENTICATE": {
+        const sent = Buffer.from(rest.split(" ")[1], "base64").toString(), t = sent.match(/auth=Bearer ([^\x01]*)/)?.[1] || "";
+        bearers.push(t);
+        if (good.has(t)) return ok();
+        refused = tag; return say("+ " + Buffer.from('{"status":"invalid_token"}').toString("base64"));
+      }
       case "NAMESPACE": say('* NAMESPACE (("" "/")) NIL NIL'); return ok();
       case "LIST": case "LSUB": {
         if (/^"" ""/.test(rest)) { say('* LIST (\\Noselect) "/" "/"'); return ok(); }
@@ -151,7 +159,8 @@ function imap(s: Socket) {
       (s as any).asked = false;
       const literal = size ? Buffer.from(buf.subarray(at + 2, at + 2 + size)) : undefined;
       buf = buf.subarray(at + 2 + (size ? size + 2 : 0));
-      if (idle) { say(`${idle} OK done`); idle = ""; } else run(line, literal);
+      if (refused) { say(`${refused} NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)`); refused = ""; }
+      else if (idle) { say(`${idle} OK done`); idle = ""; } else run(line, literal);
     }
   });
   say("* OK Gimap ready");
@@ -165,7 +174,12 @@ function smtp(s: Socket) {
       const end = body ? "\r\n.\r\n" : "\r\n", at = data.indexOf(end); if (at < 0) return;
       const line = data.slice(0, at); data = data.slice(at + end.length);
       if (body) { body = false; store(line, SENT, ["\\Seen"]); s.write("250 OK\r\n"); }
-      else if (/^EHLO/i.test(line)) s.write("250-smtp.gmail.com\r\n250 AUTH PLAIN\r\n");
+      else if (/^EHLO/i.test(line)) s.write("250-smtp.gmail.com\r\n250 AUTH PLAIN XOAUTH2\r\n");
+      else if (!line) s.write("535 5.7.8 Username and Password not accepted\r\n"); // the answer to its 334
+      else if (/^AUTH XOAUTH2/i.test(line)) {
+        const [, user, t] = Buffer.from(line.split(" ")[2], "base64").toString().match(/^user=(.*?)\x01auth=Bearer (.*?)\x01/)!;
+        smtpAuth = ["", user, t]; s.write(good.has(t) ? "235 OK\r\n" : "334 eyJzdGF0dXMiOiI0MDEifQ==\r\n");
+      }
       else if (/^AUTH/i.test(line)) { smtpAuth = Buffer.from(line.split(" ")[2], "base64").toString().split("\0"); s.write("235 OK\r\n"); }
       else if (/^DATA/i.test(line)) { body = true; s.write("354 go\r\n"); }
       else if (/^QUIT/i.test(line)) s.end("221 bye\r\n");
@@ -355,4 +369,129 @@ test("what's typed for an account: a password goes only to a server that's known
   const mine = accountTyped({ email: "a@example.com", password: "x", name: "A", imap: "imap.gmail.com", smtp: "smtp.example.com:465" });
   expect(mine).toMatchObject({ FROM: '"A" <a@example.com>', IMAP_HOST: "imap.gmail.com", SMTP_HOST: "smtp.example.com", SMTP_PORT: "465" });
   expect(accountTyped({ email: "a@example.com", password: "y" }, mine)).toEqual({ ...mine, PASSWORD: "y" }); // a new password: the rest stays
+});
+
+// ---- signing in with Google ----
+const CLIENT = { id: "123-abc.apps.googleusercontent.com", secret: "GOCSPX-x" };
+const MAIL_SCOPE = "https://mail.google.com/";
+// Google's token server: codes and refresh tokens it gave out, and what was asked of it.
+function google({ email = "b@gmail.com", scope = `openid email ${MAIL_SCOPE}` } = {}) {
+  const g = { email, scope, n: 0, lives: new Set<string>(), asked: [] as Record<string, string>[], revoked: [] as string[] };
+  good.clear(); bearers.length = 0;
+  const access = () => { const t = `ya29.${++g.n}`; good.add(t); return { access_token: t, expires_in: 3599 }; };
+  const spy = spyOn(globalThis, "fetch").mockImplementation((async (url: string, init: RequestInit) => {
+    const b = Object.fromEntries(init.body as URLSearchParams) as Record<string, string>;
+    if (url == "https://oauth2.googleapis.com/revoke") { g.revoked.push(b.token); g.lives.delete(b.token); return Response.json({}); }
+    if (url != "https://oauth2.googleapis.com/token") throw new Error("asked " + url);
+    g.asked.push(b);
+    if (b.client_id != CLIENT.id || b.client_secret != CLIENT.secret) return Response.json({ error: "invalid_client", error_description: "The OAuth client was not found." }, { status: 401 });
+    if (b.grant_type == "refresh_token") return g.lives.has(b.refresh_token) ? Response.json({ ...access(), scope: g.scope }) : Response.json({ error: "invalid_grant", error_description: "Token has been expired or revoked." }, { status: 400 });
+    if (b.code != "4/ok") return Response.json({ error: "invalid_grant", error_description: "Bad Request" }, { status: 400 });
+    const refresh = `1//${g.lives.size + 1}-${g.n}`; g.lives.add(refresh);
+    const claims = Buffer.from(JSON.stringify({ email: g.email, name: "Zo\u00eb Nowak" })).toString("base64url");
+    return Response.json({ ...access(), refresh_token: refresh, scope: g.scope, id_token: `h.${claims}.s` });
+  }) as any);
+  return Object.assign(g, { [Symbol.dispose]: () => spy.mockRestore() });
+}
+// Google's own servers have fixed ports: these are the ones to come to instead.
+const ports = (o: any) => ({ ...o, port: o.host == "imap.gmail.com" ? cfg.IMAP_PORT : o.host == "smtp.gmail.com" ? cfg.SMTP_PORT : o.port });
+function toHere() {
+  const plain = spyOn(net, "connect").mockImplementation(((o: any, ...rest: any[]) => (real as any)({ ...ports(o), host: "127.0.0.1", servername: undefined }, ...rest)) as any);
+  const secure = spyOn(tls, "connect").mockImplementation(((o: any, ready: any) => {
+    const s = (real as any)({ ...ports(o), host: "127.0.0.1", servername: undefined }); s.authorized = true; s.once("connect", () => { ready?.(); s.emit("secureConnect"); }); return s;
+  }) as any);
+  return { [Symbol.dispose]: () => { plain.mockRestore(); secure.mockRestore(); } };
+}
+async function signIn(ask: ReturnType<typeof running>["ask"], code = "4/ok", email?: string) {
+  const { d } = await ask("/google/start", { email }), to = new URL(d.url);
+  return { to, back: await ask("/google/finish", { state: to.searchParams.get("state"), code }) };
+}
+
+test("signing in with Google adds the account, without a password, and reads and sends its mail", async () => {
+  using g = google(); using _ = toHere();
+  const { ask, kept } = running();
+  expect((await ask("/accounts")).d.google).toBe(false);
+  expect((await ask("/google/start", {})).status).toBe(400);
+  expect((await ask("/google/setup", { id: "123", secret: "x" })).d.error).toContain("ends with .apps.googleusercontent.com");
+  await ask("/google/setup", { id: ` ${CLIENT.id}\n`, secret: CLIENT.secret });
+
+  add(1, "Hello", ["INBOX"]);
+  const { to, back } = await signIn(ask), q = to.searchParams;
+  expect(to.origin + to.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
+  expect(Object.fromEntries(q)).toMatchObject({ client_id: CLIENT.id, redirect_uri: "http://localhost/app", response_type: "code", access_type: "offline", code_challenge_method: "S256" });
+  expect(q.get("scope")!.split(" ")).toContain(MAIL_SCOPE);
+  expect(g.asked[0]).toMatchObject({ redirect_uri: "http://localhost/app", client_secret: CLIENT.secret });
+  expect(new Bun.CryptoHasher("sha256").update(g.asked[0].code_verifier).digest("base64url")).toBe(q.get("code_challenge")!);
+  expect(back.d).toEqual({ ok: true, a: 9, email: "b@gmail.com", again: false });
+
+  expect((await ask("/threads?f=INBOX", undefined, 9)).d.list.map((t: any) => t.subject)).toEqual(["Hello"]);
+  expect((await ask("/send", { to: "anna@example.org", subject: "Hi", text: "Hi" }, 9)).status).toBe(200);
+  expect(smtpAuth.slice(1)).toEqual(["b@gmail.com", "ya29.1"]);
+  expect((await ask("/folders", undefined, 9)).d.identities).toEqual([{ name: "Zo\u00eb Nowak", address: "b@gmail.com" }]);
+  const { d } = await ask("/accounts");
+  expect([d.google, d.list.map((x: any) => x.google)]).toEqual([true, [false, true]]);
+  for (const secret of [CLIENT.secret, "ya29", "1//"]) expect(JSON.stringify(d)).not.toContain(secret);
+
+  // The way back works once.
+  expect((await ask("/google/finish", { state: q.get("state"), code: "4/ok" })).d.error).toBe("This sign-in is over. Start it again.");
+  expect((await kept.list("google:asked:")).size).toBe(0);
+
+  await ask("/accounts/remove", { a: 9 });
+  expect(g.revoked).toEqual([...new Set(g.revoked)]); expect(g.lives.size).toBe(0);
+});
+
+test("a token is renewed when it runs out or is refused, and once Google ends the access, you're told to sign in again", async () => {
+  using g = google(); using _ = toHere();
+  const { ask, kept } = running();
+  await ask("/google/setup", CLIENT); await signIn(ask);
+  const again = running(kept); // it had been asleep: nothing in memory but what's kept
+  good.clear();
+  await Promise.all([again.ask("/threads?f=INBOX", undefined, 9), again.ask("/folders", undefined, 9)]);
+  expect(g.asked.filter(b => b.grant_type == "refresh_token").length).toBe(1);
+
+  good.clear(); // it ended before its time
+  await Bun.sleep(300); // the connection was let go meanwhile
+  expect((await again.ask("/threads?f=INBOX", undefined, 9)).status).toBe(200);
+  expect(bearers.slice(-2)).toEqual(["ya29.2", "ya29.3"]);
+  good.clear();
+  expect((await again.ask("/send", { to: "anna@example.org", subject: "Hi", text: "Hi" }, 9)).status).toBe(200);
+
+  good.clear(); g.lives.clear(); // a new password at Google, say
+  await Bun.sleep(300);
+  const no = await again.ask("/threads?f=INBOX", undefined, 9), n = g.asked.length;
+  expect(no.status).toBe(502); // never 401, which is for minimail's own sign-in
+  expect(no.d.error).toBe("Google wants you to sign in again: open Accounts, and Sign in again next to b@gmail.com");
+  await again.ask("/folders", undefined, 9);
+  expect(g.asked.length).toBe(n); // Google isn't asked over and over
+  const { to, back } = await signIn(again.ask, "4/ok", "b@gmail.com");
+  expect(to.searchParams.get("login_hint")).toBe("b@gmail.com");
+  expect(back.d).toMatchObject({ a: 9, again: true });
+  expect((await again.ask("/threads?f=INBOX", undefined, 9)).status).toBe(200);
+});
+
+test("what goes wrong on the way back from Google adds nothing, and leaves no access behind", async () => {
+  using g = google({ scope: "openid email" }); using _ = toHere();
+  const { ask, kept } = running();
+  await ask("/google/setup", CLIENT);
+  expect((await signIn(ask)).back.d.error).toStartWith("Google didn't give access to the mail.");
+  g.scope = MAIL_SCOPE; g.email = "me@gmail.com";
+  expect((await signIn(ask)).back.d.error).toBe("This account is in minimail already, set on the server");
+  expect([g.revoked.length, g.lives.size]).toEqual([2, 0]);
+  expect((await signIn(ask, "4/no")).back.d.error).toBe("Google says: Bad Request");
+  await ask("/google/setup", { ...CLIENT, secret: "wrong" });
+  expect((await signIn(ask)).back.d.error).toStartWith("Google doesn't know this client ID and secret.");
+  expect((await kept.list("account:")).size).toBe(0);
+});
+
+test("an account at Google can go from a password to signing in with Google, and back, keeping its place", async () => {
+  using g = google(); using _ = toHere();
+  const { ask, kept } = running();
+  await ask("/google/setup", CLIENT);
+  await ask("/accounts/add", typed("b@gmail.com"));
+  expect((await signIn(ask)).back.d).toMatchObject({ a: 9, again: true });
+  expect(await kept.get<Config>("account:9")).toMatchObject({ EMAIL: "b@gmail.com", FROM: '"Sam S x" <b@gmail.com>', GOOGLE: expect.any(String) });
+  expect((await kept.get<Config>("account:9"))!.PASSWORD).toBeUndefined();
+  await ask("/accounts/add", typed("b@gmail.com"));
+  expect((await kept.get<Config>("account:9"))!.GOOGLE).toBeUndefined();
+  expect(g.revoked.length).toBe(1);
 });

@@ -32,17 +32,29 @@ function server(v: unknown, what: string) {
   return { host: m[1], port: m[2] };
 }
 
+const text = (v: unknown) => String(v ?? "").trim();
+const from = (name: string, email: string) => { const n = name.replace(/["<>\s]+/g, " ").trim(); return n ? `"${n}" <${email}>` : email; };
+
+/**
+ * An account opened with Google (google.ts), as settings. was: the one there is with this address already. The servers
+ * are Google's whatever the address, which with Google Workspace is on a domain of your own.
+ */
+export const accountGoogle = (x: { email: string; name: string; refresh: string }, was?: Config): Config => ({
+  FROM: from(x.name, x.email), ...was, EMAIL: x.email, PASSWORD: undefined, GOOGLE: x.refresh,
+  IMAP_HOST: "imap.gmail.com", IMAP_PORT: undefined, SMTP_HOST: "smtp.gmail.com", SMTP_PORT: undefined,
+});
+
 /**
  * What was typed in the app (public/accounts.js), as settings: { email, password, name, imap, smtp }.
  * was: the account there is with this address, whose password is changed: what's left empty stays as it was.
  */
 export function accountTyped(b: any, was?: Config): Config {
-  const text = (v: unknown) => String(v ?? "").trim();
-  const EMAIL = text(b?.email), PASSWORD = text(b?.password), name = text(b?.name).replace(/["<>\s]+/g, " ").trim();
+  const EMAIL = text(b?.email), PASSWORD = text(b?.password);
   if (!/^[^\s@<>",]+@[^\s@<>",]+\.[^\s@<>",]+$/.test(EMAIL)) throw fail(400, "Type the whole address, like you@gmail.com");
   if (!PASSWORD) throw fail(400, "Type the password");
-  const cfg: Config = { ...was, EMAIL, PASSWORD }, imap = server(b.imap, "IMAP"), smtp = server(b.smtp, "SMTP");
-  if (name) cfg.FROM = `"${name}" <${EMAIL}>`;
+  const { GOOGLE, ...rest } = was || {}; // a password typed for an account opened with Google takes over from it
+  const cfg: Config = { ...rest, EMAIL, PASSWORD }, imap = server(b.imap, "IMAP"), smtp = server(b.smtp, "SMTP");
+  if (text(b.name)) cfg.FROM = from(text(b.name), EMAIL);
   if (imap) Object.assign(cfg, { IMAP_HOST: imap.host, IMAP_PORT: imap.port });
   if (smtp) Object.assign(cfg, { SMTP_HOST: smtp.host, SMTP_PORT: smtp.port });
   // Gmail's and iCloud's servers are known (core.ts). For any other address they have to be said, or its password would go to iCloud.

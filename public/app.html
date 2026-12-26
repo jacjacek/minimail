@@ -397,6 +397,18 @@ body:not(.cal) .iacts [data-day] { display: none; }
 #alist .ask { margin: 4px 0; padding: 10px 12px; border-radius: var(--r); background: var(--surface); }
 #alist .ask p { margin: 0 0 8px; }
 #alist .ask button { margin-right: 18px; }
+#amail, #gsetup { display: flex; flex-direction: column; gap: 6px; }
+#agoogle { display: flex; align-items: center; gap: 18px; padding: 2px 0 0 12px; }
+#gsign { height: 38px; padding: 0 18px; border-radius: 999px; background: var(--surface); color: var(--text); font-weight: 600; }
+#gchange { min-height: var(--tap); font-size: 13px; }
+#amail .or { margin: 10px 12px 2px; color: var(--dim); font-size: 13px; }
+#gsetup > :is(p, ol) { margin: 0 12px 6px; font-size: 14px; line-height: 1.5; }
+#gsetup ol { padding-left: 18px; }
+#gsetup li { padding: 3px 0; }
+#gsetup label + p { margin-left: 80px; color: var(--dim); font-size: 13px; }
+#gsetup a { color: var(--text); text-decoration: underline; }
+#gsetup code { overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+#gcopy { min-height: var(--tap); margin-left: 8px; text-decoration: underline; }
 #aservers { display: flex; flex-direction: column; gap: 6px; }
 #ahint { margin: 2px 12px 0 80px; color: var(--dim); font-size: 13px; line-height: 1.4; }
 #ahint a { color: var(--text); text-decoration: underline; }
@@ -693,7 +705,10 @@ body:not(.cal) .iacts [data-day] { display: none; }
 <form id="accdlg" class="dialog fields" role="dialog" aria-label="Accounts" autocomplete="off" hidden>
   <h2>Accounts</h2>
   <div id="alist"></div>
-  <h2>Add an account</h2>
+  <h2 id="anew">Add an account</h2>
+  <div id="amail">
+  <div id="agoogle"><button type="button" id="gsign">Sign in with Google</button><button type="button" id="gchange" hidden>Google setup</button></div>
+  <p class="or">or with an app password, at any provider</p>
   <label><span>Address</span><input name="email" type="email" inputmode="email" placeholder="you@gmail.com" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="next"></label>
   <!-- not type=password: the browser would fill in minimail's own, or keep this one in its place -->
   <label><span>Password</span><input name="password" class="secret" placeholder="App password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go"></label>
@@ -703,6 +718,19 @@ body:not(.cal) .iacts [data-day] { display: none; }
     <label><span>SMTP</span><input name="smtp" placeholder="smtp.example.com" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go"></label>
   </div>
   <p id="ahint"></p>
+  </div>
+  <div id="gsetup" hidden>
+    <p>Google lets in only apps it knows, so minimail needs a client of your own there. You make it once, for every Google account.</p>
+    <ol>
+      <li><a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noreferrer">Create a project</a> in Google Cloud, then <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com" target="_blank" rel="noreferrer">enable the Gmail API</a> in it.</li>
+      <li>Fill in the <a href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noreferrer">Google Auth Platform</a> form with the audience <b>External</b>. Then, under <a href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noreferrer">Audience</a>, choose <b>Publish app</b>, or Google signs you out every 7 days.</li>
+      <li>Under <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noreferrer">Clients</a>, create a <b>Web application</b> with this redirect URI:<br><code id="gback"></code> <button type="button" id="gcopy">Copy</button></li>
+      <li>Paste what Google gives you:</li>
+    </ol>
+    <label><span>Client ID</span><input name="gid" placeholder="123-abc.apps.googleusercontent.com" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="next"></label>
+    <label><span>Secret</span><input name="gsecret" class="secret" placeholder="Client secret" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go"></label>
+    <p>Google then warns you that it hasn't verified this app. It's your own: choose <b>Advanced</b>, then go on to it.</p>
+  </div>
   <footer><span class="grow" role="status"></span><button type="button" data-cmd="sigcancel">Cancel</button><button class="send" name="save">Add account</button></footer>
 </form>
 <div id="viewer" hidden><div class="vbar"><a id="vopen" target="_blank" rel="noreferrer">Open</a><button data-cmd="viewclose">Close</button></div><div class="vimg"><img alt=""></div></div>

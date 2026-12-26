@@ -1,6 +1,6 @@
 // The page: folders, the list of conversations, the reader, menus, keys and touch. Writing is in compose.js,
 // the server and this browser's storage in net.js, and everything that only computes in lib.js.
-import { listAccounts, showAccounts, typingAccount } from "./accounts.js";
+import { backFromGoogle, finishGoogle, listAccounts, showAccounts, typingAccount } from "./accounts.js";
 import { calendarKey, deleteEvent, editEvent, editOpen, forgetCalendar, loadCalendar, showCalendar, typing } from "./calendar.js";
 import { closeCompose, editDraft, form, format, offerBackups, signature, write } from "./compose.js";
 import {
@@ -55,6 +55,7 @@ let f = "INBOX", threads = [], more = false, want = 100, ready = false, sel = nu
 const checked = new Set(), bodies = {}, got = {}, unfolded = new Set(), quotes = new Set(), details = new Set(); // details: messages showing who they're from and to
 let lastUndo = null, anchor = null;
 export let accounts = []; // every account (net.js says which one is open)
+export let googleReady = false; // Google knows minimail, so signing in with it goes straight to its page
 let keepOutOfSpam = false;
 export let spot = ""; // what's where the list is instead of a folder's mail: "rules" (rules.js) or "calendar" (calendar.js)
 let hasCalendar = false; // the mailbox has one beside it
@@ -1526,7 +1527,7 @@ export async function loadAccounts() {
   const asked = ++accountsAsked;
   try {
     const r = await api("/api/accounts"); if (asked != accountsAsked) return; // an older answer may lack the account you just added
-    accounts = r.list; keepOutOfSpam = !!r.keepOutOfSpam;
+    accounts = r.list; googleReady = !!r.google; keepOutOfSpam = !!r.keepOutOfSpam;
   } catch { return; }
   store.keepOnly(accounts.map(x => x.a));
   listAccounts();
@@ -1679,6 +1680,7 @@ if (asked.has("uid")) {
   if (notice.a != acct) setAcct(notice.a);
   history.replaceState(null, "", location.pathname);
 }
+backFromGoogle(asked);
 history.replaceState({ v: "list" }, "");
 setView("list");
 const cachedF = keptFolders(), cachedT = store.get("threads:" + f);
@@ -1691,7 +1693,7 @@ early(pushed());
 (cachedF ? Promise.resolve({}) : signedIn().catch(() => ({}))).then(auth => {
   if (auth.signedIn === false) return showLogin(auth);
   started = true;
-  loadAccounts();
+  loadAccounts(); finishGoogle();
   seenNotices();
   early(lastRead());
   load().then(sent => { if (sent) { notice = null; live(); } return loadFolders(); }).then(() => { live(); offerBackups(); renewPush(); }).catch(e => {
