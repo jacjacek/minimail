@@ -16,7 +16,7 @@ export const I = {
   archive: svg("M3 4h14v4H3zM4.5 8v7.5h11V8M8 11h4"), trash: svg("M4 6h12M8 6V4h4v2M5.5 6l.8 10h7.4l.8-10"),
   mail: svg("M3 5h14v10H3zM3.5 6l6.5 5 6.5-5"), star: svg("m10 3 2.1 4.4 4.8.6-3.5 3.3.9 4.7L10 13.7 5.7 16l.9-4.7L3.1 8l4.8-.6z"),
   clip: svg("m15.5 9.5-5.8 5.8a3.5 3.5 0 0 1-5-5l6-6a2.3 2.3 0 0 1 3.3 3.3l-5.9 5.9a1.2 1.2 0 0 1-1.7-1.7l5.4-5.4"),
-  pen: svg("M13.5 3.5l3 3L7 16H4v-3z"), x: svg("M5 5l10 10M15 5 5 15"), back: svg("M12.5 4.5 7 10l5.5 5.5"), next: svg("M7.5 4.5 13 10l-5.5 5.5"), side: svg("M3 4h14v12H3zM8 4v12"),
+  pen: svg("M13.5 3.5l3 3L7 16H4v-3z"), x: svg("M5 5l10 10M15 5 5 15"), back: svg("M12.5 4.5 7 10l5.5 5.5"), down: svg("M4.5 7.5 10 13l5.5-5.5"), next: svg("M7.5 4.5 13 10l-5.5 5.5"), side: svg("M3 4h14v12H3zM8 4v12"),
   search: svg("M8.5 14a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11zM12.5 12.5 17 17"), more: svg("M4.5 10h.01M10 10h.01M15.5 10h.01", 2.4),
   bold: svg("M6 4h5a3 3 0 0 1 0 6H6zM6 10h6a3 3 0 0 1 0 6H6z"), list: svg("M8 5.5h9M8 10h9M8 14.5h9M3.5 5.5h.01M3.5 10h.01M3.5 14.5h.01"),
   reply: svg("M8 5 3.5 9.5 8 14M3.5 9.5H12a4.5 4.5 0 0 1 4.5 4.5v1"), fwd: svg("M12 5l4.5 4.5L12 14M16.5 9.5H8a4.5 4.5 0 0 0-4.5 4.5v1"),
@@ -527,22 +527,34 @@ function open(id, { push = true } = {}) {
 const skel = '<div class="skel" aria-hidden="true">' + [92, 86, 95, 60, 0, 88, 74].map(w => `<i style="width:${w}%"></i>`).join("") + "</div>";
 function showThread(t) {
   const archive = f == path("\\Archive"), star = t.flagged ? "Unstar" : "Star";
+  const whole = showThread.id == t.id && !!$("#reader .title.whole"); // a long subject opened up stays so when a new message comes
   const other = showThread.id != t.id && !isPhone(); showThread.id = t.id; // on a phone the whole view comes in instead
   $("#reader").innerHTML = `<article class="conv${other ? " in" : ""}">
     <div class="bar"><button class="back" data-cmd="back">${I.back}<span>${esc(fname(f))}</span></button>
       <button data-r="reply" title="${tip("Reply", "r")}">${lb("reply", "Reply")}</button>${toMany(t) ? `<button data-r="all" title="${tip("Reply all", "a")}">${lb("all", "Reply all")}</button>` : ""}<button data-r="fwd" title="${tip("Forward", "f")}">${lb("fwd", "Forward")}</button><span class="grow"></span>
       ${archive ? "" : `<button data-act="archive" title="${tip("Archive", "e")}">${lb("archive", "Archive")}</button>`}<button data-act="trash" title="${tip("Delete", "#")}">${lb("trash", "Delete")}</button>${starsOn() ? `<button data-act="${t.flagged ? "unstar" : "star"}" class="${t.flagged ? "on" : ""}" title="${tip(star, "s")}">${lb("star", star)}</button>` : ""}${ib("more", "More", 'data-cmd="threadmenu"')}</div>
-    <h1>${esc(t.subject || "(no subject)")}</h1>
+    <div class="title${whole ? " whole" : ""}"><h1>${esc(t.subject || "(no subject)")}</h1>${ib("down", "Show the whole subject", `data-title aria-expanded="${whole}"`)}</div>
     ${t.msgs.map(m => `<section class="m" data-k="${esc(key(m))}"></section>`).join("")}
     ${(t.drafts || []).map(d => `<section class="m dm" data-dk="${esc(key(d))}"></section>`).join("")}
   </article>
   <nav class="tbar" aria-label="Actions">${archive ? "" : `<button data-act="archive">${lb("archive", "Archive")}</button>`}<button data-act="trash">${lb("trash", "Delete")}</button><button data-r="reply">${lb("reply", "Reply")}</button><button data-cmd="threadmenu">${lb("more", "More")}</button></nav>`;
+  fitTitle(); titleSize.disconnect(); titleSize.observe($("#reader .title"));
   t.msgs.forEach(m => paint(t, m));
   (t.drafts || []).forEach(d => paintDraft(t, d));
   const r = $("#reader"); r.scrollTop = 0; closeCard();
   const lastOpen = $$(".m[data-k]:not(.folded)").at(-1);
   if (t.msgs.length > 3 && lastOpen) r.scrollTop = lastOpen.offsetTop - 56;
 }
+// A long subject is cut after a few lines (app.html); a click on it, or on the arrow beside it, shows all of it, and
+// another cuts it again. One that fits has no arrow. Measured cut and without the arrow, which takes some of its width.
+function fitTitle() {
+  const el = $("#reader .title"); if (!el) return;
+  const h = el.firstElementChild, whole = el.classList.contains("whole");
+  el.classList.remove("whole", "long");
+  const long = h.scrollHeight > h.clientHeight + 2; // a letter's tail may reach a pixel below its line
+  el.classList.toggle("long", long); el.classList.toggle("whole", long && whole);
+}
+const titleSize = new ResizeObserver(fitTitle); // the window's width, or the phone turned
 // Someone's picture: their Gravatar, and their initials (from the name, else the address) until it comes or if there's none.
 const faces = new Map(); // address → its picture's URL, null for none, a Promise while it's asked for
 function face(addr) {
@@ -1403,6 +1415,11 @@ $("#reader").onclick = e => {
   const t = current(); if (!t) return;
   const sec = e.target.closest(".m"), m = sec && t.msgs.find(x => key(x) == sec.dataset.k), b = m && got[key(m)];
   const img = e.target.closest("[data-image]"); if (img) { e.preventDefault(); return viewImage(img.getAttribute("href")); }
+  const title = e.target.closest(".title.long");
+  if (title) {
+    if (!e.target.closest("[data-title]") && !getSelection().isCollapsed) return; // selecting some of it isn't a click
+    title.querySelector("[data-title]").setAttribute("aria-expanded", title.classList.toggle("whole")); return;
+  }
   const w = e.target.closest("[data-who]"); if (w) return openCard(w, m);
   const det = e.target.closest("[data-det]");
   if (det) { const k = key(m), on = !details.has(k); on ? details.add(k) : details.delete(k); det.setAttribute("aria-expanded", on); const d = sec.querySelector(".mto"); if (d) d.hidden = !on; return; }

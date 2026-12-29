@@ -212,6 +212,15 @@ svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width:
 .bar .back svg { width: 20px; height: 20px; }
 .tbar { display: none; }
 h1 { margin: 18px 0 22px; font: 400 26px/1.25 var(--serif); letter-spacing: -.2px; overflow-wrap: anywhere; }
+/* a conversation's subject: a long one is cut after a few lines, with an arrow to show the rest (app.js: fitTitle) */
+.title { display: flex; align-items: flex-end; gap: 6px; margin: 18px 0 22px; }
+.title h1 { flex: 1; min-width: 0; margin: 0; }
+.title:not(.whole) h1 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.title .icon { display: none; margin: 0 -6px calc((1.25 * 26px - var(--tap)) / 2) 0; color: var(--muted); }
+.title.long { cursor: pointer; }
+.title.long .icon { display: grid; }
+.title .icon svg { transition: transform 160ms; }
+.title.whole .icon svg { transform: rotate(180deg); }
 /* each message, open or folded, starts with the sender's picture */
 .m { margin-bottom: 16px; }
 .m .av { width: 32px; height: 32px; flex-shrink: 0; display: grid; place-items: center; border-radius: 50%; background: var(--surface2); color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .02em; line-height: 1; }
@@ -517,6 +526,9 @@ body:not(.cal) .iacts [data-day] { display: none; }
   body:not([data-view=list]) .listpane, body:not([data-view=thread]) #reader, body:not([data-view=rule]) #ruleform, body:not([data-view=pane], [data-view=step]) .pane, body:not([data-view=note]) #note { visibility: hidden; }
   .conv { padding: 0 16px calc(80px + var(--bar) + var(--sab)); }
   h1 { font-size: 22px; margin: 10px 0 18px; }
+  .title { margin: 10px 0 18px; }
+  .title:not(.whole) h1 { -webkit-line-clamp: 3; }
+  .title .icon { margin: 0 -10px calc((1.25 * 22px - var(--tap)) / 2) 0; }
   .bar > :not(.back) { display: none !important; }
   .calendar #spans { display: flex; }
   .days { padding: 0 0 0 2px; }
